@@ -37,4 +37,5 @@ export const ARQUIVOS_COM_BANCO = [
   'nfce-direta-banco.test.mjs',
   'diario-banco.test.mjs',
   'pdv2-banco.test.mjs',
+  'cashback-banco.test.mjs',
 ];

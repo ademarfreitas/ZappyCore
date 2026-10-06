@@ -289,6 +289,7 @@ export function permissaoDaRota(metodo, caminho) {
   // o balcão: quem lança venda opera o caixa (o relatório de um caixa é do financeiro, conferido na rota)
   if (c === '/pdv' || c.startsWith('/pdv/')) return 'vendas.lancar';
   // CRM: quem vê clientes vê o CRM; mudar (anotar, funil, campanha) é de quem edita clientes
+  if (c === '/crm/cashback' && post) return 'empresa';
   if (c === '/crm' || c.startsWith('/crm/')) return post || /^\/crm\/campanhas\/[0-9a-f-]{36}\/enviar\//i.test(c) ? 'clientes.editar' : 'clientes.ver';
   // levar os números da empresa ao contador é do dono (a mesma permissão de exportar)
   if (c === '/contador' || c.startsWith('/contador/')) return 'exportar';

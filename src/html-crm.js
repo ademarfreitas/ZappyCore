@@ -6,6 +6,7 @@
  *   /crm/funil              o quadro de oportunidades e os números do funil
  *   /crm/oportunidades/…    criar, editar, ganhar, perder
  *   /crm/campanhas/…        campanhas pelo WhatsApp do dono, com o retorno
+ *   /crm/cashback           a regra do cashback e quem voltou com ele
  *   e os blocos de CRM na ficha do cliente (/clientes/<id>).
  */
 import { esc, moldura, topo } from './html.js';
@@ -98,25 +99,30 @@ export const ESTILO_CRM = `
 
 function nav(ativo, { hoje = null } = {}) {
   const l = (k, href, rot, n = null) => `<a href="${href}"${ativo === k ? ' class="on" aria-current="page"' : ''}>${rot}${n ? `<span class="n">${n}</span>` : ''}</a>`;
-  return `<nav class="crm-nav" aria-label="CRM">${l('hoje', '/crm', 'Hoje', hoje)}${l('clientes', '/crm/clientes', 'Clientes')}${l('funil', '/crm/funil', 'Funil de vendas')}${l('campanhas', '/crm/campanhas', 'Campanhas')}</nav>`;
+  return `<nav class="crm-nav" aria-label="CRM">${l('hoje', '/crm', 'Hoje', hoje)}${l('clientes', '/crm/clientes', 'Clientes')}${l('funil', '/crm/funil', 'Funil de vendas')}${l('campanhas', '/crm/campanhas', 'Campanhas')}${l('cashback', '/crm/cashback', 'Cashback')}</nav>`;
 }
 const pagina = (dono, plano, titulo, corpo, nonce, script = '') => moldura(titulo, `${topo(dono, 'crm', '', plano)}<style>${ESTILO_CRM}</style><main class="env">${corpo}</main>`, nonce, script);
 const kpi = (rot, val, sub = '') => `<div class="kpi"><div class="rot">${rot}</div><div class="val">${val}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
 
 // ================================================================ /crm (hoje)
 
-export function paginaCrmHoje({ dono, plano, nonce, medidas, acoes, funil, contagem, form, podeEditar }) {
+export function paginaCrmHoje({ dono, plano, nonce, medidas, acoes, funil, contagem, form, podeEditar, bonus = null, aviso = null, erro = null }) {
   const c = medidas.clientes;
   const compradores = c.filter((x) => x.compras > 0);
   const lista = (titulo, dica, itens, linha, vazio = null) => (itens.length || vazio ? `<section class="cx" style="margin-top:16px"><h2 style="margin:0">${titulo}</h2><div class="dica" style="margin-bottom:6px">${dica}</div>
     ${itens.length ? itens.map(linha).join('') : `<div class="vazio">${vazio}</div>`}</section>` : '');
   const ficha = (id) => `<a class="bt3 mini" href="/clientes/${esc(id)}">Ficha</a>`;
+  // bônus de volta: põe o crédito e abre o WhatsApp com o aviso (o próprio botão é o envio)
+  const darBonus = (x) => (bonus && podeEditar && x.telefone && !x.cashback ? `<form method="post" action="/crm/clientes/${esc(x.id)}/bonus" target="_blank" style="display:inline"><input type="hidden" name="form" value="${esc(form)}"><input type="hidden" name="volta" value="/crm"><button class="bt3 mini" type="submit" title="Põe ${esc(reais(bonus))} de crédito e abre o seu WhatsApp com o aviso">🎁 Dar ${esc(reaisCurto(bonus))} e avisar</button></form>` : '');
+  const saldoCb = (x) => (x.cashback ? ` · <b>🎁 tem ${reais(x.cashback.saldo)} de cashback até ${ddmm(x.cashback.validade)}</b>` : '');
+  const semAceite = (x) => (x.ofertas ? '' : ' <span class="dica">· não marcou que aceita ofertas</span>');
   const feito = (id) => (podeEditar ? `<form method="post" action="/crm/clientes/${esc(id)}/feito" style="display:inline"><input type="hidden" name="form" value="${esc(form)}"><input type="hidden" name="volta" value="/crm"><button class="bt3 mini" type="submit" title="Tira da lista de hoje">✓ Feito</button></form>` : '');
 
   const corpo = `
   <div class="secao" style="margin-top:0"><div><h1>CRM</h1><div class="dica">Quem chamar hoje, com a mensagem pronta — calculado das suas vendas, sem digitar nada.</div></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">${podeEditar ? '<a class="bt" href="/crm/oportunidades/nova">+ Oportunidade</a><a class="bt2" href="/crm/campanhas/nova">+ Campanha</a>' : ''}</div></div>
   ${nav('hoje', { hoje: acoes.total || null })}
+  ${aviso ? `<div class="ok-msg">${esc(aviso)}</div>` : ''}${erro ? `<div class="err-msg">${esc(erro)}</div>` : ''}
   <div class="kpis">
     ${kpi('Clientes que compram', `${compradores.length}`, `de ${c.length} cadastrados · ritmo típico: a cada ${dias(medidas.ritmoLoja)}`)}
     ${kpi('Sumindo', `${contagem.sumindo ?? 0}`, `${reaisCurto(c.filter((x) => x.segmento === 'sumindo').reduce((s, x) => s + x.ticket, 0))} em ticket médio em risco`)}
@@ -132,11 +138,46 @@ export function paginaCrmHoje({ dono, plano, nonce, medidas, acoes, funil, conta
   ${lista('📦 Chegou mercadoria', 'Entrou estoque de um produto que estes clientes costumam comprar.', acoes.chegou, (p) => `<div style="padding:8px 0;border-bottom:1px solid var(--linha)"><div class="nm" style="font-weight:600">${esc(p.produto)} <span class="dica">· chegou ${ddmm(p.dia)} · ${p.clientes.length} ${p.clientes.length === 1 ? 'cliente compra' : 'clientes compram'}</span></div>
       ${p.clientes.map((x) => `<div class="acao-l"><div class="q"><div class="nm">${esc(x.nome)}</div><div class="ds">${seloSegmento(x.segmento)} ${x.ofertas ? '' : '<span class="dica">· não marcou que aceita ofertas: só avise se ele pediu</span>'}</div></div>${zapBt(x.zap, 'Avisar')}${ficha(x.id)}</div>`).join('')}</div>`)}
   ${lista('🎂 Aniversários (7 dias)', 'Uma mensagem no dia vale mais que um desconto.', acoes.aniversarios, (x) => `<div class="acao-l"><div class="q"><div class="nm">${esc(x.nome)}</div><div class="ds">${x.em === 0 ? '<b>é hoje!</b>' : x.em === 1 ? 'amanhã' : `em ${dias(x.em)}`}</div></div>${zapBt(x.zap, 'Parabéns')}${ficha(x.id)}</div>`)}
-  ${lista('⏰ Sumindo — os que mais compram primeiro', 'Passaram do ritmo de compra de cada um.', acoes.sumindo, (x) => `<div class="acao-l"><div class="q"><div class="nm">${esc(x.nome)}</div><div class="ds">sem comprar há ${dias(x.parado)}${x.ritmo ? ` · costuma voltar a cada ${dias(x.ritmo)}` : ''} · já comprou ${reais(x.total)}</div></div>${zapBt(x.zap)}${ficha(x.id)}</div>`)}
+  ${lista('⏰ Sumindo — os que mais compram primeiro', `Passaram do ritmo de compra de cada um.${bonus ? ' Quem tem cashback recebe o lembrete do saldo; quem não tem pode ganhar o bônus de volta.' : ''}`, acoes.sumindo, (x) => `<div class="acao-l"><div class="q"><div class="nm">${esc(x.nome)}</div><div class="ds">sem comprar há ${dias(x.parado)}${x.ritmo ? ` · costuma voltar a cada ${dias(x.ritmo)}` : ''} · já comprou ${reais(x.total)}${saldoCb(x)}${bonus && !x.cashback ? semAceite(x) : ''}</div></div>${darBonus(x)}${zapBt(x.zap)}${ficha(x.id)}</div>`)}
+  ${lista('💔 Reconquistar — clientes perdidos que compravam bem', bonus ? 'Pararam há bem mais tempo que o normal deles. Um crédito para voltar costuma funcionar melhor que desconto.' : 'Pararam há bem mais tempo que o normal deles. Ligue o cashback (aba Cashback) para dar um bônus de volta com um clique.', acoes.perdidos ?? [], (x) => `<div class="acao-l"><div class="q"><div class="nm">${esc(x.nome)}</div><div class="ds">sem comprar há ${dias(x.parado)} · já comprou ${reais(x.total)} em ${x.compras ?? '?'} compras${saldoCb(x)}${bonus && !x.cashback ? semAceite(x) : ''}</div></div>${darBonus(x)}${zapBt(x.zap)}${ficha(x.id)}</div>`)}
+  ${lista('⌛ Cashback vencendo (7 dias)', 'O crédito parado é venda que não aconteceu: lembre o cliente de usar.', acoes.vencendo ?? [], (x) => `<div class="acao-l"><div class="q"><div class="nm">${esc(x.nome)}</div><div class="ds">${reais(x.saldo)} vencem em ${ddmm(x.validade)}</div></div>${zapBt(x.zap, 'Lembrar')}${ficha(x.id)}</div>`)}
   ${lista('📄 Orçamentos perto de vencer', 'Enviados e ainda sem resposta.', acoes.orcamentos, (p) => `<div class="acao-l"><div class="q"><div class="nm">Orçamento nº ${p.numero} · ${esc(p.nome)}</div><div class="ds${p.vencido ? ' atr' : ''}">${reais(p.total)} · ${p.vencido ? 'venceu' : 'vence'} ${ddmm(p.validade)}</div></div>${zapBt(p.zap)}<a class="bt3 mini" href="/orcamentos/${esc(p.id)}">Abrir</a></div>`)}
   ${lista('🌱 Pós-venda dos clientes novos', 'Primeira compra há poucos dias: pergunte se deu tudo certo.', acoes.novos, (x) => `<div class="acao-l"><div class="q"><div class="nm">${esc(x.nome)}</div><div class="ds">1ª compra há ${dias(x.parado)} · ${reais(x.total)}</div></div>${zapBt(x.zap)}${ficha(x.id)}</div>`)}
   <p class="dica" style="margin-top:14px">O botão 💬 abre o <b>seu</b> WhatsApp com a mensagem pronta — você revisa e envia. Nada sai sozinho.</p>`;
   return pagina(dono, plano, 'CRM', corpo, nonce);
+}
+
+// ================================================================ /crm/cashback
+
+export function paginaCashback({ dono, plano, nonce, cfg, resumo, form, podeMudar, aviso = null, erro = null }) {
+  const r = resumo;
+  const taxa = r.volta.ganharam ? Math.round((r.volta.voltaram / r.volta.ganharam) * 100) : null;
+  const num = (v) => String(v).replace('.', ',');
+  const dis = podeMudar ? '' : ' disabled';
+  const corpo = `
+  <div class="secao" style="margin-top:0"><div><h1>Cashback</h1><div class="dica">Cada compra com o cliente identificado devolve um pouco em crédito para a próxima. O crédito é usado no caixa como um vale (o PDV já preenche o código quando você escolhe o cliente). Quem está sumindo pode ganhar um bônus de volta, com o aviso pronto no seu WhatsApp.</div></div></div>
+  ${nav('cashback')}
+  ${aviso ? `<div class="ok-msg">${esc(aviso)}</div>` : ''}${erro ? `<div class="err-msg">${esc(erro)}</div>` : ''}
+  <div class="kpis">
+    ${kpi('Crédito dado (90 dias)', reais(r.creditado + r.bonus), `${reais(r.creditado)} em compras · ${reais(r.bonus)} em ${r.bonus_n} ${r.bonus_n === 1 ? 'bônus' : 'bônus'} de volta`)}
+    ${kpi('Usado em compras', reais(r.usado), `${r.vendas} ${r.vendas === 1 ? 'venda' : 'vendas'} somando ${reais(r.vendido)}`)}
+    ${kpi('Em aberto', reais(r.aberto.saldo), `${r.aberto.clientes} ${r.aberto.clientes === 1 ? 'cliente' : 'clientes'} · ${reais(r.aberto.vencendo)} vencem em 7 dias`)}
+    ${kpi('Voltaram com o bônus', taxa === null ? '—' : `${taxa}%`, r.volta.ganharam ? `${r.volta.voltaram} de ${r.volta.ganharam} compraram em 30 dias · ${reais(r.volta.vendido)}` : 'dê o bônus em CRM → Hoje')}
+  </div>
+  <section class="cx" style="margin-top:16px"><h2 style="margin:0 0 4px">A regra</h2>
+    <div class="dica" style="margin-bottom:10px">Ganha cashback o que foi pago na hora (dinheiro, Pix, cartão). O que foi pago com vale ou na caderneta não conta. Venda cancelada ou devolvida tira o cashback que deu.${podeMudar ? '' : ' <b>Só quem cuida da empresa muda a regra.</b>'}</div>
+    <form method="post" action="/crm/cashback" class="form-g"><input type="hidden" name="form" value="${esc(form)}">
+      <label class="todo" style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" name="ligado" value="1"${cfg.ligado ? ' checked' : ''}${dis}> <b>Dar cashback nas vendas com cliente</b></label>
+      <label class="campo-c">Cashback (% da compra)<input name="pct" inputmode="decimal" value="${esc(num(cfg.pct))}" required${dis}></label>
+      <label class="campo-c">Vale por (dias)<input name="validade" type="number" min="7" max="365" value="${cfg.validade}" required${dis}></label>
+      <label class="campo-c">Compra mínima (R$)<input name="minimo" inputmode="decimal" value="${esc(num(cfg.minimo))}"${dis}></label>
+      <span></span>
+      <label class="campo-c">Bônus de volta (R$)<input name="bonus" inputmode="decimal" value="${esc(num(cfg.bonus))}"${dis}><span class="dica" style="font-weight:400">O crédito que você dá a quem está sumindo (zero desliga o botão). Um por cliente a cada 60 dias.</span></label>
+      <label class="campo-c">O bônus vale por (dias)<input name="bonusValidade" type="number" min="3" max="90" value="${cfg.bonusValidade}"${dis}><span class="dica" style="font-weight:400">Curto, para dar pressa de voltar.</span></label>
+      ${podeMudar ? '<div class="todo"><button class="bt" type="submit">Salvar</button></div>' : ''}
+    </form></section>
+  <p class="dica" style="margin-top:14px">Exemplo: com ${num(cfg.pct)}%, uma compra de R$ 200,00 dá ${reais(200 * cfg.pct / 100)} de crédito, que vale por ${cfg.validade} dias.</p>`;
+  return pagina(dono, plano, 'Cashback', corpo, nonce);
 }
 
 // ================================================================ /crm/clientes

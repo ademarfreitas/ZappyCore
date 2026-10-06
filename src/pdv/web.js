@@ -37,6 +37,7 @@ import { vendePdv, catalogoPdv, clientesPdv, vendedoresPdv, cancelaVendaPdv, ven
 import { vendaParaDevolver, devolve, devolucaoParaComprovante, devolucoesRecentes } from './devolucao.js';
 import { configPdv, salvaConfigPdv, salvaParteDoPdv, definePin, aprovacao, ehSupervisor, liquidaRecebiveis } from './config.js';
 import { relatorioPdv } from './relatorio.js';
+import { pode as planoPode } from '../planos.js';
 import { cobra, acompanha, cancelaCobranca, cobrancasDaVenda, estornaCobrancas, salvaMaquininha, dispositivosMp, modoPdvMp, resumoMaquininha } from './maquininha.js';
 import { produtosParaEtiqueta, geraCodigosInternos, svgEan } from './etiquetas.js';
 import { criaProduto } from '../cadastro.js';
@@ -148,7 +149,7 @@ export function rotasDoPdv(d) {
     if (!sessao) { req.resume(); return json(res, 409, { erro: 'O caixa está fechado. Abra o caixa para vender.' }); }
     const corpo = await corpoJson(req, res);
     if (!corpo) return;
-    const r = await vendePdv(dono.casaId, corpo, { ...ctxDe(dono), sessaoId: sessao.id, hoje: hojeISO() });
+    const r = await vendePdv(dono.casaId, corpo, { ...ctxDe(dono), crm: planoPode(dono.plano, 'crm'), sessaoId: sessao.id, hoje: hojeISO() });
     // a NFC-e sai sozinha quando a empresa ligou "emitir ao vender"
     if (r.ok && !r.repetida && emiteSozinho) emiteSozinho(dono.casaId, { vendaId: r.vendaId });
     // alerta de sangria: dinheiro na gaveta acima do limite da loja

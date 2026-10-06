@@ -15,6 +15,7 @@
 import { randomInt } from 'node:crypto';
 import { consulta, transacao } from '../banco.js';
 import { configPdv, contasPdv, aprovacao } from './config.js';
+import { estornaDaVenda } from '../crm/cashback.js';
 
 const cent = (v) => Math.round((Number(v) || 0) * 100) / 100;
 const qtd = (v) => Math.round((Number(v) || 0) * 1000) / 1000;
@@ -152,11 +153,13 @@ export async function devolve(casaId, p, ctx) {
       }
       if (resta > 0.004) throw new Error('caderneta mudou durante a devolução');
     }
+    // o cashback da parte devolvida sai do saldo do cliente
+    const cashbackEstornado = venda.total > 0 ? await estornaDaVenda(c, casaId, venda.id, { fracao: valor / venda.total, pessoaId: ctx.pessoaId ?? null }) : 0;
     await c.query('INSERT INTO caixa_operacao (casa_id, sessao_id, tipo, valor, motivo, pessoa_id, forma, referencia) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
       [casaId, ctx.sessaoId, 'devolucao', valor, `Devolução nº ${numero} da venda nº ${venda.numero}${a.por ? ` · aprovado: ${a.por}` : ''}`, ctx.pessoaId ?? null, p.reembolso, dev.id]);
     return {
       ok: true, id: dev.id, numero, valor, reembolso: p.reembolso, vendaNumero: venda.numero, cliente: venda.cliente,
-      vale: vale ? { codigo: vale.codigo, validade: vale.validade, valor } : null,
+      vale: vale ? { codigo: vale.codigo, validade: vale.validade, valor } : null, cashbackEstornado,
       aviso: venda.com_nota ? 'A venda tem NFC-e: a nota de devolução (entrada) se faz no módulo fiscal ou com o contador.' : null,
     };
   });

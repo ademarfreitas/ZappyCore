@@ -450,7 +450,7 @@ $('#c-ok').addEventListener('click',function(){var b=this;if(b.disabled)return;v
 // ---------------- cliente (caderneta, vale e CPF na nota)
 function abreCliente(praCaderneta){var f=$('#f-cli'),l=$('#l-cli');abre('#m-cli');f.value='';
   var pinta=function(){l.textContent='';var q=sem(f.value);D.clientes.filter(function(c){return !q||sem(c.nome+' '+(c.documento||'')+' '+(c.telefone||'')).indexOf(q)>=0;}).slice(0,50).forEach(function(c){
-    l.appendChild(el('button',{type:'button',onclick:function(){E.cliente={id:c.id,nome:c.nome,deve:c.deve,telefone:c.telefone,vale:c.vale};guarda();fecha('#m-cli');desenha();if(praCaderneta)pinta2();}},[el('span',{},[c.nome,el('br'),el('small',{text:[c.documento,c.telefone].filter(Boolean).join(' · ')})]),
+    l.appendChild(el('button',{type:'button',onclick:function(){E.cliente={id:c.id,nome:c.nome,deve:c.deve,telefone:c.telefone,vale:c.vale,cb:c.cb};guarda();fecha('#m-cli');desenha();if(praCaderneta)pinta2();}},[el('span',{},[c.nome,el('br'),el('small',{text:[c.documento,c.telefone].filter(Boolean).join(' · ')})]),
       el('span',{},[c.deve>0?el('span',{class:'deve',text:'deve '+brl(c.deve)}):null,c.vale>0?el('span',{class:'tem-vale',text:' vale '+brl(c.vale)}):null])]));});
     if(f.value.trim())l.appendChild(el('button',{type:'button',onclick:function(){E.cliente={id:null,nome:f.value.trim()};guarda();fecha('#m-cli');desenha();if(praCaderneta)pinta2();}},[el('span',{text:'+ Cadastrar "'+f.value.trim()+'"'})]));};
   f.oninput=pinta;pinta();setTimeout(function(){f.focus();},30);}
@@ -470,7 +470,9 @@ function escolhe(f,manter){if(TEF&&TEF.estado==='aguardando'&&TEF.forma!==f){if(
   var mostra=function(id,sim){$(id).style.display=sim?'':'none';};
   mostra('#p-din',f==='dinheiro');mostra('#p-pix',f==='pix');mostra('#p-cartao',f==='debito'||f==='credito');mostra('#p-parc-box',f==='credito');mostra('#p-cad',f==='caderneta');mostra('#p-vale-box',f==='vale');mostra('#p-manual-box',!cartaoIntegrado());
   if(!manter&&(!TEF||TEF.forma!==f))tefMostra(null);
-  if(f==='pix'&&!manter)qrPix();if(f==='caderneta'&&!E.cliente)abreCliente(true);if(f==='vale'&&!manter){valeAtual=null;$('#p-vale').value='';$('#p-vale-info').textContent='';}
+  if(f==='pix'&&!manter)qrPix();if(f==='caderneta'&&!E.cliente)abreCliente(true);if(f==='vale'&&!manter){valeAtual=null;$('#p-vale').value='';$('#p-vale-info').textContent='';
+    // cliente com cashback: o código já vem preenchido e conferido
+    if(E.cliente&&E.cliente.cb){$('#p-vale').value=E.cliente.cb;consultaVale();}}
   pinta2();if(!manter)setTimeout(function(){(f==='dinheiro'?$('#p-receb'):f==='vale'?$('#p-vale'):v).focus();},30);}
 document.querySelectorAll('.forma').forEach(function(b){b.addEventListener('click',function(){escolhe(b.dataset.f);});});
 function qrPix(){if(D.maq.pix)return pixDinamico();var box=$('#p-qr');box.textContent='Gerando o QR…';var v=num($('#p-valor').value)||falta();
@@ -595,6 +597,9 @@ function envia(corpo){return fetch('/pdv/venda',{method:'POST',headers:{'content
 function fim(r,troco,tel){fecha('#m-pag');abre('#m-ok');
   $('#ok-tit').textContent=r.offline?'Venda guardada (sem internet)':'Venda nº '+r.numero+' registrada';
   $('#ok-troco').textContent=troco>0?'Troco: '+brl(troco):'';$('#ok-sub').textContent=r.offline?'Ela sobe sozinha quando a internet voltar — sem duplicar.':'Total '+brl(r.total)+'. Pode passar o próximo produto no leitor.';
+  // cashback: o operador avisa o cliente na hora (e o código fica na ficha para a próxima)
+  if(r.cashback){$('#ok-sub').textContent+=' 🎁 '+(E.cliente?E.cliente.nome.split(' ')[0]+' ganhou ':'Ganhou ')+brl(r.cashback.ganhou)+' de cashback: saldo '+brl(r.cashback.saldo)+(r.cashback.validade?' até '+r.cashback.validade.split('-').reverse().join('/'):'')+'.';
+    if(E.cliente)D.clientes.forEach(function(c){if(c.id===E.cliente.id){c.cb=r.cashback.codigo;c.vale=r2((c.vale||0)+r.cashback.ganhou);}});}
   var ac=$('#ok-acoes');ac.textContent='';
   if(!r.offline){ac.appendChild(el('a',{class:'bp',href:'/pdv/recibo/'+r.vendaId,target:'_blank',rel:'noopener'},['Recibo']));
     ac.appendChild(el('a',{class:'bp',href:'/pdv/recibo/'+r.vendaId+'?zap=1',target:'_blank',rel:'noopener'},['Recibo no WhatsApp']));
@@ -727,7 +732,7 @@ export function paginaPdv({ dono, sessao, produtos, clientes, vendedores = [], o
     cfg: { taxas: cfg.taxas, descontoMax: cfg.descontoMax, exigeDesconto: !!cfg.exigeGerente.desconto, balanca: { prefixo: cfg.balanca.prefixo, digitos: cfg.balanca.digitosCodigo, tipo: cfg.balanca.tipo } },
     produtos: produtos.map((p) => ({ id: p.id, nome: p.nome, tipo: p.tipo, preco: p.preco, estoque: p.estoque, cb: p.cb, sku: p.sku, cat: p.categoria ?? null })),
     promos: promocoes,
-    clientes: clientes.map((c) => ({ id: c.id, nome: c.nome, telefone: c.telefone, documento: c.documento ? documentoBonito(c.documento) : null, deve: c.deve, vale: c.vale })),
+    clientes: clientes.map((c) => ({ id: c.id, nome: c.nome, telefone: c.telefone, documento: c.documento ? documentoBonito(c.documento) : null, deve: c.deve, vale: c.vale, cb: c.cashback ?? null })),
     vendedores: vendedores.map((v) => ({ id: v.id, nome: v.nome })), operadorId };
   // "<" escapado: um nome de produto com "</script>" não fecha o bloco de dados
   const json = JSON.stringify(dados).replace(/</g, '\\u003c');
@@ -1183,7 +1188,9 @@ export function paginaRecibo({ v, empresa, nonce, zap = null }) {
   const texto = [`*${empresa?.negocio_nome ?? ''}*`, `Recibo da venda nº ${v.numero} — ${hora(v.criado_em)}`, '',
     ...v.itens.map((i) => `${String(i.quantidade).replace('.', ',')}× ${i.descricao} — ${reais(i.quantidade * i.preco)}`),
     v.desconto > 0 ? `Desconto: − ${reais(v.desconto)}` : null, `*Total: ${reais(v.total)}*`,
-    ...v.pagamentos.map((p) => `${nomeForma(p)}: ${reais(p.valor)}`), '', 'Obrigado pela preferência!'].filter((x) => x !== null).join('\n');
+    ...v.pagamentos.map((p) => `${nomeForma(p)}: ${reais(p.valor)}`),
+    v.cashback ? `\n🎁 *Você ganhou ${reais(v.cashback.ganhou)} de cashback!* Saldo ${reais(v.cashback.saldo)}${v.cashback.validade ? ` até ${dataBr(v.cashback.validade)}` : ''}. Use na próxima compra (código ${v.cashback.codigo}).` : null,
+    '', 'Obrigado pela preferência!'].filter((x) => x !== null).join('\n');
   const fone = String(v.cliente_tel ?? '').replace(/\D/g, '');
   const destino = fone ? `https://wa.me/${fone.length <= 11 ? `55${fone}` : fone}?text=${encodeURIComponent(texto)}` : `https://wa.me/?text=${encodeURIComponent(texto)}`;
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Recibo nº ${v.numero}</title><meta name="robots" content="noindex">
@@ -1195,6 +1202,7 @@ h1{font-size:14px;text-align:center;margin:0}p{margin:2px 0;text-align:center}ta
 <div class="cupom"><h1>${esc(empresa?.negocio_nome ?? '')}</h1>${empresa?.cnpj ? `<p>${esc(documentoBonito(empresa.cnpj))}</p>` : ''}${empresa?.endereco ? `<p>${esc(empresa.endereco)}</p>` : ''}
 <hr><p>Venda nº ${v.numero} · ${hora(v.criado_em)}</p>${v.caixa ? `<p>Caixa ${v.caixa} · ${esc(v.operador ?? '')}</p>` : ''}${v.cliente ? `<p>Cliente: ${esc(v.cliente)}${v.cliente_doc ? ` · ${esc(documentoBonito(v.cliente_doc))}` : ''}</p>` : ''}
 <table>${linhas}${v.desconto > 0 ? `<tr><td>Desconto</td><td class="v">− ${reais(v.desconto)}</td></tr>` : ''}<tr class="tot"><td>TOTAL</td><td class="v">${reais(v.total)}</td></tr>${pags}</table>
+${v.cashback ? `<div class="aviso" style="border:1px dashed #333;padding:6px;margin-top:8px;font-size:12px">CASHBACK: você ganhou <b>${reais(v.cashback.ganhou)}</b><br>Saldo ${reais(v.cashback.saldo)}${v.cashback.validade ? ` até ${dataBr(v.cashback.validade)}` : ''}<br>Código <b>${esc(v.cashback.codigo)}</b></div>` : ''}
 <hr><p class="aviso">Não é documento fiscal.</p><p class="aviso">Trocas com este recibo (venda nº ${v.numero}).</p><p class="aviso">Obrigado pela preferência!</p></div>
 <div class="acoes"><button type="button" id="imprimir">Imprimir</button><a class="z" href="${esc(destino)}" target="_blank" rel="noopener">WhatsApp</a></div>
 <script nonce="${esc(nonce)}">document.getElementById('imprimir').addEventListener('click',function(){window.print();});${zap ? `location.href=${JSON.stringify(destino)};` : ''}</script>

@@ -21,6 +21,7 @@ import { configPdv, contasPdv, recebiveisDoCartao, aprovacao } from './config.js
 import { cobrancaParaVenda } from './maquininha.js';
 import { creditoDoCliente, podeVenderAPrazo } from '../credito.js';
 import { promocoesDaVenda } from './promocoes.js';
+import { creditaNaVenda } from '../crm/cashback.js';
 
 const cent = (v) => Math.round((Number(v) || 0) * 100) / 100;
 export const FORMAS_PDV = ['dinheiro', 'pix', 'debito', 'credito', 'caderneta', 'vale'];
@@ -122,7 +123,9 @@ export async function clientesPdv(casaId) {
             COALESCE((SELECT sum(m.valor - m.valor_baixado) FROM movimento m WHERE m.cliente_id = c.id AND m.casa_id = c.casa_id
                        AND m.tipo = 'entrada' AND m.situacao = 'pendente' AND m.cancelado_em IS NULL), 0)::float AS deve,
             COALESCE((SELECT sum(saldo) FROM vale v WHERE v.cliente_id = c.id AND v.casa_id = c.casa_id AND v.saldo > 0
-                       AND (v.validade IS NULL OR v.validade >= current_date)), 0)::float AS vale
+                       AND (v.validade IS NULL OR v.validade >= current_date)), 0)::float AS vale,
+            (SELECT v.codigo FROM vale v WHERE v.cliente_id = c.id AND v.casa_id = c.casa_id AND v.origem = 'cashback' AND v.saldo > 0
+                       AND (v.validade IS NULL OR v.validade >= current_date)) AS cashback
        FROM cliente c WHERE c.casa_id = $1 ORDER BY c.nome LIMIT 3000`, [casaId])).rows;
 }
 
@@ -308,8 +311,10 @@ export async function vendePdv(casaId, p, ctx) {
         await c.query(`INSERT INTO caixa_operacao (casa_id, sessao_id, tipo, valor, motivo, pessoa_id, referencia) VALUES ($1, $2, 'aprovacao', $3, $4, $5, $6)`,
           [casaId, ctx.sessaoId, v.desconto, `Desconto de ${String(v.pctDesconto).replace('.', ',')}% na venda nº ${numero}`, ctx.pessoaId ?? null, venda.id]);
       }
+      // cashback (plano com CRM e ligado na empresa): crédito para a próxima compra
+      const cashback = ctx.crm ? await creditaNaVenda(c, casaId, { clienteId, vendaId: venda.id, total: v.total, pagamentos: v.pagamentos, hoje: ctx.hoje, pessoaId: ctx.pessoaId ?? null }) : null;
       await marcaOperacao(c, casaId, opId);
-      return { ok: true, vendaId: venda.id, numero, total: v.total, troco: v.troco, taxas, avisos, novos, clienteId };
+      return { ok: true, vendaId: venda.id, numero, total: v.total, troco: v.troco, taxas, avisos, novos, clienteId, cashback };
     });
   } catch (e) {
     if (e instanceof EstoqueInsuficiente) return { erro: `Falta estoque de ${e.produto.nome}: tem ${e.estoque}, a venda pede ${e.quantidade}.`, semEstoque: true };
@@ -369,7 +374,11 @@ export async function vendaParaRecibo(casaId, vendaId) {
     consulta(`SELECT p.forma, p.valor::float AS valor, p.recebido::float AS recebido, p.troco::float AS troco, p.parcelas, p.bandeira, p.autorizacao, vl.codigo AS vale
                 FROM venda_pagamento p LEFT JOIN vale vl ON vl.id = p.vale_id WHERE p.venda_id = $1 ORDER BY p.criado_em`, [vendaId]),
   ]);
-  return { ...v, itens: itens.rows, pagamentos: pags.rows };
+  // o cashback que esta venda deu (e o saldo do cliente agora)
+  const cb = (await consulta(
+    `SELECT sum(m.valor) FILTER (WHERE m.tipo = 'credito')::float AS ganhou, vl.codigo, vl.saldo::float AS saldo, vl.validade::text AS validade
+       FROM cashback_movimento m JOIN vale vl ON vl.id = m.vale_id WHERE m.casa_id = $1 AND m.venda_id = $2 GROUP BY vl.id`, [casaId, vendaId])).rows[0];
+  return { ...v, itens: itens.rows, pagamentos: pags.rows, cashback: cb?.ganhou > 0 ? cb : null };
 }
 
 /** Um orçamento para o carrinho do PDV (pelo número ORC-0007 ou 7). */
