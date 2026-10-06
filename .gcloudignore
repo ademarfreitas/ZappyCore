@@ -1,0 +1,35 @@
+# O que NÃO sobe no deploy.
+# Sem este arquivo o gcloud manda a pasta inteira — inclusive o .env.local —
+# para o bucket de origem e para dentro da imagem do container.
+
+# Segredos
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+service-account*.json
+
+# Configuração do Claude e scripts locais
+.claude/
+scripts/
+
+# Documentação e protótipo: não são executados em produção
+*.md
+design/
+
+# Testes
+testes/
+
+# Dependências e build
+node_modules/
+dist/
+build/
+
+# Sistema
+.git/
+.gitignore
+.gcloudignore
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,39 @@
+{
+  "v": 3,
+  "createdOnFiles": { "v": 1, "at": "2026-09-17T19:30:00Z" },
+  "title": "Painel da Casa — layout",
+  "launch": { "view": "canvas" },
+  "pages": [],
+  "boards": {
+    "Main.dc.html": { "x": 0, "y": 0, "w": 390, "h": 844, "title": "A conversa", "is_interactive": true },
+    "Casa.dc.html": { "x": 470, "y": 0, "w": 390, "h": 900, "title": "O mês da casa", "is_interactive": true },
+    "Meu.dc.html": { "x": 940, "y": 0, "w": 390, "h": 844, "title": "O meu mês", "is_interactive": true },
+    "VaiSair.dc.html": { "x": 1410, "y": 0, "w": 390, "h": 844, "title": "O que vai sair", "is_interactive": true },
+    "Acerto.dc.html": { "x": 1880, "y": 0, "w": 390, "h": 844, "title": "O acerto", "is_interactive": true }
+  },
+  "order": ["Main.dc.html", "Casa.dc.html", "Meu.dc.html", "VaiSair.dc.html", "Acerto.dc.html"],
+  "notes": {
+    "titulo": {
+      "x": 0,
+      "y": -300,
+      "text": "Painel da Casa",
+      "kind": "title1",
+      "maxW": 2270
+    },
+    "n1": {
+      "x": 0,
+      "y": 1010,
+      "w": 390,
+      "text": "Lança-se só aqui. O painel confere e corrige, nunca cria lançamento.",
+      "color": "gray"
+    },
+    "n2": {
+      "x": 1880,
+      "y": 1010,
+      "w": 390,
+      "text": "Toque nos dois botões: a divisão muda quem deve a quem. É a decisão que está em aberto.",
+      "color": "teal"
+    }
+  },
+  "designSystems": []
+}

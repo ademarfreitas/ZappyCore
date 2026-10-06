@@ -1,0 +1,86 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "previa-painel",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "--env-file=.env.local",
+        "scripts/previa.mjs",
+        "3446504339"
+      ],
+      "port": 8123,
+      "url": "http://127.0.0.1:8123"
+    },
+    {
+      "name": "dev",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "--env-file=.env.local",
+        "src/servidor.js"
+      ],
+      "port": 8080,
+      "url": "http://127.0.0.1:8080"
+    },
+    {
+      "name": "previa-fiscal",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "--env-file=.env.local",
+        "scripts/previa-fiscal.mjs"
+      ],
+      "port": 8091,
+      "url": "http://127.0.0.1:8091"
+    },
+    {
+      "name": "previa-admin",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "--env-file=.env.local",
+        "scripts/previa-admin.mjs"
+      ],
+      "port": 8093,
+      "url": "http://127.0.0.1:8093"
+    },
+    {
+      "name": "site",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "scripts/previa-site.mjs"
+      ],
+      "port": 8094,
+      "url": "http://127.0.0.1:8094"
+    },
+    {
+      "name": "previa-assinatura",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "--env-file=.env.local",
+        "scripts/previa-assinatura.mjs"
+      ],
+      "port": 8095,
+      "url": "http://127.0.0.1:8095"
+    },
+    {
+      "name": "sandbox",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "--env-file=.env.local",
+        "scripts/sandbox.mjs"
+      ],
+      "port": 8100,
+      "url": "http://127.0.0.1:8100"
+    },
+    {
+      "name": "sandbox-do-zero",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "--env-file=.env.local",
+        "scripts/sandbox.mjs",
+        "--zerar"
+      ],
+      "port": 8100,
+      "url": "http://127.0.0.1:8100"
+    }
+  ]
+}

@@ -1,0 +1,95 @@
+/**
+ * Comissões e metas por vendedor (PROPOSTA-ESTRATEGICA, complementos).
+ *
+ * Regra por pessoa (funcionario.comissao_pct + comissao_base): % sobre a
+ * VENDA ou sobre a MARGEM (venda − custo), paga sobre o que foi RECEBIDO no mês
+ * (não sobre o que foi vendido e ainda não entrou). Meta mensal por vendedor,
+ * com o quanto falta e o ranking. "Lançar comissões" vira conta a pagar na
+ * categoria Comissões (custo variável da DRE), uma vez por pessoa e mês.
+ */
+import { consulta, transacao } from './banco.js';
+import { audita } from './auditoria.js';
+
+const cent = (v) => Math.round(Number(v ?? 0) * 100) / 100;
+
+/** A comissão de uma pessoa (pura). */
+export function calcula({ pct, base = 'venda', recebido = 0, margemRecebida = 0 }) {
+  if (!pct) return 0;
+  return cent((base === 'margem' ? Math.max(0, margemRecebida) : recebido) * pct / 100);
+}
+
+/**
+ * O mês de cada vendedor: vendido, recebido (das vendas dele, pela data da
+ * baixa), margem proporcional ao recebido, comissão, meta e ranking.
+ */
+export async function comissoesDoMes(casaId, mes) {
+  const de = `${mes}-01`;
+  const ate = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).toISOString().slice(0, 10);
+  const r = (await consulta(
+    `SELECT f.id, f.nome, f.comissao_pct::float AS pct, f.comissao_base AS base, mv.valor::float AS meta, cl.valor::float AS lancada,
+            COALESCE((SELECT SUM(v.total) FROM venda v WHERE v.vendedor_id = f.id AND v.status = 'confirmada' AND v.data BETWEEN $2 AND $3), 0)::float AS vendido,
+            COALESCE((SELECT COUNT(*) FROM venda v WHERE v.vendedor_id = f.id AND v.status = 'confirmada' AND v.data BETWEEN $2 AND $3), 0)::int AS vendas,
+            COALESCE((SELECT SUM(m.valor_baixado) FROM movimento m JOIN venda v ON v.id = m.venda_id
+                       WHERE v.vendedor_id = f.id AND m.tipo = 'entrada' AND m.cancelado_em IS NULL AND m.baixado_em BETWEEN $2 AND $3), 0)::float AS recebido,
+            COALESCE((SELECT SUM(m.valor_baixado * CASE WHEN v.total > 0 THEN (v.total - v.custo_total) / v.total ELSE 0 END)
+                        FROM movimento m JOIN venda v ON v.id = m.venda_id
+                       WHERE v.vendedor_id = f.id AND m.tipo = 'entrada' AND m.cancelado_em IS NULL AND m.baixado_em BETWEEN $2 AND $3), 0)::float AS margem_recebida
+       FROM funcionario f
+       LEFT JOIN meta_vendedor mv ON mv.funcionario_id = f.id AND mv.mes = $4
+       LEFT JOIN comissao_lancada cl ON cl.funcionario_id = f.id AND cl.mes = $4
+      WHERE f.casa_id = $1 AND f.ativo AND (f.cargo = 'vendedor' OR f.comissao_pct IS NOT NULL OR EXISTS (SELECT 1 FROM venda v WHERE v.vendedor_id = f.id AND v.data BETWEEN $2 AND $3))
+      ORDER BY 7 DESC`, [casaId, de, ate, mes])).rows;
+  const linhas = r.map((x, i) => ({
+    ...x, posicao: i + 1,
+    comissao: calcula({ pct: x.pct, base: x.base, recebido: x.recebido, margemRecebida: x.margem_recebida }),
+    metaPct: x.meta ? Math.round((x.vendido / x.meta) * 1000) / 10 : null,
+    faltaMeta: x.meta ? cent(Math.max(0, x.meta - x.vendido)) : null,
+  }));
+  return { mes, de, ate, linhas, total: cent(linhas.reduce((s, l) => s + l.comissao, 0)) };
+}
+
+export async function defineRegra(casaId, funcionarioId, { pct, base }, pessoaId = null) {
+  const p = String(pct ?? '').trim() === '' ? null : Number(String(pct).replace(',', '.'));
+  if (p !== null && !(p >= 0 && p <= 100)) return { erro: 'Percentual de 0 a 100.' };
+  const antes = (await consulta('SELECT comissao_pct::float AS pct, comissao_base AS base FROM funcionario WHERE id = $1 AND casa_id = $2', [funcionarioId, casaId])).rows[0];
+  if (!antes) return { erro: 'Pessoa não encontrada.' };
+  const b = base === 'margem' ? 'margem' : 'venda';
+  await consulta('UPDATE funcionario SET comissao_pct = $3, comissao_base = $4 WHERE id = $1 AND casa_id = $2', [funcionarioId, casaId, p, b]);
+  await audita(casaId, { pessoaId, entidade: 'comissao', entidadeId: funcionarioId, acao: 'alterou', antes, depois: { pct: p, base: b } });
+  return { ok: true };
+}
+
+export async function defineMeta(casaId, funcionarioId, mes, valor) {
+  const v = String(valor ?? '').trim() === '' ? null : cent(String(valor).replace(/\./g, '').replace(',', '.'));
+  if (v === null) { await consulta('DELETE FROM meta_vendedor WHERE casa_id = $1 AND funcionario_id = $2 AND mes = $3', [casaId, funcionarioId, mes]); return { ok: true }; }
+  if (!(v >= 0)) return { erro: 'Meta inválida.' };
+  await consulta(`INSERT INTO meta_vendedor (casa_id, funcionario_id, mes, valor) VALUES ($1,$2,$3,$4)
+    ON CONFLICT (casa_id, funcionario_id, mes) DO UPDATE SET valor = EXCLUDED.valor`, [casaId, funcionarioId, mes, v]);
+  return { ok: true };
+}
+
+/** Lança as comissões do mês como contas a pagar (uma vez por pessoa e mês). */
+export async function lancaComissoes(casaId, mes, { vencimento, pessoaId = null } = {}) {
+  const c = await comissoesDoMes(casaId, mes);
+  let lancadas = 0;
+  for (const l of c.linhas) {
+    // lança o que falta: o recebido depois de um lançamento no meio do mês vira outra conta (só a diferença)
+    if (!(l.comissao > 0) || cent(l.comissao - (l.lancada ?? 0)) <= 0) continue;
+    const fez = await transacao(async (t) => {
+      // trava a linha (ou a ausência dela) para dois cliques não lançarem a mesma diferença
+      await t.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`comissao:${casaId}:${l.id}:${mes}`]);
+      const ja = Number((await t.query('SELECT valor FROM comissao_lancada WHERE casa_id = $1 AND funcionario_id = $2 AND mes = $3', [casaId, l.id, mes])).rows[0]?.valor ?? 0);
+      const falta = cent(l.comissao - ja);
+      if (falta <= 0) return false;
+      const m = (await t.query(
+        `INSERT INTO movimento (casa_id, tipo, valor, data_fato, data_caixa, situacao, bolso, categoria)
+         VALUES ($1, 'saida', $2, $3, $4, 'pendente', 'negocio', 'comissoes') RETURNING id`, [casaId, falta, c.ate, vencimento ?? c.ate])).rows[0];
+      await t.query(`INSERT INTO comissao_lancada (casa_id, funcionario_id, mes, valor, movimento_id) VALUES ($1,$2,$3,$4,$5)
+        ON CONFLICT (casa_id, funcionario_id, mes) DO UPDATE SET valor = $4, movimento_id = $5, lancada_em = now()`, [casaId, l.id, mes, l.comissao, m.id]);
+      return true;
+    });
+    if (fez) lancadas++;
+  }
+  if (lancadas) await audita(casaId, { pessoaId, entidade: 'comissao', acao: 'lancou', depois: { mes, pessoas: lancadas, total: c.total } });
+  return { ok: true, lancadas };
+}

@@ -1,0 +1,44 @@
+{
+  "name": "financas-casa",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node --env-file=.env.local src/servidor.js",
+    "start": "node src/servidor.js",
+    "teste": "node testes/numero.test.mjs && node testes/parser.test.mjs && node testes/conversa.test.mjs && node testes/recorrentes.test.mjs && node testes/negocio.test.mjs && node testes/relatorio.test.mjs && node testes/analise.test.mjs && node testes/titular.test.mjs && node testes/planos.test.mjs && node testes/leitura.test.mjs && node testes/perguntas.test.mjs && node testes/contas.test.mjs && node testes/consertos.test.mjs && node testes/login.test.mjs && node testes/telefone.test.mjs && node testes/importar.test.mjs && node testes/municipios.test.mjs && node testes/planilha.test.mjs && node testes/telas.test.mjs && node testes/perfis.test.mjs && node testes/pix.test.mjs && node testes/fiscal.test.mjs && node testes/admin.test.mjs && node testes/crescimento.test.mjs && node testes/site.test.mjs && node testes/smoke.mjs && node testes/contabil.test.mjs && node testes/pdv.test.mjs && node testes/crm.test.mjs && node testes/maquininha.test.mjs && node testes/empresa-config.test.mjs && node testes/compras.test.mjs && node testes/lote.test.mjs && node testes/ajuda.test.mjs && node testes/nacional.test.mjs && node testes/sefaz.test.mjs && node testes/impressao.test.mjs",
+    "segredos": "powershell -ExecutionPolicy Bypass -File scripts/segredos.ps1",
+    "publicar": "powershell -ExecutionPolicy Bypass -File scripts/publicar.ps1",
+    "logs": "powershell -ExecutionPolicy Bypass -File scripts/logs.ps1",
+    "migrar": "node --env-file=.env.local scripts/migrar.mjs",
+    "teste:banco": "node --env-file=.env.local scripts/testes-sandbox.mjs",
+    "diagnostico": "node --env-file=.env.local scripts/diagnostico.mjs",
+    "token": "powershell -ExecutionPolicy Bypass -File scripts/token.ps1",
+    "teste:pesado": "node --env-file=.env.local testes/pesado.test.mjs",
+    "mutantes": "node --env-file=.env.local scripts/mutantes.mjs",
+    "chave": "powershell -ExecutionPolicy Bypass -File scripts/chave-descricao.ps1",
+    "usuario-app": "node --env-file=.env.local scripts/usuario-app.mjs",
+    "limpa-teste": "node --env-file=.env.local scripts/limpa-teste.mjs",
+    "solicitacoes": "node --env-file=.env.local scripts/solicitacoes.mjs",
+    "plano": "node --env-file=.env.local scripts/plano.mjs",
+    "entrar": "node --env-file=.env.local scripts/entrar.mjs",
+    "envios": "node --env-file=.env.local scripts/envios.mjs",
+    "admin": "node --env-file=.env.local scripts/admin.mjs",
+    "sandbox": "node --env-file=.env.local scripts/sandbox.mjs",
+    "sandbox:zerar": "node --env-file=.env.local scripts/sandbox.mjs --zerar"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.127.0",
+    "exceljs": "^4.4.0",
+    "node-forge": "^1.4.0",
+    "pg": "^8.23.0",
+    "qrcode-generator": "^2.0.4",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "jsqr": "^1.4.0"
+  }
+}
