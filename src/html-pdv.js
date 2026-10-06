@@ -21,7 +21,7 @@
  *     vale-troca;
  *   · sem internet a venda fica guardada e sobe sozinha — sem duplicar;
  *   · depois da venda: recibo (80 mm ou WhatsApp) e NFC-e.
- * Atalhos: F2 busca · F4 desconto · F6 cliente · F7 espera · F8 orçamento · F10 nova venda ·
+ * Atalhos: F2 busca · F3 vendedor · F4 desconto · F6 cliente · F7 espera · F8 orçamento · F10 nova venda ·
  * F9 pagar (com o pagamento aberto: concluir) · Alt+1…Alt+6 a forma de pagamento · Esc fecha.
  */
 import { esc, moldura, topo, ic } from './html.js';
@@ -31,6 +31,7 @@ import { BANDEIRAS } from './pdv/venda.js';
 import { REEMBOLSOS } from './pdv/devolucao.js';
 import { documentoBonito } from './empresa.js';
 import { PORTA_AGENTE } from './pdv/cupom.js';
+import { aplicaPromocoes } from './pdv/promocoes.js';
 
 const reais = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const pct = (v) => `${Number(v ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`;
@@ -265,6 +266,9 @@ body:has(.pdv){padding:0!important;background:#EEF1F5;overflow:hidden}
 .lista-cli small{color:var(--fraco)}
 .lista-cli .deve{color:#A8380A;font-weight:600}
 .lista-cli .tem-vale{color:#0F6B4C;font-weight:600}
+.it .dsc.promo{color:#A8380A;font-weight:600}
+.car-vend{display:block;margin:6px 16px 0;padding:4px 10px;border:1px dashed #C9D3CF;border-radius:8px;background:none;font-size:12.5px;color:var(--fraco);text-align:left;cursor:pointer}
+.car-vend.on{border-style:solid;border-color:#0F6B4C;color:#0F6B4C;font-weight:600}
 .msg{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--tinta);color:#fff;border-radius:12px;padding:10px 16px;font-size:14px;z-index:60;display:none;max-width:90vw}
 .msg.on{display:block}.msg.ruim{background:#A8380A}
 video.cam-v{width:100%;border-radius:12px;background:#000;max-height:50vh}
@@ -306,11 +310,24 @@ var vazio=function(){return {itens:[],desconto:0,cliente:null,pagos:[],venciment
 var E=vazio();
 try{var s=JSON.parse(localStorage.getItem(CHAVE)||'null');if(s&&s.itens)E=Object.assign(vazio(),s);}catch(e){}
 var guarda=function(){try{localStorage.setItem(CHAVE,JSON.stringify(E));}catch(e){}};
+// ---------------- vendedor (≠ operador do caixa): fica escolhido até trocar
+var VEND=null;try{VEND=JSON.parse(localStorage.getItem(CHAVE+':vend')||'null');}catch(e){}
+if(VEND&&!(D.vendedores||[]).some(function(v){return v.id===VEND.id;}))VEND=null;
+var vendedorAtual=function(){return VEND||((D.vendedores||[]).filter(function(v){return v.id===D.operadorId;})[0])||null;};
+function pintaVend(){var b=$('#vend');if(!b)return;var v=vendedorAtual();b.textContent='Vendedor: '+(v?v.nome:'quem está no caixa');b.classList.toggle('on',!!VEND);}
+function abreVendedor(){if(!(D.vendedores||[]).length)return;var l=$('#l-vend');l.textContent='';abre('#m-vend');
+  (D.vendedores||[]).forEach(function(v){l.appendChild(el('button',{type:'button',onclick:function(){VEND=v.id===D.operadorId?null:{id:v.id,nome:v.nome};try{localStorage.setItem(CHAVE+':vend',JSON.stringify(VEND));}catch(e){}fecha('#m-vend');pintaVend();}},[el('span',{text:v.nome+(v.id===D.operadorId?' (você)':'')})]));});}
+// ---------------- promoções automáticas (a MESMA função do servidor: pdv/promocoes.js)
+var aplicaPromocoes=${aplicaPromocoes.toString()};
+var hojeLocal=function(){var d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);};
+var promos=function(){var r=aplicaPromocoes(E.itens.map(function(i){return {produtoId:i.id,categoria:i.cat||null,quantidade:i.q,preco:i.p,precoTabela:i.pt};}),D.promos||[],hojeLocal());
+  E.itens.forEach(function(i,k){i.pr=r[k].desconto>0?Math.min(r[k].desconto,r2(i.q*i.p-(i.d||0))):0;i.prId=i.pr>0?r[k].promocaoId:null;i.prNome=i.pr>0?r[k].nome:null;});};
 var bruto=function(){return r2(E.itens.reduce(function(s,i){return s+i.q*i.p;},0));};
-var descItens=function(){return r2(E.itens.reduce(function(s,i){return s+(i.d||0);},0));};
+var promoTotal=function(){promos();return r2(E.itens.reduce(function(s,i){return s+(i.pr||0);},0));};
+var descItens=function(){var pt=promoTotal();return r2(pt+E.itens.reduce(function(s,i){return s+(i.d||0);},0));};
 var total=function(){return r2(Math.max(0,bruto()-descItens()-E.desconto));};
 var pago=function(){return r2(E.pagos.reduce(function(s,p){return s+p.valor;},0));};
-var pctDesc=function(){var abaixo=E.itens.reduce(function(s,i){return s+(i.pt!=null&&i.p<i.pt?(i.pt-i.p)*i.q:0);},0);var ref=bruto()+abaixo;return ref>0?r2((descItens()+E.desconto+abaixo)/ref*100):0;};
+var pctDesc=function(){var abaixo=E.itens.reduce(function(s,i){return s+(i.pt!=null&&i.p<i.pt?(i.pt-i.p)*i.q:0);},0);var pt=promoTotal();var ref=bruto()-pt+abaixo;return ref>0?r2((descItens()-pt+E.desconto+abaixo)/ref*100):0;};
 
 // ---------------- catálogo, busca e leitura de código
 var P=D.produtos, porCb={}, porSku={};
@@ -329,7 +346,7 @@ function achaCodigo(t){var p=porCb[t]||porSku[t.toLowerCase()];if(p)return {p:p,
   return null;}
 var ultimo=null;
 function adiciona(p,q,o){o=o||{};var x=!o.balanca&&E.itens.filter(function(i){return i.id===p.id&&i.p===Number(p.preco)&&!i.d&&!i.bal;})[0];
-  if(x)x.q=r3(x.q+q);else{x={id:p.id,nome:p.nome,p:Number(p.preco),q:q,tipo:p.tipo,pt:Number(p.preco),bal:!!o.balanca};
+  if(x)x.q=r3(x.q+q);else{x={id:p.id,nome:p.nome,p:Number(p.preco),q:q,tipo:p.tipo,pt:Number(p.preco),bal:!!o.balanca,cat:p.cat||null};
     if(o.etiqueta){var dif=r2(x.q*x.p-o.etiqueta);if(dif>0)x.d=dif;}E.itens.push(x);}
   ultimo=x;if(p.tipo==='produto'&&p.estoque<q)msg('Atenção: o estoque de '+p.nome+' está em '+virg(p.estoque)+'.',true);guarda();desenha();bip();
   if(aberto('#m-pag')){escolhe(forma,true);msg(p.nome+' entrou na venda — total '+brl(total()));}}
@@ -373,11 +390,11 @@ document.addEventListener('keydown',function(e){
 // ---------------- carrinho
 function desenha(){var box=$('#itens');box.textContent='';
   if(!E.itens.length)box.appendChild(el('div',{class:'car-vazio',text:'Carrinho vazio. Passe o leitor de código de barras, busque pelo nome ou toque num produto.'}));
-  E.itens.forEach(function(i,k){var liq=r2(i.q*i.p-(i.d||0));var linha=el('div',{class:'it'+(i===ultimo?' novo':'')},[el('button',{class:'nm',type:'button',title:'Mudar quantidade, preço ou desconto',onclick:function(){abreItem(k);},text:i.nome+(i.bal?' ⚖':'')}),el('span',{class:'tt',text:brl(liq)}),
+  promos();E.itens.forEach(function(i,k){var liq=r2(i.q*i.p-(i.d||0)-(i.pr||0));var linha=el('div',{class:'it'+(i===ultimo?' novo':'')},[el('button',{class:'nm',type:'button',title:'Mudar quantidade, preço ou desconto',onclick:function(){abreItem(k);},text:i.nome+(i.bal?' ⚖':'')}),el('span',{class:'tt',text:brl(liq)}),
     el('span',{class:'qt'},[el('button',{type:'button','aria-label':'Menos',onclick:function(){i.q=r3(i.q-1);if(i.q<=0)E.itens.splice(k,1);else if(i.d)i.d=Math.min(i.d,r2(i.q*i.p));guarda();desenha();}},['−']),el('span',{class:'q',text:virg(i.q)}),
       el('button',{type:'button','aria-label':'Mais',onclick:function(){i.q=r3(i.q+1);guarda();desenha();}},['+']),el('span',{text:'× '+brl(i.p)+(i.pt!=null&&i.p!==i.pt?' (tabela '+brl(i.pt)+')':'')})]),
     el('button',{class:'rm',type:'button',onclick:function(){E.itens.splice(k,1);guarda();desenha();}},['remover']),
-    i.d?el('span',{class:'dsc',text:'desconto − '+brl(i.d)}):null]);box.appendChild(linha);});
+    i.d?el('span',{class:'dsc',text:'desconto − '+brl(i.d)}):null,i.pr?el('span',{class:'dsc promo',text:'🏷 '+i.prNome+' − '+brl(i.pr)}):null]);box.appendChild(linha);});
   if(ultimo){var n=box.querySelector('.novo');if(n)n.scrollIntoView({block:'nearest'});ultimo=null;}
   $('#subtotal').textContent=brl(bruto());var dt=r2(descItens()+E.desconto);$('#desc').textContent=dt?'− '+brl(dt)+' ('+virg(pctDesc())+'%)':brl(0);$('#total').textContent=brl(total());
   $('#ncar').textContent=E.itens.reduce(function(s,i){return s+i.q;},0).toLocaleString('pt-BR');
@@ -438,6 +455,7 @@ function abreCliente(praCaderneta){var f=$('#f-cli'),l=$('#l-cli');abre('#m-cli'
     if(f.value.trim())l.appendChild(el('button',{type:'button',onclick:function(){E.cliente={id:null,nome:f.value.trim()};guarda();fecha('#m-cli');desenha();if(praCaderneta)pinta2();}},[el('span',{text:'+ Cadastrar "'+f.value.trim()+'"'})]));};
   f.oninput=pinta;pinta();setTimeout(function(){f.focus();},30);}
 $('#cli-nenhum').addEventListener('click',function(){E.cliente=null;guarda();fecha('#m-cli');desenha();});
+if($('#vend')){$('#vend').addEventListener('click',abreVendedor);$('#bt-vend').addEventListener('click',abreVendedor);pintaVend();}
 
 // ---------------- pagamento
 var forma='dinheiro', valeAtual=null;
@@ -562,8 +580,8 @@ $('#pin').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDe
 // ---------------- concluir (com fila para quando a internet cair)
 function conclui(pin){var bt=$('#p-add');if(bt.disabled)return;bt.disabled=true;bt.textContent='Registrando…';var libera=function(){bt.disabled=false;pinta2();};
   var envio=conclui.envio||(conclui.envio=uuid());
-  var corpo={envio:envio,itens:E.itens.map(function(i){return {produtoId:i.id,descricao:i.nome,quantidade:i.q,preco:i.p,desconto:i.d||0,precoTabela:i.pt};}),desconto:E.desconto,pagamentos:E.pagos,
-    cliente:E.cliente?{id:E.cliente.id,nome:E.cliente.nome}:null,vencimento:E.vencimento,propostaId:E.propostaId};
+  promos();var corpo={envio:envio,itens:E.itens.map(function(i){return {produtoId:i.id,descricao:i.nome,quantidade:i.q,preco:i.p,desconto:i.d||0,precoTabela:i.pt,promo:i.pr||0,promocaoId:i.prId||null};}),desconto:E.desconto,pagamentos:E.pagos,
+    cliente:E.cliente?{id:E.cliente.id,nome:E.cliente.nome}:null,vencimento:E.vencimento,propostaId:E.propostaId,vendedorId:VEND?VEND.id:null};
   if(pin)corpo.aprovacao={pin:pin};
   var troco=r2(E.pagos.reduce(function(s,p){return s+(p.troco||0);},0)),tel=E.cliente&&E.cliente.telefone;
   envia(corpo).then(function(r){libera();
@@ -687,6 +705,7 @@ document.addEventListener('keydown',function(e){
   else if(e.key==='F2'){e.preventDefault();busca.focus();busca.select();}
   else if(e.key==='F4'){e.preventDefault();desconto();}
   else if(e.key==='F6'){e.preventDefault();abreCliente(false);}
+  else if(e.key==='F3'){e.preventDefault();abreVendedor();}
   else if(e.key==='F7'){e.preventDefault();espera();}
   else if(e.key==='F8'){e.preventDefault();orcamento();}
   else if(e.key==='F9'){e.preventDefault();if(aberto('#m-pag'))adicionaPagamento();else abrePagamento();}
@@ -700,14 +719,16 @@ grade(filtra(''));desenha();busca.focus();
 })();
 `;
 
-export function paginaPdv({ dono, sessao, produtos, clientes, form, nonce, pix, nfce, nfceAuto = false, cfg, maq = null, supervisor = false, podeCadastrar = false, podeConfigurar = false, podeRelatorio = false, podeEtiquetas = false }) {
+export function paginaPdv({ dono, sessao, produtos, clientes, vendedores = [], operadorId = null, promocoes = [], form, nonce, pix, nfce, nfceAuto = false, cfg, maq = null, supervisor = false, podeCadastrar = false, podeConfigurar = false, podeRelatorio = false, podeEtiquetas = false }) {
   const m = maq ?? { provedor: 'nenhum', integrada: false, pixIntegrado: false };
   const dados = { sessao: sessao.id, casa: dono.casaId, form, pix, nfce, nfceAuto, formas: FORMAS, bandeiras: BANDEIRAS, supervisor, podeCadastrar,
     impressao: cfg.impressao, agente: PORTA_AGENTE, empresa: dono.negocio ?? '',
     maq: { provedor: m.provedor, cartao: !!m.integrada, pix: !!m.pixIntegrado, nome: { simulada: 'maquininha simulada', mercadopago: 'Mercado Pago Point' }[m.provedor] ?? null },
     cfg: { taxas: cfg.taxas, descontoMax: cfg.descontoMax, exigeDesconto: !!cfg.exigeGerente.desconto, balanca: { prefixo: cfg.balanca.prefixo, digitos: cfg.balanca.digitosCodigo, tipo: cfg.balanca.tipo } },
-    produtos: produtos.map((p) => ({ id: p.id, nome: p.nome, tipo: p.tipo, preco: p.preco, estoque: p.estoque, cb: p.cb, sku: p.sku })),
-    clientes: clientes.map((c) => ({ id: c.id, nome: c.nome, telefone: c.telefone, documento: c.documento ? documentoBonito(c.documento) : null, deve: c.deve, vale: c.vale })) };
+    produtos: produtos.map((p) => ({ id: p.id, nome: p.nome, tipo: p.tipo, preco: p.preco, estoque: p.estoque, cb: p.cb, sku: p.sku, cat: p.categoria ?? null })),
+    promos: promocoes,
+    clientes: clientes.map((c) => ({ id: c.id, nome: c.nome, telefone: c.telefone, documento: c.documento ? documentoBonito(c.documento) : null, deve: c.deve, vale: c.vale })),
+    vendedores: vendedores.map((v) => ({ id: v.id, nome: v.nome })), operadorId };
   // "<" escapado: um nome de produto com "</script>" não fecha o bloco de dados
   const json = JSON.stringify(dados).replace(/</g, '\\u003c');
   // Alt+1 … Alt+6 escolhem a forma (de qualquer lugar da tela: abre o pagamento já nela)
@@ -716,6 +737,7 @@ export function paginaPdv({ dono, sessao, produtos, clientes, form, nonce, pix, 
   const menu = [
     ['/pdv/receber', 'Receber caderneta'], ['/pdv/devolucao', 'Devolução / troca'], ['/pdv/movimento', 'Sangria / suprimento'],
     podeRelatorio ? ['/pdv/relatorio', 'Relatório do balcão'] : null, podeEtiquetas ? ['/pdv/etiquetas', 'Etiquetas de código de barras'] : null,
+    podeConfigurar ? ['/pdv/promocoes', 'Promoções'] : null,
     podeConfigurar ? ['/pdv/config', 'Configurar (taxas, PIN, balança)'] : null,
     ['/pdv/impressora', 'Impressora e gaveta'],
   ].filter(Boolean);
@@ -743,6 +765,7 @@ export function paginaPdv({ dono, sessao, produtos, clientes, form, nonce, pix, 
     <aside class="lado-car" aria-label="Carrinho">
       <button class="ver-car" id="ver-car" type="button">▲ ver o carrinho</button>
       <div class="car-cab"><h2>Carrinho · <span id="ncar">0</span></h2><span class="car-cli">${ic('clientes', 15)}<span id="cli">sem cliente</span></span></div>
+      ${vendedores.length ? '<button class="car-vend" id="vend" type="button" title="Quem vendeu (comissão e ranking) — F3"></button>' : ''}
       <div class="orc" id="orc"></div>
       <div class="itens" id="itens"></div>
       <div class="totais">
@@ -752,6 +775,7 @@ export function paginaPdv({ dono, sessao, produtos, clientes, form, nonce, pix, 
         <div class="tot"><span>Total</span><b id="total">R$ 0,00</b></div>
         <div class="botoes">
           <button class="bp" id="bt-cli" type="button">${ic('clientes', 16)} Cliente <span class="atalho">F6</span></button>
+          ${vendedores.length ? '<button class="bp" id="bt-vend" type="button">Vendedor <span class="atalho">F3</span></button>' : ''}
           <button class="bp" id="bt-desc" type="button">% Desconto <span class="atalho">F4</span></button>
           <button class="bp" id="bt-espera" type="button">⏸ Espera <span class="atalho">F7</span></button>
           <button class="bp" id="bt-orc" type="button">Orçamento <span class="atalho">F8</span></button>
@@ -814,6 +838,12 @@ export function paginaPdv({ dono, sessao, produtos, clientes, form, nonce, pix, 
 <div class="modal" id="m-espera" role="dialog" aria-modal="true" aria-label="Vendas em espera"><div class="caixa-m">
   <h3>Vendas em espera</h3><div class="dica">Toque para retomar. O carrinho atual (se houver) vai para a espera.</div>
   <div class="lista-cli" id="l-espera"></div><div class="acoes-m"><button class="bp" type="button" data-fecha>Fechar</button></div>
+</div></div>
+
+<div class="modal" id="m-vend" role="dialog" aria-modal="true" aria-label="Vendedor"><div class="caixa-m">
+  <h3>Quem vendeu?</h3><div class="dica">A venda conta para a comissão e o ranking de quem atendeu o cliente. Fica escolhido para as próximas vendas até você trocar.</div>
+  <div class="lista-cli" id="l-vend"></div>
+  <div class="acoes-m"><button class="bp" type="button" data-fecha>Fechar</button></div>
 </div></div>
 
 <div class="modal" id="m-cli" role="dialog" aria-modal="true" aria-label="Cliente"><div class="caixa-m">
@@ -1090,6 +1120,10 @@ export function paginaRelatorioPdv({ dono, plano, nonce, r }) {
       <tbody>${r.formas.map((f) => `<tr><td>${esc(FORMAS[f.forma] ?? f.forma)}</td><td class="d">${f.n}</td><td class="d">${reais(f.valor)}</td><td class="d">${f.taxa ? reais(f.taxa) : '—'}</td></tr>`).join('') || '<tr><td colspan="4" class="vazio">Sem vendas no período.</td></tr>'}</tbody></table></section>
     <section class="cx"><h2>Por operador</h2><table class="rel" style="margin-top:8px"><thead><tr><th>Operador</th><th class="d">Vendas</th><th class="d">Total</th></tr></thead>
       <tbody>${r.operadores.map((o) => `<tr><td>${esc(o.operador)}</td><td class="d">${o.n}</td><td class="d">${reais(o.total)}</td></tr>`).join('') || '<tr><td colspan="3" class="vazio">—</td></tr>'}</tbody></table></section>
+    ${(r.vendedores ?? []).length ? `<section class="cx"><h2>Por vendedor</h2><table class="rel" style="margin-top:8px"><thead><tr><th>Quem vendeu</th><th class="d">Vendas</th><th class="d">Total</th></tr></thead>
+      <tbody>${r.vendedores.map((o) => `<tr><td>${esc(o.vendedor)}</td><td class="d">${o.n}</td><td class="d">${reais(o.total)}</td></tr>`).join('')}</tbody></table></section>` : ''}
+    ${(r.promocoes ?? []).length ? `<section class="cx"><h2>Promoções</h2><table class="rel" style="margin-top:8px"><thead><tr><th>Promoção</th><th class="d">Vendas</th><th class="d">Vendido</th><th class="d">Desconto</th></tr></thead>
+      <tbody>${r.promocoes.map((o) => `<tr><td>${esc(o.nome)}</td><td class="d">${o.vendas}</td><td class="d">${reais(o.total)}</td><td class="d">${reais(o.desconto)}</td></tr>`).join('')}</tbody></table></section>` : ''}
     <section class="cx"><h2>Hora do dia</h2><div style="margin-top:8px">${r.horas.map((h) => `<div class="barra-h"><span style="width:38px">${String(h.h).padStart(2, '0')}h</span><i style="width:${Math.round((h.total / maxH) * 70)}%"></i><span>${reais(h.total)} · ${h.n}</span></div>`).join('') || '<div class="dica">—</div>'}</div></section>
     <section class="cx"><h2>Mais vendidos</h2><table class="rel" style="margin-top:8px"><thead><tr><th>Item</th><th class="d">Qtd.</th><th class="d">Total</th></tr></thead>
       <tbody>${r.top.map((t) => `<tr><td>${esc(t.descricao)}</td><td class="d">${String(t.q).replace('.', ',')}</td><td class="d">${reais(t.total)}</td></tr>`).join('') || '<tr><td colspan="3" class="vazio">—</td></tr>'}</tbody></table></section>
@@ -1165,4 +1199,39 @@ h1{font-size:14px;text-align:center;margin:0}p{margin:2px 0;text-align:center}ta
 <div class="acoes"><button type="button" id="imprimir">Imprimir</button><a class="z" href="${esc(destino)}" target="_blank" rel="noopener">WhatsApp</a></div>
 <script nonce="${esc(nonce)}">document.getElementById('imprimir').addEventListener('click',function(){window.print();});${zap ? `location.href=${JSON.stringify(destino)};` : ''}</script>
 </body></html>`;
+}
+
+/** PDV → Promoções: o desconto que entra sozinho no carrinho. */
+export function paginaPromocoes({ dono, plano, form, nonce, promocoes, produtos, categorias, tipos, dias, aviso = null, erro = null }) {
+  const regra = (p) => {
+    const alvo = p.produto ? esc(p.produto) : p.categoria ? `categoria ${esc(p.categoria)}` : 'toda a loja';
+    const quando = [p.inicio ? `de ${dataBr(p.inicio)}` : '', p.fim ? `até ${dataBr(p.fim)}` : '', p.dias?.length ? `só ${p.dias.map((d) => dias[d]).join(', ')}` : ''].filter(Boolean).join(' ');
+    const como = { percentual: `${pct(p.percentual)} de desconto`, preco: `por ${reais(p.preco)}`, leve_pague: `leve ${p.leve}, pague ${p.pague}`, atacado: `${pct(p.percentual)} a partir de ${String(p.minimo).replace('.', ',')} un.` }[p.tipo];
+    return `${como} · ${alvo}${quando ? ` · ${quando}` : ''}`;
+  };
+  const corpo = `${topo(dono, 'pdv', '', plano)}<style>${ESTILO_CAIXA}</style>
+<main class="env">
+  <div class="secao" style="margin-top:0"><div><h1>Promoções</h1><div class="dica">A promoção entra sozinha no carrinho do PDV, sem PIN do gerente: leve 3 pague 2, preço de oferta, desconto por categoria ou de atacado. Cada item recebe a que dá mais desconto. Item com preço mexido à mão fica de fora.</div></div><a class="bt" href="/pdv">Voltar ao PDV</a></div>
+  ${aviso ? `<div class="aviso" style="${verde}">${esc(aviso)}</div>` : ''}${erro ? `<div class="aviso">${esc(erro)}</div>` : ''}
+  <div class="duas">
+  <section class="cx cx-abrir" style="max-width:none"><h2>Nova promoção</h2>
+    <form method="post" action="/pdv/promocoes"><input type="hidden" name="form" value="${esc(form)}"><input type="hidden" name="acao" value="criar">
+      <label>Nome (aparece no carrinho)<input name="nome" maxlength="60" required placeholder="Ex.: Terça da ração" style="font-size:16px"></label>
+      <label>Tipo<select name="tipo">${Object.entries(tipos).map(([k, r]) => `<option value="${k}">${esc(r)}</option>`).join('')}</select></label>
+      <div class="lin"><label>Produto<select name="produto"><option value="">— nenhum (use a categoria ou a loja toda) —</option>${produtos.map((p) => `<option value="${esc(p.id)}">${esc(p.nome)} · ${reais(p.preco)}</option>`).join('')}</select></label>
+        <label>ou categoria<select name="categoria"><option value="">— toda a loja —</option>${categorias.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></label></div>
+      <div class="lin"><label>Desconto (%)<input name="percentual" inputmode="decimal" placeholder="10" style="font-size:16px"></label>
+        <label>Preço promocional (R$)<input name="preco" inputmode="decimal" placeholder="só no tipo Preço" style="font-size:16px"></label></div>
+      <div class="lin"><label>Leve<input name="leve" inputmode="numeric" placeholder="3" style="font-size:16px"></label><label>Pague<input name="pague" inputmode="numeric" placeholder="2" style="font-size:16px"></label>
+        <label>Atacado a partir de (un.)<input name="minimo" inputmode="decimal" placeholder="12" style="font-size:16px"></label></div>
+      <div class="lin"><label>Começa<input type="date" name="inicio" style="font-size:15px"></label><label>Termina<input type="date" name="fim" style="font-size:15px"></label></div>
+      <label>Só nestes dias (nenhum marcado = todos)</label><div class="opcoes">${dias.map((d, i) => `<label><input type="checkbox" name="dias" value="${i}"> ${d}</label>`).join('')}</div>
+      <button class="bt" type="submit" style="margin-top:12px">Criar a promoção</button></form></section>
+  <section class="cx" style="max-width:none"><h2>Promoções da loja</h2>
+    <table class="rel" style="margin-top:8px"><thead><tr><th>Promoção</th><th class="d">Vendas</th><th class="d">Desconto dado</th><th></th></tr></thead>
+    <tbody>${promocoes.map((p) => `<tr><td><b>${esc(p.nome)}</b>${p.ativa ? '' : ' <span class="selo">encerrada</span>'}<br><small>${regra(p)}</small></td><td class="d">${p.vendas}</td><td class="d">${reais(p.desconto_dado)}</td>
+      <td class="d">${p.ativa ? `<form method="post" action="/pdv/promocoes"><input type="hidden" name="form" value="${esc(form)}"><input type="hidden" name="acao" value="encerrar"><input type="hidden" name="id" value="${esc(p.id)}"><button class="bt2" type="submit">Encerrar</button></form>` : ''}</td></tr>`).join('') || '<tr><td colspan="4" class="vazio">Nenhuma promoção ainda.</td></tr>'}</tbody></table></section>
+  </div>
+</main>`;
+  return moldura('Promoções', corpo, nonce);
 }

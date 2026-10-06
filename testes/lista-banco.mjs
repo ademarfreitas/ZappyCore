@@ -36,4 +36,5 @@ export const ARQUIVOS_COM_BANCO = [
   'auditoria-banco.test.mjs',
   'nfce-direta-banco.test.mjs',
   'diario-banco.test.mjs',
+  'pdv2-banco.test.mjs',
 ];

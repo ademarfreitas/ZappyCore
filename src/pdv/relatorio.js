@@ -11,7 +11,7 @@ const cent = (v) => Math.round((Number(v) || 0) * 100) / 100;
 export async function relatorioPdv(casaId, de, ate) {
   const p = [casaId, de, ate];
   const daVenda = `v.casa_id = $1 AND v.caixa_sessao_id IS NOT NULL AND v.status = 'confirmada' AND v.data BETWEEN $2 AND $3`;
-  const [geral, formas, operadores, horas, top, cancel, devol, caixas, maquininha, vales] = await Promise.all([
+  const [geral, formas, operadores, horas, top, cancel, devol, caixas, maquininha, vales, vendedores, promos] = await Promise.all([
     consulta(`SELECT count(*)::int AS n, COALESCE(sum(total), 0)::float AS total, COALESCE(sum(desconto), 0)::float AS descontos,
                      count(*) FILTER (WHERE desconto_aprovado_por IS NOT NULL)::int AS aprovados,
                      COALESCE(sum(total - custo_total), 0)::float AS margem
@@ -37,6 +37,13 @@ export async function relatorioPdv(casaId, de, ate) {
                 FROM movimento WHERE casa_id = $1 AND auto_liquida AND situacao = 'pendente' AND cancelado_em IS NULL`, [casaId]),
     consulta(`SELECT count(*)::int AS n, COALESCE(sum(saldo), 0)::float AS saldo FROM vale
                WHERE casa_id = $1 AND saldo > 0 AND (validade IS NULL OR validade >= current_date)`, [casaId]),
+    // quem VENDEU (≠ quem estava no caixa): comissão e ranking
+    consulta(`SELECT COALESCE(f.nome, 'Sem vendedor') AS vendedor, count(*)::int AS n, sum(v.total)::float AS total
+                FROM venda v LEFT JOIN funcionario f ON f.id = v.vendedor_id WHERE ${daVenda} AND v.caixa_sessao_id IS NOT NULL
+               GROUP BY 1 ORDER BY 3 DESC`, p),
+    consulta(`SELECT pr.nome, count(DISTINCT v.id)::int AS vendas, sum(i.desconto_promocao)::float AS desconto, sum(i.total)::float AS total
+                FROM venda_item i JOIN venda v ON v.id = i.venda_id JOIN promocao pr ON pr.id = i.promocao_id
+               WHERE ${daVenda} GROUP BY pr.nome ORDER BY 4 DESC`, p),
   ]);
   const g = geral.rows[0];
   const difs = caixas.rows.filter((x) => Math.abs(x.diferenca ?? 0) >= 0.01);
@@ -46,6 +53,8 @@ export async function relatorioPdv(casaId, de, ate) {
     formas: formas.rows.map((x) => ({ ...x, valor: cent(x.valor), taxa: cent(x.taxa) })),
     taxas: cent(formas.rows.reduce((s, x) => s + (x.taxa ?? 0), 0)),
     operadores: operadores.rows,
+    vendedores: vendedores.rows,
+    promocoes: promos.rows.map((x) => ({ ...x, desconto: cent(x.desconto), total: cent(x.total) })),
     horas: horas.rows,
     top: top.rows,
     cancelamentos: cancel.rows[0],

@@ -20,6 +20,7 @@ import { marcaOperacao, gravaOperacao, desfazOperacao, novaOperacao } from '../o
 import { configPdv, contasPdv, recebiveisDoCartao, aprovacao } from './config.js';
 import { cobrancaParaVenda } from './maquininha.js';
 import { creditoDoCliente, podeVenderAPrazo } from '../credito.js';
+import { promocoesDaVenda } from './promocoes.js';
 
 const cent = (v) => Math.round((Number(v) || 0) * 100) / 100;
 export const FORMAS_PDV = ['dinheiro', 'pix', 'debito', 'credito', 'caderneta', 'vale'];
@@ -44,22 +45,27 @@ export function validaVendaPdv(p) {
     preco: cent(i?.preco),
     desconto: cent(i?.desconto ?? 0),
     precoTabela: i?.precoTabela === undefined || i?.precoTabela === null ? null : cent(i.precoTabela),
+    // promoção automática: posta pelo SERVIDOR (vendePdv recalcula), nunca a do navegador
+    promo: cent(i?.promo ?? 0),
+    promocaoId: /^[0-9a-f-]{36}$/i.test(i?.promocaoId ?? '') && cent(i?.promo ?? 0) > 0 ? i.promocaoId : null,
   }));
   if (limpos.some((i) => !(i.quantidade > 0) || i.quantidade > 100000)) erros.push('Quantidade inválida em algum item.');
   if (limpos.some((i) => !(i.preco >= 0) || i.preco > 10000000)) erros.push('Preço inválido em algum item.');
   if (limpos.some((i) => !i.produtoId && !i.descricao)) erros.push('Item avulso precisa de descrição.');
-  if (limpos.some((i) => !(i.desconto >= 0) || i.desconto > cent(i.quantidade * i.preco))) erros.push('Desconto de item maior que o item.');
+  if (limpos.some((i) => !(i.desconto >= 0) || !(i.promo >= 0) || cent(i.desconto + i.promo) > cent(i.quantidade * i.preco))) erros.push('Desconto de item maior que o item.');
   const bruto = cent(limpos.reduce((s, i) => s + i.quantidade * i.preco, 0));
-  const descItens = cent(limpos.reduce((s, i) => s + i.desconto, 0));
+  const promo = cent(limpos.reduce((s, i) => s + i.promo, 0));
+  const descItens = cent(limpos.reduce((s, i) => s + i.desconto + i.promo, 0));
   const descontoTotal = cent(p?.desconto ?? 0);
   if (!(descontoTotal >= 0) || descontoTotal > cent(bruto - descItens)) erros.push('O desconto não pode passar do valor da venda.');
   const desconto = cent(descItens + descontoTotal);
   const total = cent(bruto - desconto);
   if (!(total > 0) && !erros.length) erros.push('A venda precisa ter valor.');
-  // preço mexido para baixo da tabela também é desconto (conta para o limite)
+  // preço mexido para baixo da tabela também é desconto (conta para o limite);
+  // a promoção automática NÃO conta: o dono já decidiu esse desconto
   const abaixoDaTabela = cent(limpos.reduce((s, i) => s + (i.precoTabela !== null && i.preco < i.precoTabela ? (i.precoTabela - i.preco) * i.quantidade : 0), 0));
-  const referencia = cent(bruto + abaixoDaTabela);
-  const pctDesconto = referencia > 0 ? Math.round(((desconto + abaixoDaTabela) / referencia) * 10000) / 100 : 0;
+  const referencia = cent(bruto - promo + abaixoDaTabela);
+  const pctDesconto = referencia > 0 ? Math.round(((desconto - promo + abaixoDaTabela) / referencia) * 10000) / 100 : 0;
 
   const pags = (Array.isArray(p?.pagamentos) ? p.pagamentos : []).map((x) => ({
     forma: x?.forma, valor: cent(x?.valor), recebido: x?.recebido === undefined || x?.recebido === null || x?.recebido === '' ? null : cent(x.recebido),
@@ -90,17 +96,23 @@ export function validaVendaPdv(p) {
   const vencimento = /^\d{4}-\d{2}-\d{2}$/.test(p?.vencimento ?? '') ? p.vencimento : null;
   const propostaId = /^[0-9a-f-]{36}$/i.test(p?.propostaId ?? '') ? p.propostaId : null;
   return erros.length ? { ok: false, erros }
-    : { ok: true, itens: limpos, bruto, desconto, descontoTotal, total, pctDesconto, pagamentos: pags, troco: cent(pags.reduce((s, x) => s + x.troco, 0)), clienteId, clienteNome, vencimento, propostaId };
+    : { ok: true, itens: limpos, bruto, desconto, descontoTotal, promo, total, pctDesconto, pagamentos: pags, troco: cent(pags.reduce((s, x) => s + x.troco, 0)), clienteId, clienteNome, vencimento, propostaId };
 }
 
 /** O catálogo para a tela (produtos e serviços ativos, com o que mais sai primeiro). */
 export async function catalogoPdv(casaId) {
   const r = await consulta(
-    `SELECT p.id, p.nome, p.tipo, p.preco::float AS preco, p.estoque::float AS estoque, p.codigo_barras AS cb, p.sku,
+    `SELECT p.id, p.nome, p.tipo, p.preco::float AS preco, p.estoque::float AS estoque, p.codigo_barras AS cb, p.sku, p.categoria,
             COALESCE((SELECT sum(vi.quantidade) FROM venda_item vi JOIN venda v ON v.id = vi.venda_id
                        WHERE vi.produto_id = p.id AND v.data >= current_date - 60 AND v.status = 'confirmada'), 0)::float AS giro
        FROM produto p WHERE p.casa_id = $1 AND p.ativo ORDER BY giro DESC, p.nome LIMIT 3000`, [casaId]);
   return r.rows;
+}
+
+/** Quem pode ser o vendedor da venda (a equipe ativa que vende). Vendedor ≠ operador do caixa. */
+export async function vendedoresPdv(casaId) {
+  return (await consulta(
+    `SELECT id, nome, cargo FROM funcionario WHERE casa_id = $1 AND ativo AND cargo IN ('vendedor', 'gerente', 'proprietario') ORDER BY nome LIMIT 200`, [casaId])).rows;
 }
 
 /** Os clientes para a caderneta e o "CPF na nota" (com o que cada um já deve e o vale que tem). */
@@ -131,8 +143,17 @@ export async function vendePdv(casaId, p, ctx) {
   // (sem isso, mexer na requisição dava desconto acima do limite sem o PIN)
   const ids = (Array.isArray(p?.itens) ? p.itens : []).map((i) => i?.produtoId).filter((x) => /^[0-9a-f-]{36}$/i.test(x ?? ''));
   if (ids.length) {
-    const tabela = new Map((await consulta('SELECT id, preco::float AS preco FROM produto WHERE casa_id = $1 AND id = ANY($2::uuid[])', [casaId, ids])).rows.map((x) => [x.id, x.preco]));
-    p = { ...p, itens: p.itens.map((i) => (tabela.has(String(i?.produtoId).toLowerCase()) ? { ...i, precoTabela: tabela.get(String(i.produtoId).toLowerCase()) } : i)) };
+    const linhas = (await consulta('SELECT id, preco::float AS preco, categoria FROM produto WHERE casa_id = $1 AND id = ANY($2::uuid[])', [casaId, ids])).rows;
+    const tabela = new Map(linhas.map((x) => [x.id, x.preco]));
+    const categoria = new Map(linhas.map((x) => [x.id, x.categoria]));
+    p = { ...p, itens: p.itens.map((i) => (tabela.has(String(i?.produtoId).toLowerCase()) ? { ...i, precoTabela: tabela.get(String(i.produtoId).toLowerCase()), categoria: categoria.get(String(i.produtoId).toLowerCase()) } : { ...i, categoria: null })) };
+  } else if (Array.isArray(p?.itens)) p = { ...p, itens: p.itens.map((i) => ({ ...i, categoria: null })) };
+  if (Array.isArray(p?.itens)) {
+    // promoções: recalculadas aqui, com as do banco (pdv/promocoes.js → promocoesDaVenda)
+    const promos = await promocoesDaVenda(casaId, p.itens, ctx.hoje ?? new Date().toISOString().slice(0, 10));
+    // a promoção não passa do que sobra do item depois do desconto à mão (a tela faz igual)
+    const teto = (i) => Math.max(0, cent(Number(i?.quantidade) * Number(i?.preco) - (Number(i?.desconto) || 0)));
+    p = { ...p, itens: p.itens.map((i, k) => { const d = Math.min(promos[k].desconto, teto(i)); return { ...i, promo: d, promocaoId: d > 0 ? promos[k].promocaoId : null }; }) };
   }
   const v = validaVendaPdv(p);
   if (!v.ok) return { erro: v.erros[0], erros: v.erros };
@@ -210,26 +231,30 @@ export async function vendePdv(casaId, p, ctx) {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [casaId]);
       const numero = (await c.query('SELECT COALESCE(MAX(numero), 0) + 1 AS n FROM venda WHERE casa_id = $1', [casaId])).rows[0].n;
       const forma = v.pagamentos.length === 1 ? v.pagamentos[0].forma : 'misto';
+      // o vendedor escolhido na tela (comissão e ranking), se for da equipe ativa; senão, quem opera o caixa
+      const escolhido = /^[0-9a-f-]{36}$/i.test(p?.vendedorId ?? '')
+        ? (await c.query(`SELECT id FROM funcionario WHERE id = $1 AND casa_id = $2 AND ativo`, [p.vendedorId, casaId])).rows[0]?.id ?? null : null;
+      const vendedorId = escolhido ?? ctx.vendedorId ?? null;
       const venda = (await c.query(
         `INSERT INTO venda (casa_id, numero, cliente_id, data, status, total, custo_total, vendedor_id, forma_pagamento, desconto, caixa_sessao_id, pdv_envio, proposta_id, desconto_aprovado_por)
          VALUES ($1, $2, $3, $4, 'confirmada', $5, 0, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
-        [casaId, numero, clienteId, ctx.hoje, v.total, ctx.vendedorId ?? null, forma, v.desconto, ctx.sessaoId, envio, v.propostaId, aprovadoPor])).rows[0];
+        [casaId, numero, clienteId, ctx.hoje, v.total, vendedorId, forma, v.desconto, ctx.sessaoId, envio, v.propostaId, aprovadoPor])).rows[0];
 
       // itens: o desconto do total se reparte na proporção de cada um (margem e ABC leem os itens)
       const liquidoSemTotal = cent(v.bruto - (v.desconto - v.descontoTotal));
       let resta = v.descontoTotal, custoTotal = 0;
       const avisos = [];
       for (const [k, it] of v.itens.entries()) {
-        const liquidoItem = cent(it.quantidade * it.preco - it.desconto);
+        const liquidoItem = cent(it.quantidade * it.preco - it.desconto - it.promo);
         const dTotal = k === v.itens.length - 1 ? cent(resta) : cent(liquidoSemTotal ? v.descontoTotal * (liquidoItem / liquidoSemTotal) : 0);
         resta = cent(resta - dTotal);
         const prod = it.produtoId ? (await c.query('SELECT id, nome, tipo, custo::float AS custo FROM produto WHERE id = $1 AND casa_id = $2', [it.produtoId, casaId])).rows[0] : null;
         const custo = prod ? Number(prod.custo) || 0 : 0;
         custoTotal += custo * it.quantidade;
         await c.query(
-          `INSERT INTO venda_item (venda_id, casa_id, produto_id, descricao, quantidade, preco_unitario, custo_unitario, desconto)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-          [venda.id, casaId, prod?.id ?? null, prod?.nome ?? it.descricao, it.quantidade, it.preco, custo, cent(it.desconto + dTotal)]);
+          `INSERT INTO venda_item (venda_id, casa_id, produto_id, descricao, quantidade, preco_unitario, custo_unitario, desconto, promocao_id, desconto_promocao)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [venda.id, casaId, prod?.id ?? null, prod?.nome ?? it.descricao, it.quantidade, it.preco, custo, cent(it.desconto + it.promo + dTotal), it.promocaoId, it.promo]);
         if (prod?.tipo === 'produto') {
           const e = await baixaNaVenda(c, casaId, { produto: prod.nome, quantidade: it.quantidade, vendaId: venda.id });
           if (e && (e.baixo || e.negativo)) avisos.push({ produto: prod.nome, restante: e.restante });
