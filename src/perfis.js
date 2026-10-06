@@ -301,6 +301,11 @@ export function permissaoDaRota(metodo, caminho) {
   if (c === '/clientes') return 'clientes.ver';
   if (new RegExp(`^/clientes/${id}$`, 'i').test(c)) return post ? 'clientes.editar' : 'clientes.ver';
   if (c === '/produtos') return 'produtos.ver';
+  // grade (tamanho e cor): ver é de quem vê produtos; criar e dar entrada, de quem edita
+  if (c === '/produtos/grades' || new RegExp(`^/produtos/grades/${id}$`, 'i').test(c)) return post ? 'produtos.editar' : 'produtos.ver';
+  // estoque nas lojas: ver é do estoque; transferir e receber, de quem movimenta
+  if (c === '/estoque/lojas') return 'estoque.ver';
+  if (c === '/estoque/transferencias' || new RegExp(`^/estoque/transferencias/${id}$`, 'i').test(c)) return post ? 'estoque.movimentar' : 'estoque.ver';
   if (c === '/vendas') return ['vendas.ver', 'vendas.proprias'];
   if (c === '/vender') return 'vendas.lancar';
   // serviços: o mesmo catálogo dos produtos, as mesmas permissões

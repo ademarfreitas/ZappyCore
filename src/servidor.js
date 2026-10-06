@@ -89,6 +89,7 @@ import { rotasDoCrm, crmDaFicha } from './crm/web.js';
 import { respostaCrm } from './crm/zap.js';
 import { rotasDaEmpresaConfig } from './empresa-config.js';
 import { rotasDeCompras } from './compras/web.js';
+import { rotasDeEstoque } from './estoque-web.js';
 import { registraAviso, avisosRecentes, naoLidos, marcaLidos, preferenciaDeAvisos, salvaPreferenciaDeAvisos, PREFERENCIAS } from './avisos.js';
 import { dadosDoDia, textoDoDia, rodaAgenda, resumoDaCasa, salvaResumo, DESTINOS as DESTINOS_DO_RESUMO } from './diario.js';
 import { blocoCrmDaFicha } from './html-crm.js';
@@ -2426,6 +2427,8 @@ function recursoDaRota(c) {
   if (c === '/pdv' || c.startsWith('/pdv/')) return 'pdv';
   if (c === '/crm' || c.startsWith('/crm/')) return 'crm';
   if (c === '/estoque/nota') return 'estoque';
+  if (c === '/produtos/grades' || c.startsWith('/produtos/grades/')) return 'estoque';
+  if (c === '/estoque/lojas' || c === '/estoque/transferencias' || c.startsWith('/estoque/transferencias/')) return 'multiempresa';
   if (c === '/contador' || c.startsWith('/contador/')) return 'contador';
   if (c === '/gerencial/orcamento' || c === '/gerencial/projecao' || c === '/gerencial/mes') return 'comparativo';
   if (c === '/contratos') return 'contratos';
@@ -3877,6 +3880,13 @@ function comprasWeb() {
   return rotasDeComprasMontadas;
 }
 
+/** Grade de produto e estoque entre lojas (estoque-web.js). */
+let rotasDeEstoqueMontadas = null;
+function estoqueWeb() {
+  rotasDeEstoqueMontadas ??= rotasDeEstoque({ donoOuEntrar, html, tokenDoForm, corpoCru, corpoRecusado, cabecalhosSeguros, hojeISO });
+  return rotasDeEstoqueMontadas;
+}
+
 /** O CRM (crm/web.js). Montado na primeira vez que é pedido. */
 let rotasDeCrm = null;
 function crmWeb() {
@@ -3970,6 +3980,7 @@ const servidor = http.createServer(async (req, res) => {
     if (temBanco() && await pdvWeb()(req, res, url)) return;
     // entrada de mercadoria pela NF-e de compra (XML do fornecedor)
     if (temBanco() && await comprasWeb()(req, res, url)) return;
+    if (temBanco() && await estoqueWeb()(req, res, url)) return;
     // Minha Empresa: recebimentos/maquininha e código de barras/balança
     if (temBanco() && await empresaConfigWeb()(req, res, url)) return;
     // CRM: hoje, clientes por segmento, funil e campanhas

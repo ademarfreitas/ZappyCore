@@ -39,4 +39,5 @@ export const ARQUIVOS_COM_BANCO = [
   'pdv2-banco.test.mjs',
   'cashback-banco.test.mjs',
   'repasse-banco.test.mjs',
+  'grade-banco.test.mjs',
 ];
