@@ -90,6 +90,7 @@ import { respostaCrm } from './crm/zap.js';
 import { rotasDaEmpresaConfig } from './empresa-config.js';
 import { rotasDeCompras } from './compras/web.js';
 import { registraAviso, avisosRecentes, naoLidos, marcaLidos, preferenciaDeAvisos, salvaPreferenciaDeAvisos, PREFERENCIAS } from './avisos.js';
+import { dadosDoDia, textoDoDia, rodaAgenda, resumoDaCasa, salvaResumo, DESTINOS as DESTINOS_DO_RESUMO } from './diario.js';
 import { blocoCrmDaFicha } from './html-crm.js';
 import { fechamentoDoMes, textoDoFechamento } from './contabil/apuracao.js';
 import { assinaturaDaCasa, textoDaAssinatura } from './pagamento/assinaturas.js';
@@ -573,6 +574,22 @@ async function lancamento(telefone, texto, estado, { origem = 'texto', pronto = 
     const res0 = await comoFoiOMes(quem.casa_id, hojeISO(), { acoes: pan?.analise?.acoes ?? [] });
     const casaNome = (await consulta('SELECT negocio_nome FROM casa WHERE id = $1', [quem.casa_id])).rows[0]?.negocio_nome ?? '';
     return await enviaTexto(telefone, await narrativa(textoDoMes(res0), { negocio: casaNome }));
+  }
+  if (/^(resumo do dia|resumo diario|resumo de hoje|resumo de ontem|como foi ontem)$/.test(cmd)) {
+    await guardaRascunho(telefone, estado, null);
+    if (!acesso.pode('relatorios')) return await enviaTexto(telefone, textoSemPermissao(acesso));
+    const casaNome = (await consulta('SELECT negocio_nome FROM casa WHERE id = $1', [quem.casa_id])).rows[0]?.negocio_nome ?? '';
+    const nome = String(quem.nome ?? '').split(' ')[0];
+    return await enviaTexto(telefone, textoDoDia(await dadosDoDia(quem.casa_id, hojeISO()), { nome, empresa: casaNome }));
+  }
+  if (/^(tarefas|minhas tarefas|alertas|pendencias|pontos de atencao)$/.test(cmd)) {
+    await guardaRascunho(telefone, estado, null);
+    if (await trancado('tarefas')) return;
+    const minhas = acesso.pode('equipe.ver') ? null : acesso.funcionarioId ?? SEM_NINGUEM;
+    const ts = await tarefasDaCasa(quem.casa_id, { situacao: 'aberta', responsavelId: minhas, limite: 10 });
+    if (!ts.length) return await enviaTexto(telefone, '✅ Nenhuma tarefa em aberto.');
+    const ic = { vermelho: '🔴', ambar: '🟡', azul: '🔵' };
+    return await enviaTexto(telefone, `📋 *Tarefas em aberto*\n${ts.map((t) => `${ic[t.nivel] ?? '•'} #${t.numero} ${t.titulo}${t.prazo ? ` (até ${String(t.prazo).slice(8, 10)}/${String(t.prazo).slice(5, 7)})` : ''}`).join('\n')}\n\nPara fechar: _feito 12_`);
   }
   const precisa = permissaoDaIntencao(r);
   if (precisa && !acesso.pode(precisa)) {
@@ -2027,7 +2044,8 @@ async function empresaWeb(req, res, url, { salvou = false, erros = {}, valores =
   const logo = await logoDaEmpresa(dono.casaId);
   const nonce = randomBytes(16).toString('base64');
   const avisos = { atual: await preferenciaDeAvisos(dono.casaId).catch(() => 'importantes'), opcoes: PREFERENCIAS, salvo: url.searchParams.get('avisos') === 'salvo' };
-  html(res, paginaEmpresa({ dono, dados, plano, salvou, erros, valores, nonce, form: tokenDoForm(req), logo, logoAviso, avisos }), cabecalhosSeguros(nonce));
+  const resumo = { ...(await resumoDaCasa(dono.casaId).catch(() => null) ?? { ligado: true, hora: 7, para: 'dono' }), destinos: DESTINOS_DO_RESUMO, salvo: url.searchParams.get('resumo') === 'salvo' };
+  html(res, paginaEmpresa({ dono, dados, plano, salvou, erros, valores, nonce, form: tokenDoForm(req), logo, logoAviso, avisos, resumo }), cabecalhosSeguros(nonce));
 }
 
 /** POST /empresa/logo — o logo reduzido pelo navegador, ou remover=1. */
@@ -2420,7 +2438,7 @@ function recursoDaRota(c) {
   return null;
 }
 /** Sem plano ativo ainda dá para: ajustar os dados da empresa e mandar fatura (receber o que já existe). */
-const POST_EM_LEITURA = new Set(['/painel/passos/ocultar', '/avisos/lidos', '/empresa/avisos', '/empresa', '/empresa/logo', '/entrar', '/entrar/verificacao', '/conta/senha', '/conta/mfa', '/assinatura', '/assinatura/atualizar', '/assinatura/cancelar']);
+const POST_EM_LEITURA = new Set(['/painel/passos/ocultar', '/avisos/lidos', '/empresa/avisos', '/empresa/resumo', '/empresa', '/empresa/logo', '/entrar', '/entrar/verificacao', '/conta/senha', '/conta/mfa', '/assinatura', '/assinatura/atualizar', '/assinatura/cancelar']);
 
 /** Id que não é de ninguém: vendedor sem funcionário ligado vê zero vendas, nunca todas. */
 const SEM_NINGUEM = '00000000-0000-0000-0000-000000000000';
@@ -3196,6 +3214,11 @@ async function avisosWeb(req, res, url) {
     res.writeHead(303, { location: '/painel', 'cache-control': 'no-store' }).end();
     return;
   }
+  if (url.pathname === '/empresa/resumo') {
+    await salvaResumo(dono.casaId, { ligado: campos.get('ligado'), hora: campos.get('hora'), para: campos.get('para') });
+    res.writeHead(303, { location: '/empresa?resumo=salvo#resumo', 'cache-control': 'no-store' }).end();
+    return;
+  }
   const r = await salvaPreferenciaDeAvisos(dono.casaId, campos.get('avisos'));
   res.writeHead(303, { location: r.erro ? '/empresa#avisos' : '/empresa?avisos=salvo#avisos', 'cache-control': 'no-store' }).end();
 }
@@ -3951,7 +3974,7 @@ const servidor = http.createServer(async (req, res) => {
       if (url.pathname === '/historico') return await historicoWeb(req, res, url);
     }
     if (temBanco() && req.method === 'POST' && url.pathname === '/painel/passos/ocultar') return await ocultaPassosWeb(req, res);
-    if (temBanco() && req.method === 'POST' && (url.pathname === '/avisos/lidos' || url.pathname === '/empresa/avisos')) return await avisosWeb(req, res, url);
+    if (temBanco() && req.method === 'POST' && (url.pathname === '/avisos/lidos' || url.pathname === '/empresa/avisos' || url.pathname === '/empresa/resumo')) return await avisosWeb(req, res, url);
     if (temBanco() && req.method === 'POST' && url.pathname === '/empresa') return await salvaEmpresaWeb(req, res, url);
     if (temBanco() && req.method === 'POST' && url.pathname === '/empresa/logo') return await logoWeb(req, res, url);
     if (temBanco() && req.method === 'POST' && /^\/clientes\/[0-9a-f-]{36}$/i.test(url.pathname)) return await salvaFichaWeb(req, res, url);
@@ -4051,6 +4074,20 @@ servidor.listen(PORTA, () => {
       .catch((e) => console.error('lembretes falharam:', e.message));
     setTimeout(lembra, 60_000).unref();
     setInterval(lembra, 60 * 60 * 1000).unref();
+  }
+  // Zappy Diário e alertas proativos (diario.js): a cada 15 min, só onde
+  // RESUMO_DIARIO=1 (produção) — pelo mesmo motivo do lembrete do teste.
+  if (temBanco() && process.env.RESUMO_DIARIO === '1') {
+    const agenda = () => rodaAgenda(hojeISO(), { texto: enviaTexto, modelo: enviaModelo }, {
+      painel: (casaId, hoje) => dadosDoPainel(casaId, hoje),
+      avisa: async (casaId, texto) => {
+        const t = (await consulta("SELECT telefone FROM pessoa WHERE casa_id = $1 AND papel = 'titular' AND telefone IS NOT NULL LIMIT 1", [casaId])).rows[0]?.telefone;
+        if (t) await enviaTexto(t, texto);
+      },
+    }).then((r) => { if (r.resumos || r.alertas) console.log(`agenda: ${r.resumos} resumo(s), ${r.alertas} alerta(s) novo(s)`); })
+      .catch((e) => console.error('agenda falhou:', e.message));
+    setTimeout(agenda, 90_000).unref();
+    setInterval(agenda, 15 * 60 * 1000).unref();
   }
   const faltando = [
     ['WHATSAPP_VERIFY_TOKEN', process.env.WHATSAPP_VERIFY_TOKEN],

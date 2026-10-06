@@ -292,7 +292,7 @@ export function permissaoDaRota(metodo, caminho) {
   if (c === '/crm' || c.startsWith('/crm/')) return post || /^\/crm\/campanhas\/[0-9a-f-]{36}\/enviar\//i.test(c) ? 'clientes.editar' : 'clientes.ver';
   // levar os números da empresa ao contador é do dono (a mesma permissão de exportar)
   if (c === '/contador' || c.startsWith('/contador/')) return 'exportar';
-  if (c === '/empresa' || c === '/empresa/logo' || c === '/empresa/recebimentos' || c === '/empresa/codigos' || c === '/empresa/avisos' || c === '/avisos/lidos') return 'empresa';
+  if (c === '/empresa' || c === '/empresa/logo' || c === '/empresa/recebimentos' || c === '/empresa/codigos' || c === '/empresa/avisos' || c === '/empresa/resumo' || c === '/avisos/lidos') return 'empresa';
   // o que cada cargo pode: quem gere a equipe configura (dentro do que tem — salvaPerfil)
   if (c === '/equipe/perfis') return 'equipe.gerir';
   if (c === '/equipe') return post ? 'equipe.gerir' : 'equipe.ver';
