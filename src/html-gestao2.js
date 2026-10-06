@@ -193,9 +193,18 @@ export function paginaComissoes({ dono, plano, c, form, aviso = null, erro = nul
 }
 
 // ---------------------------------------------------------------- conciliação
-export function paginaConciliacao({ dono, plano, p, categorias, form, nonce, aviso = null, erro = null }) {
+const virg = (v) => String(v).replace('.', ',');
+const textoDoPeriodo = (s) => (s.de === s.ate ? `de ${data(s.de)}` : `de ${data(s.de)} a ${data(s.ate)}`);
+const textoDaDiferenca = (d) => (Math.abs(d) <= 0.004 ? 'bate certinho ✅' : d < 0 ? `a operadora cobrou ${reais(-d)} a mais que a taxa contratada` : `a taxa saiu ${reais(d)} menor que a prevista`);
+
+export function paginaConciliacao({ dono, plano, p, cartao = new Map(), categorias, form, nonce, aviso = null, erro = null }) {
   const cats = categorias.map((c) => `<option value="${esc(c.id)}">${esc(c.rotulo)}</option>`).join('');
-  const linha = (l) => `<tr><td data-r="Data">${data(l.data)}</td><td data-r="Extrato">${esc(l.memo ?? '')}<div class="dica">${esc(l.conta)}</div></td><td data-r="Valor" class="d ${l.valor < 0 ? 'neg' : 'pos'}">${reais(l.valor)}</td>
+  // depósito da maquininha: várias vendas no cartão de uma vez, já sem a taxa
+  const doCartao = (l, s) => `<tr><td data-r="Data">${data(l.data)}</td><td data-r="Extrato">${esc(l.memo ?? '')}<div class="dica">${esc(l.conta)}</div></td><td data-r="Valor" class="d pos">${reais(l.valor)}</td>
+    <td data-r="Sugestão">💳 Depósito da maquininha: <b>${s.vendas} ${s.vendas === 1 ? 'venda' : 'vendas'} no cartão</b> ${textoDoPeriodo(s)}<div class="dica">${reais(s.bruto)} bruto − ${reais(s.taxa)} de taxa prevista = ${reais(s.liquido)} · ${textoDaDiferenca(s.diferenca)}</div></td>
+    <td data-r=""><form method="post" action="/conciliacao" class="linha-form">${hid(form)}<input type="hidden" name="id" value="${esc(l.id)}">${s.chaves.map((k) => `<input type="hidden" name="chave" value="${esc(k)}">`).join('')}
+      <button class="bt3 forte" name="acao" value="cartao" type="submit">Confirmar</button><button class="bt3" name="acao" value="ignorar" type="submit">Ignorar</button></form></td></tr>`;
+  const linha = (l) => cartao.has(l.id) ? doCartao(l, cartao.get(l.id)) : `<tr><td data-r="Data">${data(l.data)}</td><td data-r="Extrato">${esc(l.memo ?? '')}<div class="dica">${esc(l.conta)}</div></td><td data-r="Valor" class="d ${l.valor < 0 ? 'neg' : 'pos'}">${reais(l.valor)}</td>
     <td data-r="Sugestão">${l.sugestao ? `${esc(l.sugestao.categoria)}${l.sugestao.quem ? ` · ${esc(l.sugestao.quem)}` : ''}<div class="dica">${data(l.sugestao.data)} · ${l.sugestao.situacao === 'pendente' ? 'em aberto (vai dar baixa)' : 'já pago'}</div>` : '<span class="dica">sem par</span>'}</td>
     <td data-r=""><form method="post" action="/conciliacao" class="linha-form">${hid(form)}<input type="hidden" name="id" value="${esc(l.id)}">
       ${l.sugestao ? `<input type="hidden" name="movimento" value="${esc(l.sugestao.id)}"><button class="bt3 forte" name="acao" value="confirmar" type="submit">Confirmar</button>` : `<select name="categoria">${cats}</select><button class="bt3 forte" name="acao" value="criar" type="submit">Lançar</button>`}
@@ -206,9 +215,40 @@ export function paginaConciliacao({ dono, plano, p, categorias, form, nonce, avi
       <h2 style="margin:0 0 6px">Importar extrato (OFX)</h2><div class="dica" style="margin-bottom:10px">No app ou site do banco, exporte o extrato em <b>OFX</b> (Money/Quicken) e escolha o arquivo. Linhas repetidas são ignoradas.</div>
       <input type="file" id="ofx-arq" accept=".ofx,.OFX,application/x-ofx"></form>
     <div class="kpis"><div><small>Pendentes</small><b>${p.resumo.pendente ?? 0}</b></div><div><small>Conciliadas</small><b>${p.resumo.conciliado ?? 0}</b></div><div><small>Ignoradas</small><b>${p.resumo.ignorado ?? 0}</b></div>
-      <div><form method="post" action="/conciliacao">${hid(form)}<input type="hidden" name="acao" value="auto"><button class="bt3 forte" type="submit" style="width:100%">Conciliar as exatas</button></form><div class="dica">mesmo valor e mesma data</div></div></div>
+      <div><form method="post" action="/conciliacao">${hid(form)}<input type="hidden" name="acao" value="auto"><button class="bt3 forte" type="submit" style="width:100%">Conciliar as exatas</button></form><div class="dica">mesmo valor e data, e os depósitos da maquininha que batem</div></div></div>
+    <div class="dica" style="margin:-4px 0 12px">💳 Sem extrato? <a href="/conciliacao/maquininha">Concilie o depósito da maquininha digitando o valor</a> e veja o que ainda está para cair.</div>
     <div class="cx tab"><table class="rel"><thead><tr><th>Data</th><th>No extrato</th><th class="d">Valor</th><th>No sistema</th><th></th></tr></thead><tbody>${p.linhas.map(linha).join('') || '<tr><td colspan="5">Nada pendente. Importe um extrato.</td></tr>'}</tbody></table></div>`,
   { nonce, script, voltar: ['/financeiro', 'Financeiro'] });
+}
+
+// ---------------------------------------------------------------- maquininha
+export function paginaMaquininha({ dono, plano, aReceber, repasses, sugestao, pedido, form, hoje, aviso = null, erro = null }) {
+  const limite = new Date(Date.parse(`${hoje}T12:00:00Z`) - 3 * 86400000).toISOString().slice(0, 10);
+  const proximos = aReceber.dias.filter((d) => d.dia >= limite).slice(0, 15);
+  const atrasados = aReceber.dias.filter((d) => d.dia < limite);
+  const dia = (d, atrasado) => `<tr><td data-r="Dia">${data(d.dia)}${atrasado ? ' <span class="neg">· já devia ter caído</span>' : ''}</td><td data-r="Vendas" class="d">${d.vendas}</td><td data-r="Bruto" class="d">${reais(d.bruto)}</td><td data-r="Taxa" class="d">${reais(d.taxa)}</td><td data-r="Líquido" class="d"><b>${reais(d.liquido)}</b></td></tr>`;
+  const sug = sugestao ? `<form class="cx" method="post" action="/conciliacao/maquininha">${hid(form)}<input type="hidden" name="acao" value="confirmar"><input type="hidden" name="dia" value="${esc(pedido.dia)}"><input type="hidden" name="valor" value="${esc(pedido.valor)}">
+      ${sugestao.chaves.map((k) => `<input type="hidden" name="chave" value="${esc(k)}">`).join('')}
+      <h2 style="margin:0 0 6px">${reais(sugestao.liquido + sugestao.diferenca)} em ${data(pedido.dia)} pagam ${sugestao.vendas} ${sugestao.vendas === 1 ? 'venda' : 'vendas'} no cartão ${textoDoPeriodo(sugestao)}</h2>
+      <div class="dica" style="margin-bottom:8px">${reais(sugestao.bruto)} bruto − ${reais(sugestao.taxa)} de taxa prevista = ${reais(sugestao.liquido)} · <b>${textoDaDiferenca(sugestao.diferenca)}</b></div>
+      <table class="rel"><thead><tr><th>Venda</th><th>Previsto para</th><th class="d">Bruto</th><th class="d">Taxa</th><th class="d">Líquido</th></tr></thead><tbody>
+      ${sugestao.unidades.map((u) => `<tr><td data-r="Venda">${u.numero ? `nº ${u.numero}` : 'lançamento'}${u.estorno ? ' <span class="dica">(com estorno)</span>' : ''}</td><td data-r="Previsto">${data(u.dia)}</td><td data-r="Bruto" class="d">${reais(u.bruto)}</td><td data-r="Taxa" class="d">${reais(u.taxa)}</td><td data-r="Líquido" class="d">${reais(u.liquido)}</td></tr>`).join('')}</tbody></table>
+      <div class="fim" style="margin-top:10px"><button class="bt3 forte" type="submit">Confirmar: o depósito pagou essas vendas</button></div></form>` : '';
+  return pagina(dono, plano, 'financeiro', 'Conciliação da maquininha', `${avisoBox(aviso, erro)}
+    <form class="cx" method="post" action="/conciliacao/maquininha">${hid(form)}<input type="hidden" name="acao" value="sugerir">
+      <h2 style="margin:0 0 6px">Caiu um depósito da maquininha?</h2><div class="dica" style="margin-bottom:10px">Digite o valor que entrou na conta e o dia. O Zappy acha as vendas no cartão que ele paga (de um dia, de um fim de semana, ou a combinação exata) e mostra a taxa que a operadora cobrou de verdade.</div>
+      <div class="linha-form"><label>Valor que caiu<input name="valor" inputmode="decimal" placeholder="1.940,20" value="${esc(pedido?.valor ?? '')}" required></label><label>Dia<input type="date" name="dia" value="${esc(pedido?.dia ?? hoje)}" required></label><button class="bt3 forte" type="submit">Achar as vendas</button></div></form>
+    ${sug}
+    <div class="kpis"><div><small>A receber do cartão</small><b>${reais(aReceber.dias.reduce((s, d) => s + d.liquido, 0))}</b></div><div><small>Já devia ter caído</small><b class="${aReceber.atrasado.liquido > 0 ? 'neg' : ''}">${reais(aReceber.atrasado.liquido)}</b></div>
+      <div><small>Repasses conciliados</small><b>${repasses.length}</b></div><div><small>Taxa a mais cobrada</small><b>${reais(repasses.filter((r) => r.diferenca < 0).reduce((s, r) => s - r.diferenca, 0))}</b></div></div>
+    ${atrasados.length ? `<div class="cx tab"><h2 style="margin:0 0 4px">Já devia ter caído</h2><div class="dica" style="margin-bottom:8px">Passou do dia previsto e não foi conciliado. Confira no extrato: se caiu, concilie acima; se não caiu, fale com a operadora.</div>
+      <table class="rel"><thead><tr><th>Previsto para</th><th class="d">Vendas</th><th class="d">Bruto</th><th class="d">Taxa</th><th class="d">Líquido</th></tr></thead><tbody>${atrasados.map((d) => dia(d, true)).join('')}</tbody></table></div>` : ''}
+    <div class="cx tab"><h2 style="margin:0 0 8px">Próximos depósitos</h2><table class="rel"><thead><tr><th>Previsto para</th><th class="d">Vendas</th><th class="d">Bruto</th><th class="d">Taxa</th><th class="d">Líquido</th></tr></thead><tbody>${proximos.map((d) => dia(d, false)).join('') || '<tr><td colspan="5">Nada a receber do cartão.</td></tr>'}</tbody></table></div>
+    <div class="cx tab"><h2 style="margin:0 0 8px">Repasses conciliados</h2><table class="rel"><thead><tr><th>Dia</th><th class="d">Depositado</th><th class="d">Vendas</th><th class="d">Taxa prevista</th><th class="d">Taxa cobrada</th><th></th></tr></thead><tbody>
+    ${repasses.map((r) => `<tr><td data-r="Dia">${data(r.data)}${r.do_extrato ? ' <span class="dica">· extrato</span>' : ''}</td><td data-r="Depositado" class="d">${reais(r.depositado)}</td><td data-r="Vendas" class="d">${r.vendas}</td>
+      <td data-r="Prevista" class="d">${reais(r.taxa_prevista)}${r.pctPrevisto !== null ? ` <span class="dica">(${virg(r.pctPrevisto)}%)</span>` : ''}</td><td data-r="Cobrada" class="d ${r.diferenca < -0.004 ? 'neg' : ''}">${reais(r.taxaReal)}${r.pctReal !== null ? ` <span class="dica">(${virg(r.pctReal)}%)</span>` : ''}</td>
+      <td><form method="post" action="/conciliacao/maquininha">${hid(form)}<input type="hidden" name="acao" value="desfazer"><input type="hidden" name="id" value="${esc(r.id)}"><button class="bt3" type="submit">Desfazer</button></form></td></tr>`).join('') || '<tr><td colspan="6">Nenhum ainda.</td></tr>'}</tbody></table></div>`,
+  { voltar: ['/conciliacao', 'Conciliação bancária'], sub: 'Um depósito da operadora paga várias vendas de uma vez, já sem a taxa. Aqui ele baixa as vendas certas e mostra se a taxa cobrada é a contratada.' });
 }
 
 // ---------------------------------------------------------------- integrações

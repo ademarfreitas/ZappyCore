@@ -279,7 +279,7 @@ export function permissaoDaRota(metodo, caminho) {
   if (c === '/auditoria') return 'exportar';
   if (c === '/contratos') return post ? 'financeiro.lancar' : 'financeiro.ver';
   if (c === '/comissoes') return 'equipe.ver';
-  if (c === '/conciliacao') return 'financeiro.lancar';
+  if (c === '/conciliacao' || c === '/conciliacao/maquininha') return 'financeiro.lancar';
   if (c === '/integracoes') return 'empresa';
   if (c === '/compras/reposicao') return post ? 'estoque.movimentar' : 'estoque.ver';
   if (c === '/comando' || c === '/gerencial/dre' || c === '/gerencial/lancamentos') return 'relatorios';
