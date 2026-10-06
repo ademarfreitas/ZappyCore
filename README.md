@@ -186,6 +186,22 @@ US$ 0,04 (fatura real de 3 a 6 páginas: US$ 0,10 a 0,25). Áudio: ~US$ 0,0002 p
 nota de 15 s. O modelo da leitura troca por `MODELO_LEITURA` no `.env.local` (vai
 no deploy) — `claude-sonnet-5` custa ~40% do Opus por token.
 
+## Analista com IA
+
+Pergunta livre ("por que vendi menos esta semana?", "qual vendedor dá mais
+desconto?", "o que repor antes do sábado?") vai para o analista
+(`src/analista/`): o Claude consulta o sistema por ferramentas só de leitura
+(vendas por produto, cliente, vendedor, hora e dia; clientes; contas; caixa;
+resultado; estoque; PDV; CRM; maquininha), filtradas pela empresa, pelo perfil
+de quem pergunta e pelo plano. Toda conta passa pela ferramenta `calcular`, e
+todo R$ e % da resposta é conferido contra o que as consultas devolveram;
+número sem origem volta para o modelo refazer e, se insistir, sai com aviso.
+Pergunta simples ("quanto vendi hoje?") continua na regra fixa, sem custo.
+No WhatsApp o analista lembra as últimas 3 trocas por 15 minutos ("e no mês
+passado?"). Cota mensal por plano (`limites.perguntas`; `ANALISTA_LIMITE` troca),
+contada em `uso_ia.perguntas` com os tokens. Sem `ANTHROPIC_API_KEY`, tudo
+segue nas respostas por regra.
+
 ## Diário, desfazer e "Pergunte à sua empresa"
 
 Arquitetura e próximas etapas: [ARQUITETURA.md](ARQUITETURA.md).

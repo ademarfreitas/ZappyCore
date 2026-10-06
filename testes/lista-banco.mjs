@@ -40,4 +40,5 @@ export const ARQUIVOS_COM_BANCO = [
   'cashback-banco.test.mjs',
   'repasse-banco.test.mjs',
   'grade-banco.test.mjs',
+  'analista-banco.test.mjs',
 ];

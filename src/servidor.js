@@ -64,6 +64,7 @@ import {
   resumoDaOperacao, precisaConfirmar, CORRIGIVEIS, MOTIVO_NAO_DESFEZ, listaOperacoes, operacao as operacaoPorId,
 } from './operacoes.js';
 import { respondePergunta } from './perguntas-dados.js';
+import { pergunta as perguntaAoAnalista, pedeAnalise, textoCotaCheia } from './analista/analista.js';
 import { textoCobranca, linkDeCobranca } from './negocio.js';
 import { leCsv, importa, modeloCsv, resumoDaImportacao, qualPlanilha, numeroDito } from './importar.js';
 import { validaVenda, opcoesDaVenda, tituloAReceber, tituloAPagar } from './lancar.js';
@@ -73,7 +74,7 @@ import { validaMembro, adicionaMembro, atualizaMembro, equipeDaCasa, membroDaCas
 import { blocoVenda, corpoReceber, corpoPagar, ESTILO_LANCAR } from './html-lancar.js';
 import { baixaMidia, MidiaGrande } from './midia.js';
 import { dadosDaEmpresa, salvaEmpresa, valida, proximoCampo, quantosFaltam, textoDaEmpresa, CAMPOS as CAMPOS_EMPRESA, validaLogo, logoDaEmpresa, salvaLogo } from './empresa.js';
-import { qualPergunta, RECURSO_DA_PERGUNTA, textoNaoEntendi } from './perguntas.js';
+import { qualPergunta, ehPergunta, RECURSO_DA_PERGUNTA, textoNaoEntendi } from './perguntas.js';
 import { simula, qualCenario } from './cenario.js';
 import { paginaPergunta, paginaHistorico } from './html-perguntas.js';
 import { createHash } from 'node:crypto';
@@ -652,6 +653,10 @@ async function lancamento(telefone, texto, estado, { origem = 'texto', pronto = 
 
   // Pergunte à sua empresa: resposta só com o que está no banco
   if (r.intencao === 'pergunta') {
+    // pergunta que pede análise (por quê, compare, qual vendedor…), que a
+    // regra fixa não entende, ou continuação de uma conversa com o analista
+    if ((!r.pergunta || pedeAnalise(original) || emConversaComAnalista(estado))
+        && await respondeComAnalista(telefone, quem, estado, plano, acesso, original)) return;
     if (!r.pergunta) return await enviaTexto(telefone, textoNaoEntendi());
     if (RECURSO_DA_PERGUNTA[r.pergunta.tipo] && await trancado(RECURSO_DA_PERGUNTA[r.pergunta.tipo])) return;
     return await enviaTexto(telefone, await respondePergunta(quem.casa_id, r.pergunta, hojeISO()));
@@ -728,6 +733,10 @@ async function lancamento(telefone, texto, estado, { origem = 'texto', pronto = 
   }
 
   if (r.intencao === 'desconhecido') {
+    // não é lançamento mas parece pergunta ("e o mês passado?", "por que
+    // caiu?"): o analista tenta antes do "não entendi"
+    if (!pronto && (ehPergunta(original) || pedeAnalise(original) || emConversaComAnalista(estado)) && acesso.pode('relatorios')
+        && await respondeComAnalista(telefone, quem, estado, plano, acesso, original)) return;
     await guardaRascunho(telefone, estado, null);
     await enviaTexto(telefone,
       'Não entendi. Pode mandar assim:\n' +
@@ -1424,6 +1433,37 @@ function paginaSimplesComLinks(comPlanilhas = true) {
       <ul style="margin-top:14px;padding-left:18px">${itens}</ul>
       <a href="/painel">← voltar ao painel</a></div>`,
   });
+}
+
+// ------------------------------------------------------------ analista (IA)
+
+const MEMORIA_DO_ANALISTA = 15 * 60000;
+/** Conversou com o analista há pouco: "e no mês passado?" continua a conversa. */
+const emConversaComAnalista = (estado) => {
+  const ult = estado?.analista?.at?.(-1);
+  return !!ult && Date.now() - ult.em < MEMORIA_DO_ANALISTA;
+};
+
+/**
+ * O analista responde no WhatsApp. true = respondeu (ou avisou da cota);
+ * false = não tem analista (sem chave, sem plano, erro) e quem chamou segue.
+ */
+async function respondeComAnalista(telefone, quem, estado, plano, acesso, texto) {
+  if (!acesso.pode('relatorios') || !String(texto ?? '').trim() || String(texto).startsWith('__')) return false;
+  const negocio = (await consulta('SELECT negocio_nome FROM casa WHERE id = $1', [quem.casa_id])).rows[0]?.negocio_nome ?? '';
+  const historico = emConversaComAnalista(estado) ? estado.analista : [];
+  const a = await perguntaAoAnalista({ casaId: quem.casa_id, hoje: hojeISO(), plano, acesso, negocio, nome: quem.nome },
+    texto, { historico }).catch((e) => { console.error('analista:', erroSemDados(e)); return null; });
+  if (!a) return false;
+  if (a.cota) {
+    await guardaRascunho(telefone, estado, null);
+    await enviaTexto(telefone, textoCotaCheia(a.limite));
+    return true;
+  }
+  const analista = [...historico, { pergunta: String(texto).slice(0, 500), resposta: a.texto.slice(0, 1500), em: Date.now() }].slice(-3);
+  await salvaConversa(telefone, { ...estado, rascunho: null, analista });
+  await enviaTexto(telefone, a.texto);
+  return true;
 }
 
 /** O rascunho pendente viaja junto com o estado da conversa. */
@@ -3248,7 +3288,7 @@ async function perguntarWeb(req, res, url) {
   await garanteFixas(dono.casaId, hojeISO()).catch(() => {});
   const plano = await planoDaCasa(dono.casaId, hojeISO());
   const q = (url.searchParams.get('q') ?? '').slice(0, 300).trim();
-  let resposta = null, trancadoEm = null, ajuda = null;
+  let resposta = null, trancadoEm = null, ajuda = null, analise = null;
   // "como faço…?": a central de ajuda responde (artigo + link), sem IA
   if (q && pedeAjuda(q)) ajuda = achaAjuda(q);
   if (q && !ajuda?.length) {
@@ -3257,21 +3297,35 @@ async function perguntarWeb(req, res, url) {
     const pergunta = r.intencao === 'pergunta' ? r.pergunta : qualPergunta(q, hojeISO());
     if (cenario) {
       if (pode(plano, 'projecao')) resposta = await simula(dono.casaId, cenario, hojeISO()); else trancadoEm = 'projecao';
-    } else if (pergunta) {
-      const recurso = RECURSO_DA_PERGUNTA[pergunta.tipo];
-      if (recurso && !pode(plano, recurso)) trancadoEm = recurso;
-      else resposta = await respondePergunta(dono.casaId, pergunta, hojeISO());
-    } else if (qualRelatorio(q)) {
-      // "inadimplentes", "vendas da semana": é nome de relatório, abre o relatório
-      res.writeHead(302, { location: `/relatorios?q=${encodeURIComponent(q)}` }).end();
-      return;
     } else {
-      // não é pergunta sobre os números: talvez a ajuda tenha o assunto
-      ajuda = achaAjuda(q);
-      if (!ajuda.length) resposta = textoNaoEntendi();
+      const porRegra = async () => {
+        const recurso = RECURSO_DA_PERGUNTA[pergunta.tipo];
+        if (recurso && !pode(plano, recurso)) { trancadoEm = recurso; return null; }
+        return respondePergunta(dono.casaId, pergunta, hojeISO());
+      };
+      const analisa = !!(pedeAnalise(q) || !pergunta);
+      if (pergunta && !analisa) resposta = await porRegra();
+      else if (!pedeAnalise(q) && qualRelatorio(q)) {
+        // "inadimplentes", "vendas da semana": é nome de relatório, abre o relatório
+        res.writeHead(302, { location: `/relatorios?q=${encodeURIComponent(q)}` }).end();
+        return;
+      } else {
+        // o analista (IA com as consultas do sistema); sem ele, a regra fixa
+        const negocio = (await consulta('SELECT negocio_nome FROM casa WHERE id = $1', [dono.casaId])).rows[0]?.negocio_nome ?? '';
+        const a = await perguntaAoAnalista({ casaId: dono.casaId, hoje: hojeISO(), plano, acesso: dono.acesso, negocio, nome: dono.nome }, q)
+          .catch((e) => { console.error('analista:', e.message); return null; });
+        if (a?.texto) { resposta = a.texto; analise = a; }
+        else if (pergunta) resposta = await porRegra() ?? (a?.cota ? textoCotaCheia(a.limite) : null);
+        else if (a?.cota) resposta = textoCotaCheia(a.limite);
+        else {
+          // não é pergunta sobre os números: talvez a ajuda tenha o assunto
+          ajuda = achaAjuda(q);
+          if (!ajuda.length) resposta = textoNaoEntendi();
+        }
+      }
     }
   }
-  html(res, paginaPergunta({ dono, plano, pergunta: q, resposta, trancadoEm, ajuda }), cabecalhosSeguros(null));
+  html(res, paginaPergunta({ dono, plano, pergunta: q, resposta, trancadoEm, ajuda, analise }), cabecalhosSeguros(null));
 }
 
 async function historicoWeb(req, res, url, aviso = null) {
