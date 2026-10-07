@@ -9,9 +9,11 @@
  * Função pura (recebe `hoje`), testada em testes/perguntas.test.mjs.
  */
 import { somaMeses } from './negocio.js';
+import { normaliza, perguntaDeGestao, EXEMPLOS_POR_ASSUNTO } from './perguntas-gestao.js';
 
-const semAcento = (t) => t.normalize('NFD').replace(/[̀-ͯ]/g, '');
-const norm = (t) => semAcento(String(t ?? '')).toLowerCase().replace(/[?!.]+/g, ' ').replace(/\s+/g, ' ').trim();
+// a frase como as regras leem: sem acento, abreviações abertas ("qto", "hj",
+// "oq"), erros de digitação nas palavras-chave corrigidos (perguntas-gestao.js)
+const norm = (t) => normaliza(t);
 const DIA = 86400000;
 export const emDias = (iso, n) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * DIA).toISOString().slice(0, 10);
 const fimDoMes = (iso) => { const [a, m] = iso.split('-').map(Number); return new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10); };
@@ -52,6 +54,7 @@ export function periodoDa(sem, hoje, padrao = 'mes', futuro = false) {
     }
   }
   if (/\bhoje\b/.test(sem)) return { de: hoje, ate: hoje, rotulo: 'hoje' };
+  if (/\banteontem\b/.test(sem)) return { de: emDias(hoje, -2), ate: emDias(hoje, -2), rotulo: 'anteontem' };
   if (/\bontem\b/.test(sem)) return { de: emDias(hoje, -1), ate: emDias(hoje, -1), rotulo: 'ontem' };
   if (/\bamanha\b/.test(sem)) return { de: emDias(hoje, 1), ate: emDias(hoje, 1), rotulo: 'amanhã' };
   if ((m = sem.match(/\bproxim[oa]s? (\d+|\w+) dias\b/)) && n(m[1])) return { de: hoje, ate: emDias(hoje, n(m[1])), rotulo: `nos próximos ${n(m[1])} dias` };
@@ -59,6 +62,18 @@ export function periodoDa(sem, hoje, padrao = 'mes', futuro = false) {
   if ((m = sem.match(/\bultim[oa]s? (\d+|\w+) mes(es)?\b/)) && n(m[1])) {
     const de = inicioDoMes(somaMeses(inicioDoMes(hoje), -(n(m[1]) - 1)));
     return { de, ate: hoje, rotulo: `nos últimos ${n(m[1])} meses` };
+  }
+  if (/\b(desde sempre|desde o (inicio|comeco)|de todos os tempos|da historia|historico|em toda a historia|ate hoje|de sempre)\b/.test(sem)) return { de: '2000-01-01', ate: hoje, rotulo: 'desde o começo' };
+  if (/\b(ultimo|neste|nesse|este|esse|no) trimestre\b|\btrimestre\b/.test(sem)) return { de: inicioDoMes(somaMeses(inicioDoMes(hoje), -2)), ate: hoje, rotulo: 'nos últimos 3 meses' };
+  if (/\b(ultimo|neste|nesse|este|esse|no) semestre\b|\bsemestre\b/.test(sem)) return { de: inicioDoMes(somaMeses(inicioDoMes(hoje), -5)), ate: hoje, rotulo: 'nos últimos 6 meses' };
+  if (/\b(ano passado|ultimo ano|ano anterior)\b/.test(sem)) {
+    const a = Number(hoje.slice(0, 4)) - 1;
+    return { de: `${a}-01-01`, ate: `${a}-12-31`, rotulo: `em ${a}` };
+  }
+  if (/\b(no |neste |nesse |este |esse |ultimo |do )?fim de semana\b/.test(sem) && !futuro) {
+    const dow = new Date(Date.parse(`${hoje}T12:00:00Z`)).getUTCDay();
+    const sab = emDias(hoje, -((dow + 1) % 7 || 7));
+    return { de: sab, ate: emDias(sab, 1), rotulo: 'no fim de semana' };
   }
   if (/\b(semana passada|ultima semana)\b/.test(sem)) return { de: emDias(semana0, -7), ate: emDias(semana0, -1), rotulo: 'na semana passada' };
   if (/\b(proxima semana|semana que vem)\b/.test(sem)) return { de: emDias(semana0, 7), ate: emDias(semana0, 13), rotulo: 'na próxima semana' };
@@ -74,11 +89,14 @@ export function periodoDa(sem, hoje, padrao = 'mes', futuro = false) {
   const nomeado = mesNomeado(sem, hoje, futuro);
   if (nomeado) return { ...nomeado, rotulo: `em ${nomeado.rotulo}` };
   if (/\b(este|esse|neste|nesse) ano\b|\bno ano\b/.test(sem)) return { de: `${hoje.slice(0, 4)}-01-01`, ate: hoje, rotulo: 'este ano' };
-  if (/\b(este|esse|neste|nesse|do|no) mes\b/.test(sem) || padrao === 'mes') {
+  if (/\b(este|esse|neste|nesse|do|no) mes\b|\bmes ate agora\b/.test(sem) || padrao === 'mes') {
     return futuro
       ? { de: hoje, ate: fimDoMes(hoje), rotulo: 'até o fim do mês' }
       : { de: inicioDoMes(hoje), ate: hoje, rotulo: 'este mês' };
   }
+  // rankings e médias: sem período dito, uma janela que já tem dado no dia 2
+  if (padrao === '30d') return { de: emDias(hoje, -29), ate: hoje, rotulo: 'nos últimos 30 dias' };
+  if (padrao === '90d') return { de: emDias(hoje, -89), ate: hoje, rotulo: 'nos últimos 90 dias' };
   return { de: hoje, ate: emDias(hoje, 7), rotulo: 'nos próximos 7 dias' };
 }
 
@@ -86,7 +104,11 @@ export function periodoDa(sem, hoje, padrao = 'mes', futuro = false) {
 export function ehPergunta(texto) {
   const sem = norm(texto);
   return /\?\s*$/.test(String(texto ?? '').trim())
-    || /^(quanto|quantos|quantas|quem|qual|quais|como|onde|quando|me (mostra|mostre|diz|diga|fala)|mostr[ae]|lista|liste|ha quanto|tem alguem|tenho (conta|algo))\b/.test(sem)
+    || /^(e )?(quanto|quantos|quantas|quem|qual|quais|como|onde|quando|por que|o que|que (produto|produtos|item|itens|cliente|clientes|dia|horario|vendedor|categoria)|me (mostra|mostre|diz|diga|fala|fale|conta|conte|passa|passe|manda|mande|informa|informe|da|de|ajuda)|mostr[ae]|lista|liste|listar|ranking|top \d+|ha quanto|tem alguem|tem algum|tem alguma|tem produto|tenho (conta|algo|algum|alguma)|existe|existem|sera que|gostaria de saber|quero saber|queria saber|preciso saber|pode(ria)? me (dizer|falar|mostrar|passar)|sabe me dizer|da pra (ver|saber)|consegue me)\b/.test(sem)
+    || /^(o que|oque|quais?|que) .*\b(repor|comprar|pedir)\b/.test(sem)
+    || /^(produtos?|itens) (mais|menos) vendid/.test(sem)
+    // pedidos curtos de consulta, sem número (com número é lançamento: "estoque da camiseta é 30")
+    || (!/\d/.test(sem) && /^(estoque|preco|custo|margem|ficha|resumo|ranking|top|pedidos? de compra|(os |meus )?clientes? (que|sumid\w*|nov[oa]s|inativ\w*|perdid\w*|parad\w*|fie(l|is)|vip|aniversariantes?)|(os |meus )?produtos? (parad\w*|encalh\w*|zerad\w*|em falta|acaband\w*|mais|menos|que)|(o )?(melhor|pior) (dia|horario|vendedor|produto|cliente)|(o )?ticket medio|(as )?vendas por|comissoes?|metas?( do mes)?|aniversariantes?|tarefas)\b/.test(sem))
     || /^se eu\b/.test(sem);
 }
 
@@ -94,11 +116,15 @@ export function ehPergunta(texto) {
  * { tipo, periodo, ... } ou null. Só classifica o que parece pergunta.
  * `tipo` é um de TIPOS; o resto são filtros.
  */
-export function qualPergunta(texto, hoje) {
-  if (!ehPergunta(texto)) return null;
+export function qualPergunta(texto, hoje, { semPerguntar = false } = {}) {
+  if (!semPerguntar && !ehPergunta(texto)) return null;
   const sem = norm(texto);
-  const per = (padrao, futuro) => periodoDa(sem, hoje, padrao, futuro);
+  const per = (padrao, futuro, s = sem) => periodoDa(s, hoje, padrao, futuro);
   let m;
+
+  // produto, estoque, equipe, clientes, PDV, CRM…: o vocabulário do dono
+  const gestao = perguntaDeGestao(sem, texto, per);
+  if (gestao) return gestao;
 
   if (/^se eu pagar (todas |todos )?(as |os )?(minhas )?(contas|boletos)/.test(sem) || /\bpagar (todas )?(as )?contas\b.*\b(sobra|sobrar|fica|ficar)\b/.test(sem)) {
     return { tipo: 'sobra_se_pagar', periodo: per('mes', true) };
@@ -170,11 +196,11 @@ export function qualPergunta(texto, hoje) {
   if (/\b(qual|quanto) (e |eh )?(o )?(meu )?saldo\b|\bquanto tenho (no|em) caixa\b|\bquanto (tenho|tem) (no banco|na conta)\b/.test(sem)) return { tipo: 'saldo' };
 
   // resultado do período
-  if (/\blucr|\bresultado\b|\bsobrou\b|\bdeu lucro\b|\bganhei de verdade\b/.test(sem)) return { tipo: 'lucro', periodo: per('mes') };
+  if (/\blucr|\bresultado\b|\bsobrou\b|\bdeu lucro\b|\bganhei de verdade\b|\bprejuizo\b|\bno (vermelho|azul|positivo|negativo)\b|\bpaguei as contas\b.*\bsobr|\bestou ganhando\b|\bto ganhando\b|\bvale a pena\b.*\bnegocio\b/.test(sem)) return { tipo: 'lucro', periodo: per('mes') };
   if (/\bmaior (despesa|gasto|conta|saida)\b|\bonde (eu )?(mais )?gastei\b|\bgastei mais\b|\bmais gastei\b/.test(sem)) return { tipo: 'maior_despesa', periodo: per('mes') };
   if (/\bmaior(es)? cliente|\bquem (mais )?(me )?compr|\bcliente que mais\b/.test(sem)) return { tipo: 'maiores_clientes', periodo: per('mes') };
   if (/\bfornecedor/.test(sem) && /\bquanto|\bgast|\bpaguei/.test(sem)) return { tipo: 'fornecedores', periodo: per('mes') };
-  if (/\bquanto (eu )?(vendi|faturei)\b|\bfaturamento\b|\bquanto (foi|deu) (de )?venda|\bquantas vendas\b/.test(sem)) return { tipo: 'vendas', periodo: per('mes') };
+  if (/\bquanto (eu )?(vendi|faturei|vendemos|faturamos|vendeu|faturou|fiz|fizemos|fiz de venda)\b|\bfaturamento\b|\bquanto (foi|deu) (de )?venda|\bquantas vendas\b|\bquanto (deu|foi|fez|rendeu) (o dia|a semana|o mes|hoje|ontem)\b|\bcomo (foi|foram|esta|estao) (o dia|as vendas|a venda)( de)? (hoje|ontem)\b|\breceita (bruta|de vendas|do mes|de hoje)\b|\bvendas (de|do|da) (hoje|ontem|semana|mes)\b/.test(sem)) return { tipo: 'vendas', periodo: per('mes') };
   if (/\bquanto (dinheiro )?(entrou|recebi|eu recebi|ganhei|caiu)\b|\bentradas?\b/.test(sem)) return { tipo: 'entrou', periodo: per('mes') };
   if (/\bquanto (dinheiro )?(saiu|gastei|eu gastei|paguei|eu paguei)\b|\bsaidas?\b|\bdespesas?\b|\bgastos?\b/.test(sem)) {
     m = sem.match(/\b(?:com|de|em) (?!fornecedor)([a-z ]{3,30}?)(?: (?:este|esse|nest|ness|no|na|em|do|da|mes|semana|hoje|ontem|ultim)|$)/);
@@ -187,9 +213,16 @@ export function qualPergunta(texto, hoje) {
 export const RECURSO_DA_PERGUNTA = {
   inadimplentes: 'inadimplencia', mais_antigo: 'inadimplencia', mais_atrasam: 'inadimplencia',
   taxa_recebimento: 'inadimplencia', caixa_futuro: 'projecao', sobra_se_pagar: 'projecao',
+  // gestão (respostas-gestao.js → EXIGE): o mesmo recurso que a tela pede
+  repor: 'estoque', parados: 'estoque', estoque: 'estoque', valor_estoque: 'estoque',
+  clientes_sumindo: 'crm', aniversariantes: 'crm', cashback: 'crm', funil: 'crm',
+  comissoes: 'comissoes', maquininha: 'pdv', pdv: 'pdv', orcamentos: 'orcamentos', tarefas: 'tarefas',
+  notas: 'fiscal', contratos: 'contratos', compras: 'reposicao',
 };
 
 export const EXEMPLOS = [
+  'Qual produto mais vendo?',
+  'O que preciso repor?',
   'Quem está me devendo?',
   'Quanto tenho para pagar esta semana?',
   'Como está meu caixa para os próximos 30 dias?',
@@ -200,5 +233,17 @@ export const EXEMPLOS = [
   'Se eu contratar alguém por 4 mil por mês, como fica o caixa?',
 ];
 
-export const textoNaoEntendi = () =>
-  'Não entendi a pergunta. Eu respondo coisas assim:\n' + EXEMPLOS.slice(0, 6).map((e) => `• _${e}_`).join('\n');
+/**
+ * "Não entendi" que ajuda: os exemplos do ASSUNTO da frase (falou de produto,
+ * mostra perguntas de produto), para a pessoa reescrever do jeito que eu leio.
+ */
+export function exemplosPara(texto) {
+  const sem = norm(texto);
+  const daqui = EXEMPLOS_POR_ASSUNTO.filter((a) => a.assunto.test(sem)).flatMap((a) => a.exemplos);
+  return [...new Set(daqui.length ? daqui : EXEMPLOS)].slice(0, 6);
+}
+
+export const textoNaoEntendi = (texto = '') => {
+  const ex = texto ? exemplosPara(texto) : EXEMPLOS.slice(0, 6);
+  return 'Não entendi bem a pergunta. Experimente perguntar assim:\n' + ex.map((e) => `• _${e}_`).join('\n');
+};

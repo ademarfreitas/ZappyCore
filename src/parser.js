@@ -12,6 +12,7 @@ import {
   parcelasPedidas, MAX_PARCELAS, MAX_PARCELAS_VENDA, VALOR_MAXIMO,
 } from './numero.js';
 import { ehPergunta, qualPergunta } from './perguntas.js';
+import { TIPOS_DE_GESTAO } from './perguntas-gestao.js';
 import { qualCenario } from './cenario.js';
 import { hoje as hojeNoBrasil } from './data.js';
 
@@ -484,10 +485,13 @@ export function interpreta(texto, hoje = hojeNoBrasil()) {
     return { intencao: 'simulacao', cenario: null, faltando: [] };
   }
   // pergunta ANTES dos lançamentos: "quanto entrou este mês?" não é "entrou 300"
-  if (ehPergunta(t) && !qualRelatorio(t)?.qual?.match(/^(clientes|vendas|estoque)$/)) {
+  // "qual produto preciso repor?" é pergunta (a resposta é a lista do que repor),
+  // não o nome do relatório de estoque — o tipo de gestão ganha do relatório
+  if (ehPergunta(t)) {
+    const relatorioComNome = /^(clientes|vendas|estoque)$/.test(qualRelatorio(t)?.qual ?? '');
     const pergunta = qualPergunta(t, hoje);
-    if (pergunta) return { intencao: 'pergunta', pergunta, faltando: [] };
-    if (!/\d/.test(sem) || /\?\s*$/.test(t)) return { intencao: 'pergunta', pergunta: null, faltando: [] };
+    if (pergunta && (!relatorioComNome || TIPOS_DE_GESTAO.has(pergunta.tipo))) return { intencao: 'pergunta', pergunta, faltando: [] };
+    if (!relatorioComNome && (!/\d/.test(sem) || /\?\s*$/.test(t))) return { intencao: 'pergunta', pergunta: null, faltando: [] };
   }
 
   // Antes do recebimento: "não pagou" tem "pagou" dentro.

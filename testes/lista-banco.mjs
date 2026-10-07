@@ -41,4 +41,5 @@ export const ARQUIVOS_COM_BANCO = [
   'repasse-banco.test.mjs',
   'grade-banco.test.mjs',
   'analista-banco.test.mjs',
+  'perguntas-gestao-banco.test.mjs',
 ];

@@ -6,6 +6,7 @@
  */
 import { esc, moldura, topo } from './html.js';
 import { EXEMPLOS } from './perguntas.js';
+import { EXEMPLOS_POR_ASSUNTO } from './perguntas-gestao.js';
 import { RECURSOS, planoQueTem } from './planos.js';
 
 export const ESTILO = `
@@ -31,6 +32,11 @@ export const ESTILO = `
 .op .msg{font-size:13px;color:var(--meio)}
 .op .tag{font-size:11px;padding:2px 7px;border-radius:99px;background:#F1F3F5;color:var(--meio);margin-left:6px;font-weight:500}
 .op form button{font:inherit;font-size:12.5px;padding:7px 11px;border:1px solid #D5D9DE;border-radius:8px;background:#fff;cursor:pointer}
+.guia{margin-top:22px;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.guia div{background:#fff;border:1px solid var(--borda);border-radius:11px;padding:12px 14px}
+.guia b{display:block;font-size:13px;margin-bottom:6px}
+.guia a{display:block;font-size:13px;color:#3F454C;text-decoration:none;padding:3px 0}
+.guia a:hover{color:#0B5C42;text-decoration:underline}
 .aviso{margin-top:12px;padding:10px 14px;border-radius:10px;background:#E4F2EC;color:#0B5C42;font-size:14px}
 @media(max-width:600px){.perg h1{font-size:21px}.op{flex-direction:column}}
 `;
@@ -50,8 +56,10 @@ export function campoDePergunta(valor = '', autofoco = false) {
     <input name="q" value="${esc(valor)}" placeholder="Pergunte qualquer coisa sobre sua empresa…" aria-label="Pergunte qualquer coisa sobre sua empresa" autocomplete="off" maxlength="300"${autofoco ? ' autofocus' : ''}>
     <button type="submit">Perguntar</button>
   </form>
-  <div class="exemplos">${EXEMPLOS.slice(0, 4).map((e) => `<a href="/perguntar?q=${encodeURIComponent(e)}">${esc(e)}</a>`).join('')}</div>`;
+  <div class="exemplos">${EXEMPLOS.slice(0, 6).map((e) => `<a href="/perguntar?q=${encodeURIComponent(e)}">${esc(e)}</a>`).join('')}</div>`;
 }
+
+const SIMULACAO = EXEMPLOS.find((e) => /^se eu/i.test(e)) ?? EXEMPLOS.at(-1);
 
 export function paginaPergunta({ dono, plano, pergunta, resposta, trancadoEm, ajuda = null, analise = null }) {
   const tranca = trancadoEm ? (() => {
@@ -65,7 +73,8 @@ export function paginaPergunta({ dono, plano, pergunta, resposta, trancadoEm, aj
   ${resposta ? `<div class="resp"><div class="q">${esc(pergunta)}</div>${textoParaHtml(resposta)}${analise ? notaDoAnalista(analise) : ''}</div>` : ''}
   ${tranca}
   ${ajuda?.length ? blocoAjuda(ajuda) : ''}
-  ${!pergunta ? `<p style="margin-top:22px;font-size:13.5px;color:#6C737B;line-height:1.6">As respostas saem só do que você lançou — nenhum número é inventado. Quando faltar dado, eu digo. Pode perguntar do seu jeito: <i>por que vendi menos esta semana?</i>, <i>qual vendedor dá mais desconto?</i>, <i>o que repor antes do fim de semana?</i> Também dá para simular: <a href="/perguntar?q=${encodeURIComponent(EXEMPLOS[7])}">${esc(EXEMPLOS[7])}</a></p>` : ''}
+  ${!pergunta ? `<div class="guia">${EXEMPLOS_POR_ASSUNTO.map((g) => `<div><b>${esc(g.titulo)}</b>${g.exemplos.map((e) => `<a href="/perguntar?q=${encodeURIComponent(e)}">${esc(e)}</a>`).join('')}</div>`).join('')}</div>
+  <p style="margin-top:18px;font-size:13.5px;color:#6C737B;line-height:1.6">As respostas saem só do que você lançou — nenhum número é inventado. Quando faltar dado, eu digo. Pode perguntar do seu jeito, com as suas palavras: <i>o que mais sai?</i>, <i>qual meu carro-chefe?</i>, <i>o que tá acabando?</i>, <i>qual vendedor dá mais desconto?</i> Também dá para simular: <a href="/perguntar?q=${encodeURIComponent(SIMULACAO)}">${esc(SIMULACAO)}</a></p>` : ''}
 </main>`;
   return moldura('Perguntar', `<style>${ESTILO}</style>${corpo}`);
 }
@@ -74,6 +83,8 @@ const NOMES_DAS_CONSULTAS = {
   vendas_resumo: 'vendas', vendas_por: 'vendas por grupo', produto: 'produtos', cliente: 'clientes', contas: 'contas em aberto',
   caixa: 'caixa', resultado: 'resultado', resultado_mensal: 'resultado mês a mês', estoque: 'estoque', alertas: 'alertas',
   pdv: 'frente de caixa', clientes: 'CRM', maquininha: 'maquininha', calcular: 'calculadora',
+  compras: 'reposição e compras', equipe_vendas: 'comissões e metas', orcamentos: 'orçamentos', funil: 'funil de vendas',
+  notas_fiscais: 'notas fiscais', contratos: 'contratos', fornecedores: 'fornecedores', estoque_lojas: 'estoque entre lojas', ajuda: 'central de ajuda',
 };
 /** De onde saiu a resposta do analista: as consultas feitas e se os números foram conferidos. */
 function notaDoAnalista(a) {

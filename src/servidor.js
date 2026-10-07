@@ -657,9 +657,9 @@ async function lancamento(telefone, texto, estado, { origem = 'texto', pronto = 
     // regra fixa não entende, ou continuação de uma conversa com o analista
     if ((!r.pergunta || pedeAnalise(original) || emConversaComAnalista(estado))
         && await respondeComAnalista(telefone, quem, estado, plano, acesso, original)) return;
-    if (!r.pergunta) return await enviaTexto(telefone, textoNaoEntendi());
+    if (!r.pergunta) return await enviaTexto(telefone, textoNaoEntendi(original));
     if (RECURSO_DA_PERGUNTA[r.pergunta.tipo] && await trancado(RECURSO_DA_PERGUNTA[r.pergunta.tipo])) return;
-    return await enviaTexto(telefone, await respondePergunta(quem.casa_id, r.pergunta, hojeISO()));
+    return await enviaTexto(telefone, await respondePergunta(quem.casa_id, r.pergunta, hojeISO(), { plano, acesso }));
   }
   if (r.intencao === 'simulacao') {
     if (await trancado('projecao')) return;
@@ -738,6 +738,14 @@ async function lancamento(telefone, texto, estado, { origem = 'texto', pronto = 
     if (!pronto && (ehPergunta(original) || pedeAnalise(original) || emConversaComAnalista(estado)) && acesso.pode('relatorios')
         && await respondeComAnalista(telefone, quem, estado, plano, acesso, original)) return;
     await guardaRascunho(telefone, estado, null);
+    // consulta dita sem jeito de pergunta ("produtos mais vendidos do mês",
+    // "faturamento de ontem"): sem número não é lançamento — responde
+    const consultaSolta = !pronto && !/\d/.test(String(original ?? '')) && acesso.pode('relatorios')
+      ? qualPergunta(original, hojeISO(), { semPerguntar: true }) : null;
+    if (consultaSolta) {
+      if (RECURSO_DA_PERGUNTA[consultaSolta.tipo] && await trancado(RECURSO_DA_PERGUNTA[consultaSolta.tipo])) return;
+      return await enviaTexto(telefone, await respondePergunta(quem.casa_id, consultaSolta, hojeISO(), { plano, acesso }));
+    }
     await enviaTexto(telefone,
       'Não entendi. Pode mandar assim:\n' +
       '_vendi 500 pro João_\n_paguei 120 de material_\n_o João me pagou 300_\n' +
@@ -3294,14 +3302,15 @@ async function perguntarWeb(req, res, url) {
   if (q && !ajuda?.length) {
     const r = interpreta(q, hojeISO());
     const cenario = r.intencao === 'simulacao' ? r.cenario : qualCenario(q);
-    const pergunta = r.intencao === 'pergunta' ? r.pergunta : qualPergunta(q, hojeISO());
+    // aqui tudo é pergunta: "produtos mais vendidos", sem ponto de interrogação, também
+    const pergunta = (r.intencao === 'pergunta' ? r.pergunta : null) ?? qualPergunta(q, hojeISO(), { semPerguntar: true });
     if (cenario) {
       if (pode(plano, 'projecao')) resposta = await simula(dono.casaId, cenario, hojeISO()); else trancadoEm = 'projecao';
     } else {
       const porRegra = async () => {
         const recurso = RECURSO_DA_PERGUNTA[pergunta.tipo];
         if (recurso && !pode(plano, recurso)) { trancadoEm = recurso; return null; }
-        return respondePergunta(dono.casaId, pergunta, hojeISO());
+        return respondePergunta(dono.casaId, pergunta, hojeISO(), { plano, acesso: dono.acesso });
       };
       const analisa = !!(pedeAnalise(q) || !pergunta);
       if (pergunta && !analisa) resposta = await porRegra();
@@ -3320,7 +3329,7 @@ async function perguntarWeb(req, res, url) {
         else {
           // não é pergunta sobre os números: talvez a ajuda tenha o assunto
           ajuda = achaAjuda(q);
-          if (!ajuda.length) resposta = textoNaoEntendi();
+          if (!ajuda.length) resposta = textoNaoEntendi(q);
         }
       }
     }

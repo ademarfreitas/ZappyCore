@@ -24,6 +24,14 @@ import { resumoDoCashback, cashbackDaCasa, cashbackDoCliente } from '../crm/cash
 import { aReceberPorDia, repassesRecentes } from '../pdv/repasse.js';
 import { pode as planoPode } from '../planos.js';
 import { calcula } from './confere.js';
+import { sugestoes, pedidosDaCasa } from '../reposicao.js';
+import { comissoesDoMes } from '../comissoes.js';
+import { listaPropostas } from '../propostas.js';
+import { linhasDoFunil, resumoDoFunil } from '../crm/funil.js';
+import { receitaRecorrente, contratosDaCasa } from '../contratos.js';
+import { relFornecedores } from '../relatorios.js';
+import { estoqueDasLojas } from '../transferencia.js';
+import { achaAjuda, ARTIGOS } from '../ajuda.js';
 
 const cent = (v) => Math.round((Number(v) || 0) * 100) / 100;
 const pct = (parte, todo) => (Number(todo) ? Math.round((Number(parte) / Number(todo)) * 1000) / 10 : null);
@@ -163,9 +171,29 @@ async function vendasPor(ctx, a) {
 
 // ------------------------------------------------------------ produto e cliente
 
+/**
+ * Jeitos de achar o produto pelo que a pessoa escreveu: como veio, no singular
+ * ("camisetas" → "camiseta", "pães" → "pão") e só a primeira palavra.
+ */
+export function variantesDaBusca(busca) {
+  const singular = (w) => (w.length > 4 && /oes$/.test(w) ? w.replace(/oes$/, 'ao') : w.length > 3 && /aes$/.test(w) ? w.replace(/aes$/, 'ao')
+    : w.length > 4 && /res$|zes$/.test(w) ? w.slice(0, -2) : w.length > 3 && /s$/.test(w) && !/(ss|us|is)$/.test(w) ? w.slice(0, -1) : w);
+  const palavras = busca.split(/\s+/).filter(Boolean);
+  const v = [busca, palavras.map(singular).join(' '), palavras.length > 1 ? singular(palavras[0]) : null];
+  return [...new Set(v.filter((x) => x && x.length >= 2))];
+}
+
 async function produto(ctx, a) {
-  const busca = semAcento(a.busca).slice(0, 60);
-  if (busca.length < 2) return { erro: 'Diga parte do nome do produto.' };
+  const pedida = semAcento(a.busca).slice(0, 60);
+  if (pedida.length < 2) return { erro: 'Diga parte do nome do produto.' };
+  for (const busca of variantesDaBusca(pedida)) {
+    const r = await produtoPorBusca(ctx, busca);
+    if (r.achados) return r;
+  }
+  return { achados: 0, aviso: `Nenhum produto com "${a.busca}" no nome.` };
+}
+
+async function produtoPorBusca(ctx, busca) {
   const r = (await consulta(
     `SELECT p.id, p.nome, p.categoria, p.tipo, p.preco::float AS preco, p.custo::float AS custo, p.estoque::float AS estoque,
             p.estoque_minimo::float AS minimo, p.ativo,
@@ -179,7 +207,7 @@ async function produto(ctx, a) {
           WHERE vi.produto_id = p.id AND v.status = 'confirmada' AND v.data > $3::date - 90 AND v.data <= $3) x ON true
       WHERE p.casa_id = $1 AND ${semAcentoSql('p.nome')} LIKE '%' || $2 || '%'
       ORDER BY p.ativo DESC, COALESCE(x.f90, 0) DESC, p.nome LIMIT 8`, [ctx.casaId, busca, ctx.hoje])).rows;
-  if (!r.length) return { achados: 0, aviso: `Nenhum produto com "${a.busca}" no nome.` };
+  if (!r.length) return { achados: 0 };
   const custo = ctx.acesso.pode('produtos.custo');
   return { achados: r.length, produtos: r.map((x) => {
     const o = { nome: x.nome, categoria: x.categoria, tipo: x.tipo, ativo: x.ativo, preco: cent(x.preco),
@@ -386,6 +414,107 @@ async function maquininha(ctx) {
   };
 }
 
+
+// ------------------------------------------------------------ compras, equipe, orçamentos, funil, fiscal, contratos, ajuda
+
+async function compras(ctx) {
+  const [s, ps] = await Promise.all([sugestoes(ctx.casaId, ctx.hoje), pedidosDaCasa(ctx.casaId, 30)]);
+  const custo = ctx.acesso.pode('produtos.custo');
+  return {
+    regra: 'quantidade sugerida = venda por dia (60 dias) × (prazo de entrega do fornecedor + 30 dias) + estoque mínimo − estoque atual',
+    sugestao_por_produto: s.linhas.slice(0, 30).map((x) => ({ nome: x.nome, estoque: x.estoque, minimo: x.minimo, vendido_60_dias: x.vendido60, venda_por_dia: x.porDia,
+      dias_de_estoque: x.diasDeEstoque, comprar: x.quantidade, fornecedor: x.fornecedor ?? null, prazo_entrega_dias: x.prazo, ...(custo ? { custo_unitario: cent(x.custo) } : {}) })),
+    pedido_sugerido_por_fornecedor: s.porFornecedor.map((g) => ({ fornecedor: g.fornecedor, itens: g.itens.length, ...(custo ? { total_pelo_ultimo_custo: g.total } : {}) })),
+    pedidos_de_compra_em_aberto: ps.filter((x) => ['rascunho', 'enviado'].includes(x.situacao)).map((x) => ({ numero: x.numero, fornecedor: x.fornecedor, situacao: x.situacao,
+      itens: (x.itens ?? []).length, ...(custo ? { total: cent(x.total) } : {}), enviado_em: x.enviado_em ? new Date(x.enviado_em).toISOString().slice(0, 10) : null })),
+  };
+}
+
+async function equipeVendas(ctx, a) {
+  const mes = /^\d{4}-\d{2}$/.test(a.mes ?? '') ? a.mes : ctx.hoje.slice(0, 7);
+  const c = await comissoesDoMes(ctx.casaId, mes);
+  let linhas = c.linhas;
+  if (!ctx.acesso.pode('equipe.ver')) linhas = linhas.filter((x) => x.id === ctx.acesso.funcionarioId);
+  const meta = (await consulta('SELECT tipo, valor::float AS valor FROM meta WHERE casa_id = $1 AND competencia = $2::date', [ctx.casaId, `${mes}-01`])).rows;
+  return {
+    mes, observacao: 'Comissão calculada sobre o que já foi RECEBIDO das vendas de cada vendedor no mês (ou sobre a margem recebida, conforme a regra).',
+    metas_da_empresa: meta.map((m) => ({ tipo: m.tipo, valor: cent(m.valor) })),
+    vendedores: linhas.map((x) => ({ nome: x.nome, posicao: x.posicao, vendas: x.vendas, vendido: cent(x.vendido), recebido: cent(x.recebido), comissao_pct: x.pct, base: x.base,
+      comissao: cent(x.comissao), meta: x.meta ? cent(x.meta) : null, meta_pct: x.metaPct, falta_para_meta: x.faltaMeta, comissao_ja_lancada: x.lancada ? cent(x.lancada) : null })),
+    total_comissoes: cent(linhas.reduce((t, x) => t + x.comissao, 0)),
+  };
+}
+
+async function orcamentos(ctx) {
+  const vendedorId = ctx.acesso.soPropriosOrcamentos ? ctx.acesso.funcionarioId ?? '00000000-0000-0000-0000-000000000000' : null;
+  const r = await listaPropostas(ctx.casaId, ctx.hoje, { vendedorId });
+  return {
+    resumo: r.total,
+    em_aberto: r.linhas.filter((x) => ['enviado', 'rascunho'].includes(x.situacao)).slice(0, 20)
+      .map((x) => ({ numero: x.numero, cliente: x.cliente, vendedor: x.vendedor, total: cent(x.total), situacao: x.situacao, criado: x.criado, validade: x.validade })),
+    ultimos_decididos: r.linhas.filter((x) => ['aprovado', 'recusado', 'expirado'].includes(x.situacao)).slice(0, 10)
+      .map((x) => ({ numero: x.numero, cliente: x.cliente, total: cent(x.total), situacao: x.situacao, respondido: x.respondido })),
+  };
+}
+
+async function funil(ctx, a) {
+  const per = periodoValido(a, ctx.hoje);
+  if (per.erro) return per;
+  const linhas = await linhasDoFunil(ctx.casaId, per.de);
+  return { de: per.de, ate: per.ate, ...resumoDoFunil(linhas, { de: per.de, ate: per.ate, hoje: ctx.hoje }) };
+}
+
+async function notasFiscais(ctx, a) {
+  const per = periodoValido(a, ctx.hoje);
+  if (per.erro) return per;
+  const r = (await consulta(
+    `SELECT modelo, status, count(*)::int AS notas, COALESCE(sum(valor_total), 0)::float AS valor
+       FROM nota_fiscal WHERE casa_id = $1 AND ambiente = 'producao' AND (criado_em AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $2 AND $3
+      GROUP BY 1, 2 ORDER BY 1, 2`, [ctx.casaId, per.de, per.ate])).rows;
+  const semNota = (await consulta(
+    `SELECT count(*)::int AS vendas, COALESCE(sum(v.total), 0)::float AS valor FROM venda v
+      WHERE v.casa_id = $1 AND v.status = 'confirmada' AND v.data BETWEEN $2 AND $3
+        AND NOT EXISTS (SELECT 1 FROM nota_fiscal n WHERE n.venda_id = v.id AND n.status = 'autorizada')`, [ctx.casaId, per.de, per.ate])).rows[0];
+  return { de: per.de, ate: per.ate, por_modelo_e_situacao: r.map((x) => ({ ...x, valor: cent(x.valor) })),
+    vendas_sem_nota_autorizada: { vendas: semNota.vendas, valor: cent(semNota.valor) } };
+}
+
+async function contratos(ctx) {
+  const [mrr, lista] = await Promise.all([receitaRecorrente(ctx.casaId, ctx.hoje), contratosDaCasa(ctx.casaId)]);
+  return { receita_recorrente_mensal: mrr.mrr, contratos_a_receber_vigentes: mrr.contratos,
+    contratos: lista.slice(0, 30).map((c) => ({ rotulo: c.rotulo, tipo: c.tipo === 'entrada' ? 'a receber' : 'a pagar', valor: cent(c.valor), periodicidade: c.periodicidade,
+      cliente: c.cliente, fornecedor: c.fornecedor, inicio: c.inicio, fim: c.fim, indice: c.indice, proximo_reajuste: c.proximo_reajuste,
+      vigente: !c.fim || c.fim >= ctx.hoje })) };
+}
+
+async function fornecedores(ctx, a) {
+  const codigo = ['mes', 'mes-anterior', 'ano', 'semana'].includes(a.periodo) ? a.periodo : 'mes';
+  const r = await relFornecedores(ctx.casaId, ctx.hoje, codigo);
+  return { periodo: r.periodo, total: r.total, sem_fornecedor_em_aberto: r.semFornecedor,
+    fornecedores: r.linhas.filter((l) => l.aberto > 0 || l.comprado > 0 || l.pago > 0).slice(0, 25)
+      .map((l) => ({ nome: l.nome, em_aberto: l.aberto, vencido: l.vencido, comprado_no_periodo: l.comprado, pago_no_periodo: l.pago, ultima_compra: l.ultimo, proximo_vencimento: l.primeiro })) };
+}
+
+async function estoqueLojas(ctx) {
+  const r = await estoqueDasLojas(ctx.casaId);
+  if ((r.lojas ?? []).length < 2) return { aviso: 'A conta tem uma loja só: não há estoque entre lojas.' };
+  const nome = Object.fromEntries(r.lojas.map((l) => [l.id, l.nome]));
+  return {
+    lojas: r.lojas.map((l) => l.nome),
+    produtos: r.produtos.slice(0, 30).map((p) => ({ nome: p.nome, total: p.total,
+      por_loja: Object.entries(p.lojas).map(([id, x]) => ({ loja: nome[id], estoque: x.estoque, minimo: x.minimo, vendeu_30_dias: x.vendeu30 })) })),
+    sugestoes_de_transferencia: r.sugestoes.slice(0, 15).map((x) => ({ produto: x.produto, de: nome[x.de], para: nome[x.para], quantidade: x.quantidade })),
+  };
+}
+
+/** Como fazer as coisas no ZappyCore: os artigos da central de ajuda. */
+async function ajudaDoSistema(ctx, a) {
+  const achados = achaAjuda(String(a.assunto ?? ''), { limite: 3 });
+  const lista = achados.length ? achados : [];
+  return { artigos: lista.map((x) => ({ titulo: x.titulo, passos: x.passos, onde: x.link })),
+    ...(lista.length ? {} : { aviso: 'Nenhum artigo sobre isso.', assuntos_com_artigo: ARTIGOS.map((x) => x.titulo) }) };
+}
+
 // ------------------------------------------------------------ o catálogo
 
 export const FERRAMENTAS = [
@@ -431,6 +560,33 @@ export const FERRAMENTAS = [
   { nome: 'maquininha', exige: { perm: ['financeiro.ver'], recurso: ['pdv'] },
     descricao: 'Cartão: quanto a operadora ainda vai depositar por dia, o que está atrasado e os últimos depósitos conciliados com a taxa real cobrada.',
     esquema: { type: 'object', properties: {} }, roda: maquininha },
+  { nome: 'compras', exige: { perm: ['estoque.ver'], recurso: ['reposicao'] },
+    descricao: 'Reposição: QUANTO comprar de cada produto (giro × prazo do fornecedor + 30 dias + mínimo − estoque), o pedido sugerido por fornecedor e os pedidos de compra em aberto. Use para "o que comprar", "o que pedir ao fornecedor", "lista de compras".',
+    esquema: { type: 'object', properties: {} }, roda: compras },
+  { nome: 'equipe_vendas', exige: { perm: ['relatorios'], recurso: ['comissoes'] },
+    descricao: 'Vendedores no mês: vendido, recebido, comissão (% e base), meta e quanto falta, ranking; e as metas da empresa no mês. Use para comissão, meta, "quem bateu a meta", desempenho da equipe.',
+    esquema: { type: 'object', properties: { mes: { type: 'string', description: 'AAAA-MM (padrão: mês atual)' } } }, roda: equipeVendas },
+  { nome: 'orcamentos', exige: { perm: [['orcamentos.ver', 'orcamentos.proprios']], recurso: ['orcamentos'] },
+    descricao: 'Orçamentos/propostas: em aberto (valor, cliente, validade), aprovados, conversão e expirados.',
+    esquema: { type: 'object', properties: {} }, roda: orcamentos },
+  { nome: 'funil', exige: { perm: ['clientes.ver'], recurso: ['crm'] },
+    descricao: 'Funil de vendas do CRM: oportunidades abertas por etapa e valor, previsto, ganhas e perdidas no período, conversão, motivos de perda, dias até fechar, contatos atrasados.',
+    esquema: { type: 'object', properties: { ...PERIODO } }, roda: funil },
+  { nome: 'notas_fiscais', exige: { perm: ['fiscal.ver'], recurso: ['fiscal'] },
+    descricao: 'Notas fiscais emitidas no período (NF-e, NFC-e, NFS-e) por situação (autorizada, rejeitada, cancelada, processando) e valor, e as vendas sem nota autorizada.',
+    esquema: { type: 'object', properties: { ...PERIODO } }, roda: notasFiscais },
+  { nome: 'contratos', exige: { perm: ['financeiro.ver'], recurso: ['contratos'] },
+    descricao: 'Contratos e receita recorrente mensal: cada contrato com valor, cliente/fornecedor, vigência, índice e próximo reajuste.',
+    esquema: { type: 'object', properties: {} }, roda: contratos },
+  { nome: 'fornecedores', exige: { perm: ['fornecedores.ver'] },
+    descricao: 'Fornecedores: quanto se deve a cada um (em aberto e vencido), quanto se comprou e pagou no período, última compra.',
+    esquema: { type: 'object', properties: { periodo: { type: 'string', enum: ['semana', 'mes', 'mes-anterior', 'ano'] } } }, roda: fornecedores },
+  { nome: 'estoque_lojas', exige: { perm: ['estoque.ver'], recurso: ['multiempresa'] },
+    descricao: 'Estoque entre as lojas do grupo (várias empresas na conta): o mesmo produto em cada loja e as transferências sugeridas.',
+    esquema: { type: 'object', properties: {} }, roda: estoqueLojas },
+  { nome: 'ajuda', exige: {},
+    descricao: 'Como fazer algo no ZappyCore (passo a passo e onde fica): maquininha, Pix, nota fiscal, código de barras, PDV, cashback, importar, equipe e perfis, etc. Use quando perguntarem "como faço", "onde vejo", "dá para…" sobre o sistema.',
+    esquema: { type: 'object', properties: { assunto: { type: 'string' } }, required: ['assunto'] }, roda: ajudaDoSistema },
   { nome: 'calcular', exige: {},
     descricao: 'Calculadora. OBRIGATÓRIA para qualquer conta (diferença, soma, média, variação %, projeção, quanto falta). Ex.: "(12500 - 9800) / 9800 * 100". Aceita + - * / ( ) e %.',
     esquema: { type: 'object', properties: { expressao: { type: 'string' } }, required: ['expressao'] },
@@ -439,6 +595,7 @@ export const FERRAMENTAS = [
 
 /** As ferramentas que esta pessoa, neste plano, pode usar. */
 export function ferramentasPara({ plano, acesso }) {
+  // perm: todas da lista; um item que é lista vale qualquer um dela (acesso.pode aceita lista)
   return FERRAMENTAS.filter((f) => (f.exige.perm ?? []).every((p) => acesso.pode(p)) && (f.exige.recurso ?? []).every((r) => planoPode(plano, r)));
 }
 
@@ -468,3 +625,13 @@ export async function usa(lista, nome, ctx, entrada) {
     return { erro: 'Não consegui consultar isso agora.' };
   }
 }
+
+/**
+ * As mesmas consultas, para as respostas prontas (respostas-gestao.js): sem
+ * chave de IA, "qual produto mais vendo?" sai do mesmo número que o analista
+ * veria — uma conta só, dois jeitos de responder.
+ */
+export const CONSULTAS = {
+  vendasResumo, vendasPor, produto, cliente, contas, caixa, resultado: resultadoDoPeriodo,
+  estoque, alertas, pdv, clientes: clientesCrm, maquininha,
+};

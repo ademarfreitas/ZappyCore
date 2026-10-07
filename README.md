@@ -202,6 +202,23 @@ passado?"). Cota mensal por plano (`limites.perguntas`; `ANALISTA_LIMITE` troca)
 contada em `uso_ia.perguntas` com os tokens. Sem `ANTHROPIC_API_KEY`, tudo
 segue nas respostas por regra.
 
+As ferramentas cobrem o sistema inteiro: além das de cima, reposição e pedidos
+de compra, comissões e metas, orçamentos, funil, notas fiscais, contratos,
+fornecedores, estoque entre lojas e a central de ajuda ("como faço…?"). O
+prompt diz ao modelo o que o plano da empresa tem e o que não tem.
+
+**Sem chave de IA** (ou cota cheia), o "Pergunte" continua entendendo do jeito
+que o dono fala: `src/perguntas-gestao.js` normaliza a frase (abreviação de
+WhatsApp, erro de digitação nas palavras-chave) e reconhece CONCEITOS — "o que
+mais vendo", "o que mais sai", "meu carro-chefe" e "top 5 itens" são a mesma
+pergunta. As respostas (`src/respostas-gestao.js`) usam as mesmas consultas do
+analista: ranking de produtos e categorias, o que repor (com quanto comprar),
+parados, valor do estoque, ficha de um produto ou cliente, vendedores, formas
+de pagamento, dia e hora, ticket, comparativo, descontos, margem, clientes
+sumindo/novos, aniversariantes, cashback, comissões e metas, maquininha, PDV,
+orçamentos, funil, tarefas, notas, contratos, pedidos de compra e um resumo da
+empresa. O "não entendi" mostra exemplos do assunto da frase.
+
 ## Diário, desfazer e "Pergunte à sua empresa"
 
 Arquitetura e próximas etapas: [ARQUITETURA.md](ARQUITETURA.md).

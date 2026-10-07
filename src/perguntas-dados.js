@@ -14,6 +14,8 @@ import { decifra } from './cifra.js';
 import { emDias } from './perguntas.js';
 import { relFornecedores, contasDoFornecedor } from './relatorios.js';
 import { LIVRO_DO_CAIXA } from './caixa.js';
+import { RESPOSTAS_GESTAO, perfilPode } from './respostas-gestao.js';
+import { acessoDoPerfil } from './perfis.js';
 
 const cent = (v) => Math.round(Number(v) * 100) / 100;
 export const reais = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -379,8 +381,17 @@ R.sobra_se_pagar = async (casaId, p, hoje) => {
     ...(soPagando < 0 ? ['', `📌 Só com o saldo de hoje não dá: faltam ${reais(-soPagando)}.`] : []), RODAPE].join('\n');
 };
 
-export async function respondePergunta(casaId, p, hoje) {
+/**
+ * A resposta. `ctx` = { plano, acesso } de quem pergunta (sem ele: dono com
+ * tudo, como antes). As de gestão conferem o perfil aqui; o recurso do plano,
+ * quem chamou confere antes (RECURSO_DA_PERGUNTA), para mostrar o "trancado".
+ */
+export async function respondePergunta(casaId, p, hoje, ctx = {}) {
   const f = R[p?.tipo];
-  if (!f) return null;
-  return f(casaId, p, hoje);
+  if (f) return f(casaId, p, hoje);
+  const g = RESPOSTAS_GESTAO[p?.tipo];
+  if (!g) return null;
+  const quem = { casaId, hoje, plano: ctx.plano ?? null, acesso: ctx.acesso ?? acessoDoPerfil({ titular: true }) };
+  if (!perfilPode(p.tipo, quem.acesso)) return `O seu perfil (${quem.acesso.rotulo}) não dá acesso a essa informação. Quem cuida dos perfis é o dono, em Equipe › Perfis.`;
+  return g(quem, p);
 }
