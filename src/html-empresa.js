@@ -72,7 +72,7 @@ export function navEmpresa(ativa) {
   return `<nav class="emp-nav" aria-label="Minha empresa">${a('dados', '/empresa', 'Dados e Pix')}${a('recebimentos', '/empresa/recebimentos', 'Recebimentos e maquininha')}${a('codigos', '/empresa/codigos', 'Código de barras e balança')}</nav>`;
 }
 
-export function paginaEmpresa({ dono, dados, plano = null, salvou = false, erros = {}, valores = null, nonce = null, form = '', logo = null, logoAviso = null, avisos = null }) {
+export function paginaEmpresa({ dono, dados, plano = null, salvou = false, erros = {}, valores = null, nonce = null, form = '', logo = null, logoAviso = null, avisos = null, resumo = null }) {
   const faltam = quantosFaltam(dados);
   const campo = (c) => {
     const bruto = valores && Object.hasOwn(valores, c.campo) ? valores[c.campo] : mostra(c.campo, dados?.[c.campo]);
@@ -135,6 +135,19 @@ export function paginaEmpresa({ dono, dados, plano = null, salvou = false, erros
     ${avisos.salvo ? '<div class="feito" style="margin-bottom:10px">Preferência salva.</div>' : ''}
     <div style="display:flex;flex-direction:column;gap:8px">${Object.entries(avisos.opcoes).map(([k, rot]) => `<label style="flex-direction:row;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:14px;color:var(--tinta)"><input type="radio" name="avisos" value="${k}"${avisos.atual === k ? ' checked' : ''}> ${esc(rot)}</label>`).join('')}</div>
     <div class="salvar"><button type="submit">Salvar</button><span class="dica">"Pede ação" = nota rejeitada ou que não saiu sozinha, orçamento aprovado, caixa com diferença de R$ 50 ou mais.</span></div>
+  </form>` : ''}
+
+  ${resumo ? `<form class="cx cfg" method="post" action="/empresa/resumo" id="resumo" style="margin-top:14px">
+    <input type="hidden" name="form" value="${esc(form)}">
+    <h2>Resumo diário no WhatsApp</h2>
+    <div class="dica" style="margin:4px 0 12px">Toda manhã: vendas de ontem e do mês, ticket, margem, a receber, vencido, a pagar hoje, estoque crítico, o caixa e os pontos de atenção que o Zappy encontrou. A qualquer hora, mande <code class="cmd">resumo do dia</code>.</div>
+    ${resumo.salvo ? '<div class="feito" style="margin-bottom:10px">Preferência salva.</div>' : ''}
+    <label style="flex-direction:row;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:14px;color:var(--tinta)"><input type="checkbox" name="ligado" value="1"${resumo.ligado ? ' checked' : ''}> Mandar o resumo todo dia</label>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:10px">
+      <label>Horário<select name="hora">${[5, 6, 7, 8, 9, 10, 11, 12].map((h) => `<option value="${h}"${resumo.hora === h ? ' selected' : ''}>${h}h</option>`).join('')}</select></label>
+      <label>Quem recebe<select name="para">${Object.entries(resumo.destinos).map(([k, rot]) => `<option value="${k}"${resumo.para === k ? ' selected' : ''}>${esc(rot)}</option>`).join('')}</select></label>
+    </div>
+    <div class="salvar"><button type="submit">Salvar</button><span class="dica">Alertas urgentes (vendas despencando, cliente grande sumindo, caixa fora do padrão) chegam na hora, conforme os avisos acima.</span></div>
   </form>` : ''}
 
   <div class="cx" style="margin-top:14px">

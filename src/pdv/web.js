@@ -32,10 +32,12 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { consulta } from '../banco.js';
 import { caixaAberto, abreCaixa, movimentaCaixa, recebeNoCaixa, resumoDoCaixa, fechaCaixa, caixasRecentes, textoDoFechamento } from './caixa.js';
-import { vendePdv, catalogoPdv, clientesPdv, cancelaVendaPdv, vendasDoCaixa, vendaParaRecibo, valePorCodigo, orcamentoParaPdv } from './venda.js';
+import { promocoesAtivas, promocoesDaCasa, criaPromocao, encerraPromocao, categoriasDeProduto, TIPOS as TIPOS_PROMO, DIAS as DIAS_PROMO } from './promocoes.js';
+import { vendePdv, catalogoPdv, clientesPdv, vendedoresPdv, cancelaVendaPdv, vendasDoCaixa, vendaParaRecibo, valePorCodigo, orcamentoParaPdv } from './venda.js';
 import { vendaParaDevolver, devolve, devolucaoParaComprovante, devolucoesRecentes } from './devolucao.js';
 import { configPdv, salvaConfigPdv, salvaParteDoPdv, definePin, aprovacao, ehSupervisor, liquidaRecebiveis } from './config.js';
 import { relatorioPdv } from './relatorio.js';
+import { pode as planoPode } from '../planos.js';
 import { cobra, acompanha, cancelaCobranca, cobrancasDaVenda, estornaCobrancas, salvaMaquininha, dispositivosMp, modoPdvMp, resumoMaquininha } from './maquininha.js';
 import { produtosParaEtiqueta, geraCodigosInternos, svgEan } from './etiquetas.js';
 import { criaProduto } from '../cadastro.js';
@@ -46,7 +48,7 @@ import { cupomDaVenda, htmlDoCupom, htmlGaveta, escpos, escposGaveta, abreGaveta
 import { audita } from '../auditoria.js';
 import {
   paginaAbrirCaixa, paginaPdv, paginaFecharCaixa, paginaRelatorioCaixa, paginaVendasDoCaixa, paginaMovimento, paginaRecibo,
-  paginaReceber, paginaDevolucao, paginaComprovanteDevolucao, paginaConfigPdv, paginaRelatorioPdv, paginaEtiquetas, paginaImprimeEtiquetas, paginaImpressora,
+  paginaReceber, paginaDevolucao, paginaComprovanteDevolucao, paginaConfigPdv, paginaPromocoes, paginaRelatorioPdv, paginaEtiquetas, paginaImprimeEtiquetas, paginaImpressora,
 } from '../html-pdv.js';
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -125,14 +127,16 @@ export function rotasDoPdv(d) {
     }
     // o que a maquininha já depositou baixa agora (além do relógio do servidor)
     liquidaRecebiveis(hojeISO(), dono.casaId).catch(() => {});
-    const [produtos, clientes, empresa, fiscal, cfg] = await Promise.all([
+    const [produtos, clientes, empresa, fiscal, cfg, vendedores, promocoes] = await Promise.all([
       catalogoPdv(dono.casaId), clientesPdv(dono.casaId),
       consulta('SELECT pix_chave FROM casa WHERE id = $1', [dono.casaId]).then((r) => r.rows[0]),
       configDaCasa(dono.casaId).catch(() => null),
       configPdv(dono.casaId),
+      vendedoresPdv(dono.casaId),
+      promocoesAtivas(dono.casaId, hojeISO()),
     ]);
     const n = nonce();
-    html(res, paginaPdv({ dono, sessao, produtos, clientes, form: tokenDoForm(req), nonce: n, pix: !!empresa?.pix_chave,
+    html(res, paginaPdv({ dono, sessao, produtos, clientes, vendedores, promocoes, operadorId: ctxDe(dono).vendedorId, form: tokenDoForm(req), nonce: n, pix: !!empresa?.pix_chave,
       nfce: !!(fiscal?.existe && fiscal.emite_nfce && pode(dono, 'fiscal.emitir')),
       nfceAuto: !!(fiscal?.existe && fiscal.emite_nfce && fiscal.emite_ao_vender),
       cfg, maq: resumoMaquininha(cfg), supervisor: ehSupervisor(dono.acesso), podeCadastrar: pode(dono, 'produtos.editar'), podeConfigurar: ehSupervisor(dono.acesso),
@@ -145,7 +149,7 @@ export function rotasDoPdv(d) {
     if (!sessao) { req.resume(); return json(res, 409, { erro: 'O caixa está fechado. Abra o caixa para vender.' }); }
     const corpo = await corpoJson(req, res);
     if (!corpo) return;
-    const r = await vendePdv(dono.casaId, corpo, { ...ctxDe(dono), sessaoId: sessao.id, hoje: hojeISO() });
+    const r = await vendePdv(dono.casaId, corpo, { ...ctxDe(dono), crm: planoPode(dono.plano, 'crm'), sessaoId: sessao.id, hoje: hojeISO() });
     // a NFC-e sai sozinha quando a empresa ligou "emitir ao vender"
     if (r.ok && !r.repetida && emiteSozinho) emiteSozinho(dono.casaId, { vendaId: r.vendaId });
     // alerta de sangria: dinheiro na gaveta acima do limite da loja
@@ -408,6 +412,22 @@ export function rotasDoPdv(d) {
         try { dispositivos = await dispositivosMp(cfg); } catch (e) { erroDispositivos = e.message; }
       }
       pagina(res, (n) => paginaConfigPdv({ dono, plano: dono.plano, form: tokenDoForm(req), nonce: n, cfg, aviso, erro, maq: resumoMaquininha(cfg), dispositivos, erroDispositivos }));
+      return true;
+    }
+    if (c === '/pdv/promocoes') {
+      if (!ehSupervisor(dono.acesso)) { if (post) req.resume(); res.writeHead(403).end(); return true; }
+      let aviso = null, erro = null;
+      if (post) {
+        const f = await formulario(req, res);
+        if (!f) return true;
+        const r = f.get('acao') === 'encerrar'
+          ? await encerraPromocao(dono.casaId, f.get('id'))
+          : await criaPromocao(dono.casaId, { ...Object.fromEntries(f), dias: f.getAll('dias') });
+        if (r.erro) erro = r.erro; else aviso = f.get('acao') === 'encerrar' ? 'Promoção encerrada.' : 'Promoção criada: já vale no PDV.';
+        if (r.ok) await audita(dono.casaId, { pessoaId: dono.pessoaId ?? null, entidade: 'promocao', entidadeId: r.id ?? f.get('id'), acao: f.get('acao') === 'encerrar' ? 'encerrou' : 'criou', depois: { nome: f.get('nome') ?? null } });
+      }
+      const [promocoes, produtos, categorias] = await Promise.all([promocoesDaCasa(dono.casaId), catalogoPdv(dono.casaId), categoriasDeProduto(dono.casaId)]);
+      pagina(res, (n) => paginaPromocoes({ dono, plano: dono.plano, form: tokenDoForm(req), nonce: n, promocoes, produtos: produtos.filter((p) => p.tipo === 'produto' || p.tipo === 'servico'), categorias, tipos: TIPOS_PROMO, dias: DIAS_PROMO, aviso, erro }));
       return true;
     }
     if (c === '/pdv/etiquetas') {

@@ -6,6 +6,8 @@
  *   · próximos contatos marcados (hoje ou atrasados) e oportunidades paradas;
  *   · aniversários dos próximos 7 dias;
  *   · quem passou do ritmo de compra (sumindo), os que mais compram primeiro;
+ *   · reconquista: quem sumiu há mais tempo (perdido), com o bônus de volta;
+ *   · cashback vencendo: lembrar o cliente de usar o crédito;
  *   · cliente novo: o pós-venda da 1ª compra;
  *   · orçamento enviado perto de vencer, sem resposta;
  *   · CHEGOU MERCADORIA: entrou estoque de um produto → quem costuma comprá-lo.
@@ -25,6 +27,10 @@ export const MODELOS = {
   chegou: 'Oi {nome}! Aqui é da {empresa}. Chegou {produto}, que você costuma levar. Quer que eu separe para você?',
   orcamento: 'Oi {nome}, aqui é da {empresa}. Conseguiu ver o orçamento nº {numero}? Ele vale até {validade}. Posso ajudar em alguma dúvida?',
   contato: 'Oi {nome}, aqui é da {empresa}. Tudo bem?',
+  // com cashback: o saldo que ele tem é o motivo para voltar
+  cashback: 'Oi {nome}, tudo bem? Aqui é da {empresa}. Faz um tempinho que você não aparece! Você tem {saldo} de cashback para usar aqui até {validade}. É só falar seu nome no caixa. 😊',
+  volta: 'Oi {nome}! Aqui é da {empresa}. Sentimos sua falta! Deixamos {saldo} de crédito para você usar aqui até {validade}. É só falar seu nome no caixa. 😊',
+  vencendo: 'Oi {nome}! Aqui é da {empresa}. Passando para lembrar: seus {saldo} de cashback vencem em {validade}. Aproveita! 😊',
   fiel: 'Oi {nome}! Aqui é da {empresa}. Você é um dos nossos clientes mais especiais — obrigado pela confiança! Se tiver um amigo que gostaria de conhecer a gente, indica? 💚',
 };
 
@@ -38,15 +44,24 @@ export const linkZap = (telefone, mensagem) => {
   return destino ? `https://wa.me/${destino}?text=${encodeURIComponent(mensagem)}` : null;
 };
 
+const reais = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const dataBr = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '');
+
+/** A mensagem de cashback/bônus para um cliente (pura). */
+export function mensagemDeCashback(tipo, { nome, empresa, saldo, validade }) {
+  return preenche(MODELOS[tipo], { nome, empresa, saldo: reais(saldo), validade: dataBr(validade) });
+}
+
 /**
  * As ações do dia. `medidas` vem de clientesComMedidas (já carregado pela
- * tela). `empresa` é o nome que assina as mensagens.
+ * tela). `empresa` é o nome que assina as mensagens. `cashback`: os saldos
+ * válidos (Map) e quem tem crédito vencendo — quando a empresa usa cashback.
  */
-export async function acoesDoDia(casaId, hoje, medidas, { empresa = '', responsavelId = null } = {}) {
+export async function acoesDoDia(casaId, hoje, medidas, { empresa = '', responsavelId = null, cashback = null } = {}) {
   const porId = new Map(medidas.clientes.map((c) => [c.id, c]));
   const item = (c, tipo, extra = {}) => {
     const msg = preenche(MODELOS[tipo], { nome: c.nome, empresa, ...extra });
-    return { id: c.id, nome: c.nome, telefone: c.telefone, segmento: c.segmento, total: c.total, parado: c.parado, atraso: c.atraso, ritmo: c.ritmo, msg, zap: linkZap(c.telefone, msg), ...extra };
+    return { id: c.id, nome: c.nome, telefone: c.telefone, segmento: c.segmento, total: c.total, compras: c.compras, ofertas: c.ofertas, parado: c.parado, atraso: c.atraso, ritmo: c.ritmo, msg, zap: linkZap(c.telefone, msg), ...extra };
   };
 
   const contatos = medidas.clientes.filter((c) => c.proximo_contato && c.proximo_contato <= hoje)
@@ -54,7 +69,21 @@ export async function acoesDoDia(casaId, hoje, medidas, { empresa = '', responsa
     .map((c) => item(c, 'contato', { passo: c.proximo_passo, quando: c.proximo_contato, atrasado: c.proximo_contato < hoje }));
   const aniversarios = medidas.clientes.filter((c) => c.aniversarioEm !== null && c.aniversarioEm <= 7)
     .sort((a, b) => a.aniversarioEm - b.aniversarioEm).map((c) => item(c, 'aniversario', { em: c.aniversarioEm }));
-  const sumindo = medidas.clientes.filter((c) => c.segmento === 'sumindo').sort((a, b) => b.total - a.total).slice(0, 12).map((c) => item(c, 'sumindo'));
+  // sumindo com saldo de cashback: a mensagem lembra o crédito (o motivo para voltar)
+  const comSaldo = (c, tipo) => {
+    const cb = cashback?.saldos?.get(c.id);
+    if (!cb) return { ...item(c, tipo), cashback: null };
+    const msg = mensagemDeCashback('cashback', { nome: c.nome, empresa, saldo: cb.saldo, validade: cb.validade });
+    return { ...item(c, tipo), cashback: cb, msg, zap: linkZap(c.telefone, msg) };
+  };
+  const sumindo = medidas.clientes.filter((c) => c.segmento === 'sumindo').sort((a, b) => b.total - a.total).slice(0, 12).map((c) => comSaldo(c, 'sumindo'));
+  // reconquista: os perdidos que mais compravam (até 1 ano parados)
+  const perdidos = medidas.clientes.filter((c) => c.segmento === 'perdido' && c.parado <= 365 && c.compras >= 2).sort((a, b) => b.total - a.total).slice(0, 8).map((c) => comSaldo(c, 'perdido'));
+  const porIdC = new Map(medidas.clientes.map((c) => [c.id, c]));
+  const vencendo = (cashback?.vencendo ?? []).filter((x) => x.telefone).map((x) => {
+    const msg = mensagemDeCashback('vencendo', { nome: x.nome, empresa, saldo: x.saldo, validade: x.validade });
+    return { id: x.id, nome: x.nome, telefone: x.telefone, saldo: x.saldo, validade: x.validade, segmento: porIdC.get(x.id)?.segmento ?? null, msg, zap: linkZap(x.telefone, msg) };
+  });
   const novos = medidas.clientes.filter((c) => c.segmento === 'novo' && c.parado >= 2 && c.parado <= 20).sort((a, b) => a.parado - b.parado).slice(0, 10).map((c) => item(c, 'novo'));
 
   const [ops, orcs, chegadas] = await Promise.all([
@@ -100,8 +129,8 @@ export async function acoesDoDia(casaId, hoje, medidas, { empresa = '', responsa
   }).filter((x) => x.clientes.length);
 
   return {
-    contatos, oportunidades, aniversarios, sumindo, novos, orcamentos, chegou,
-    total: contatos.length + oportunidades.length + aniversarios.length + sumindo.length + novos.length + orcamentos.length + chegou.reduce((s, x) => s + x.clientes.length, 0),
+    contatos, oportunidades, aniversarios, sumindo, perdidos, vencendo, novos, orcamentos, chegou,
+    total: contatos.length + oportunidades.length + aniversarios.length + sumindo.length + perdidos.length + vencendo.length + novos.length + orcamentos.length + chegou.reduce((s, x) => s + x.clientes.length, 0),
   };
 }
 
@@ -112,6 +141,8 @@ export function textoDasAcoes(a) {
   if (a.oportunidades.length) partes.push(`${a.oportunidades.length} ${a.oportunidades.length === 1 ? 'oportunidade' : 'oportunidades'} esperando você`);
   if (a.aniversarios.length) partes.push(`${a.aniversarios.length} ${a.aniversarios.length === 1 ? 'aniversário' : 'aniversários'} na semana`);
   if (a.sumindo.length) partes.push(`${a.sumindo.length} ${a.sumindo.length === 1 ? 'cliente sumindo' : 'clientes sumindo'}`);
+  if (a.perdidos?.length) partes.push(`${a.perdidos.length} ${a.perdidos.length === 1 ? 'cliente para reconquistar' : 'clientes para reconquistar'}`);
+  if (a.vencendo?.length) partes.push(`${a.vencendo.length} ${a.vencendo.length === 1 ? 'cashback vencendo' : 'cashbacks vencendo'}`);
   if (a.orcamentos.length) partes.push(`${a.orcamentos.length} ${a.orcamentos.length === 1 ? 'orçamento vencendo' : 'orçamentos vencendo'}`);
   const ch = a.chegou.reduce((s, x) => s + x.clientes.length, 0);
   if (ch) partes.push(`${ch} ${ch === 1 ? 'cliente' : 'clientes'} para avisar da mercadoria nova`);

@@ -9,6 +9,7 @@
  */
 import { consulta, transacao } from './banco.js';
 import { audita } from './auditoria.js';
+import { sugestoesDoExtrato, confirmaRepasse } from './pdv/repasse.js';
 
 const cent = (v) => Math.round(Number(v ?? 0) * 100) / 100;
 
@@ -115,6 +116,15 @@ export async function conciliaAutomatico(casaId, { pessoaId = null } = {}) {
       const r = await concilia(casaId, l.id, { movimentoId: l.sugestao.id, pessoaId });
       if (r.ok) feitas++;
     }
+  }
+  // depósitos da maquininha que fecham com as vendas de um dia (diferença de até R$ 0,05)
+  const resto = (await pendentesComSugestao(casaId, { limite: 1000 })).linhas;
+  const cartao = await sugestoesDoExtrato(casaId, resto);
+  for (const l of resto) {
+    const s = cartao.get(l.id);
+    if (!s || s.modo === 'combinacao' || Math.abs(s.diferenca) > 0.05) continue;
+    const r = await confirmaRepasse(casaId, { dia: l.data, depositado: l.valor, chaves: s.chaves, extratoId: l.id, pessoaId });
+    if (r.ok) feitas++;
   }
   return { feitas };
 }

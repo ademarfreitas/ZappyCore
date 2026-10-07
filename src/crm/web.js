@@ -13,6 +13,8 @@
  *   POST /crm/oportunidades/<id>/etapa           mover, ganhar, perder (com motivo), reabrir
  *   GET  /crm/campanhas · /crm/campanhas/nova · POST · /crm/campanhas/<id>
  *   GET  /crm/campanhas/<id>/enviar/<cliente>    marca o envio e abre o WhatsApp
+ *   GET  /crm/cashback · POST                    cashback: a regra e os números (mudar a regra é do dono)
+ *   POST /crm/clientes/<id>/bonus                bônus de volta: põe o crédito e abre o WhatsApp com o aviso
  *
  * Permissão (perfis.js): ver = "clientes.ver"; mudar = "clientes.editar".
  * O vendedor (soProprias) vê só as oportunidades dele.
@@ -22,11 +24,12 @@ import { consulta } from '../banco.js';
 import { clientesComMedidas, perfilDeCompra, SEGMENTOS, ORDEM_SEGMENTOS } from './metricas.js';
 import { validaRelacionamento, salvaRelacionamento, marcaProximoPasso, adicionaEtiqueta, removeEtiqueta, etiquetasDaCasa, adicionaNota, apagaNota, linhaDoTempo } from './cliente.js';
 import { validaOportunidade, criaOportunidade, atualizaOportunidade, moveEtapa, sincronizaOrcamentos, quadro, oportunidadeDaCasa, oportunidadesDoCliente, resumoDoFunil, linhasDoFunil } from './funil.js';
-import { acoesDoDia } from './acoes.js';
+import { acoesDoDia, mensagemDeCashback, linkZap } from './acoes.js';
+import { cashbackDaCasa, salvaCashback, validaCashback, saldosDeCashback, cashbackVencendo, resumoDoCashback, bonusDeVolta } from './cashback.js';
 import { validaCampanha, criaCampanha, campanhaDaCasa, filaDaCampanha, registraEnvio, campanhasComRetorno, filtroLimpo, filtraClientes, compradoresDoProduto } from './campanhas.js';
 import { pode as planoPode, planoQueTem } from '../planos.js';
 import {
-  paginaCrmHoje, paginaCrmClientes, paginaFunil, paginaOportunidade, paginaCampanhas, paginaNovaCampanha, paginaCampanha,
+  paginaCrmHoje, paginaCashback, paginaCrmClientes, paginaFunil, paginaOportunidade, paginaCampanhas, paginaNovaCampanha, paginaCampanha,
 } from '../html-crm.js';
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -80,13 +83,52 @@ export function rotasDoCrm(d) {
   async function hoje(req, res, dono) {
     const h = hojeISO();
     await sincronizaOrcamentos(dono.casaId).catch((e) => console.error('crm: orçamentos no funil:', e.message));
-    const medidas = await clientesComMedidas(dono.casaId, h);
+    const [medidas, cfgCb] = await Promise.all([clientesComMedidas(dono.casaId, h), cashbackDaCasa(dono.casaId)]);
+    const cashback = cfgCb.ligado ? { cfg: cfgCb, saldos: await saldosDeCashback(dono.casaId, h), vencendo: await cashbackVencendo(dono.casaId, h) } : null;
     const [acoes, linhas] = await Promise.all([
-      nomeDaEmpresa(dono.casaId).then((empresa) => acoesDoDia(dono.casaId, h, medidas, { empresa, responsavelId: soDele(dono) })),
+      nomeDaEmpresa(dono.casaId).then((empresa) => acoesDoDia(dono.casaId, h, medidas, { empresa, responsavelId: soDele(dono), cashback })),
       linhasDoFunil(dono.casaId, somaDias(h, -90), { responsavelId: soDele(dono) }),
     ]);
     const funil = resumoDoFunil(linhas, { de: somaDias(h, -90), ate: h, hoje: h });
-    pagina(res, (n) => paginaCrmHoje({ dono, plano: dono.plano, nonce: n, medidas, acoes, funil, contagem: contaSegmentos(medidas.clientes), form: tokenDoForm(req), podeEditar: pode(dono, 'clientes.editar') }));
+    const url = new URL(req.url, 'http://x');
+    pagina(res, (n) => paginaCrmHoje({ dono, plano: dono.plano, nonce: n, medidas, acoes, funil, contagem: contaSegmentos(medidas.clientes), form: tokenDoForm(req), podeEditar: pode(dono, 'clientes.editar'),
+      bonus: cfgCb.ligado && cfgCb.bonus > 0 ? cfgCb.bonus : null, aviso: url.searchParams.get('ok'), erro: url.searchParams.get('erro') }));
+  }
+
+  // ------------------------------------------------------------ cashback
+  async function cashback(req, res, dono, url) {
+    if (req.method === 'POST') {
+      const f = await formulario(req, res);
+      if (!f) return;
+      // a regra do cashback é dinheiro da empresa: só quem cuida da empresa muda
+      if (!pode(dono, 'empresa')) { res.writeHead(403).end(); return; }
+      const v = validaCashback(Object.fromEntries(f));
+      if (v.erro) return vai(res, `/crm/cashback?erro=${encodeURIComponent(v.erro)}`);
+      await salvaCashback(dono.casaId, v.dados);
+      return vai(res, `/crm/cashback?ok=${encodeURIComponent(v.dados.ligado ? 'Cashback ligado: as próximas vendas com cliente já ganham.' : 'Cashback desligado. O saldo de quem já tem continua valendo até vencer.')}`);
+    }
+    const h = hojeISO();
+    const [cfg, resumo] = await Promise.all([cashbackDaCasa(dono.casaId), resumoDoCashback(dono.casaId, h)]);
+    pagina(res, (n) => paginaCashback({ dono, plano: dono.plano, nonce: n, cfg, resumo, form: tokenDoForm(req), podeMudar: pode(dono, 'empresa'),
+      aviso: url.searchParams.get('ok'), erro: url.searchParams.get('erro') }));
+  }
+
+  /** Bônus de volta: põe o crédito, anota na ficha e abre o WhatsApp do dono com o aviso pronto. */
+  async function bonus(req, res, dono, clienteId) {
+    const f = await formulario(req, res);
+    if (!f) return;
+    const volta = f.get('volta') === '/crm' ? '/crm' : `/clientes/${clienteId}`;
+    const cli = (await consulta('SELECT id, nome, telefone FROM cliente WHERE id = $1 AND casa_id = $2', [clienteId, dono.casaId])).rows[0];
+    if (!cli) { res.writeHead(404).end(); return; }
+    const sai = (chave, texto) => vai(res, volta === '/crm' ? `/crm?${chave}=${encodeURIComponent(texto)}` : `${volta}?${chave === 'ok' ? 'crm' : 'crm_erro'}=${encodeURIComponent(texto)}#crm`);
+    if (!cli.telefone) return sai('erro', `${cli.nome} não tem WhatsApp na ficha: cadastre o telefone antes de dar o bônus.`);
+    const r = await bonusDeVolta(dono.casaId, clienteId, hojeISO(), { pessoaId: dono.pessoaId ?? null });
+    if (r.erro) return sai('erro', r.erro);
+    await adicionaNota(dono.casaId, clienteId, `🎁 Bônus de volta: ${r.ganhou.toFixed(2).replace('.', ',')} de crédito (saldo ${r.saldo.toFixed(2).replace('.', ',')}, até ${r.validade.split('-').reverse().join('/')}).`, dono.pessoaId ?? null);
+    const msg = mensagemDeCashback('volta', { nome: cli.nome, empresa: await nomeDaEmpresa(dono.casaId), saldo: r.saldo, validade: r.validade });
+    const zap = linkZap(cli.telefone, msg);
+    if (!zap) return sai('ok', 'Bônus dado. O telefone não parece um WhatsApp: avise o cliente por outro meio.');
+    res.writeHead(303, { location: zap, 'cache-control': 'no-store, private', 'referrer-policy': 'no-referrer' }).end();
   }
 
   // ------------------------------------------------------------ clientes
@@ -290,6 +332,8 @@ export function rotasDoCrm(d) {
     if (get && c === '/crm/clientes') { await clientes(req, res, dono, url); return true; }
     if (get && c === '/crm/clientes.csv') { await clientes(req, res, dono, url, true); return true; }
     if (post && (m = c.match(new RegExp(`^/crm/clientes/(${UUID})/(relacionamento|proximo|feito|etiqueta|nota)$`, 'i')))) { await acaoNoCliente(req, res, dono, m[1], m[2]); return true; }
+    if (post && (m = c.match(new RegExp(`^/crm/clientes/(${UUID})/bonus$`, 'i')))) { await bonus(req, res, dono, m[1]); return true; }
+    if ((get || post) && c === '/crm/cashback') { await cashback(req, res, dono, url); return true; }
     if (post && (m = c.match(new RegExp(`^/crm/clientes/(${UUID})/nota/(${UUID})/apagar$`, 'i')))) { await acaoNoCliente(req, res, dono, m[1], 'apagar', m[2]); return true; }
     if (get && c === '/crm/funil') { await funil(req, res, dono, url); return true; }
     if ((get || post) && c === '/crm/oportunidades/nova') { await oportunidadeNova(req, res, dono, url); return true; }

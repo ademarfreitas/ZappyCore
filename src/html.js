@@ -792,6 +792,8 @@ const CRIAR = [
   ['/estoque/nota', 'Entrada por nota (XML)', 'Estoque, custo e contas da NF-e do fornecedor', 'estoque.movimentar', 'estoque', 'estoque'],
   ['/crm/oportunidades/nova', 'Nova oportunidade', 'Alguém pediu preço? Anote no funil', 'clientes.editar', 'crm', 'crm'],
   ['/produtos?novo=1', 'Novo produto', null, 'produtos.editar', 'produtos'],
+  ['/produtos/grades', 'Produto com grade', 'Tamanho e cor, cada um com o seu estoque', 'produtos.editar', 'produtos', 'estoque'],
+  ['/estoque/lojas', 'Transferir entre lojas', 'O estoque de cada filial e o que mandar', 'estoque.movimentar', 'estoque', 'multiempresa'],
   ['/fiscal', 'Emitir nota fiscal', 'Da venda, em poucos cliques', 'fiscal.emitir', 'fiscal', 'fiscal'],
 ];
 

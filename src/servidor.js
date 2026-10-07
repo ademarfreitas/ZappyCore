@@ -64,6 +64,7 @@ import {
   resumoDaOperacao, precisaConfirmar, CORRIGIVEIS, MOTIVO_NAO_DESFEZ, listaOperacoes, operacao as operacaoPorId,
 } from './operacoes.js';
 import { respondePergunta } from './perguntas-dados.js';
+import { pergunta as perguntaAoAnalista, pedeAnalise, textoCotaCheia } from './analista/analista.js';
 import { textoCobranca, linkDeCobranca } from './negocio.js';
 import { leCsv, importa, modeloCsv, resumoDaImportacao, qualPlanilha, numeroDito } from './importar.js';
 import { validaVenda, opcoesDaVenda, tituloAReceber, tituloAPagar } from './lancar.js';
@@ -73,7 +74,7 @@ import { validaMembro, adicionaMembro, atualizaMembro, equipeDaCasa, membroDaCas
 import { blocoVenda, corpoReceber, corpoPagar, ESTILO_LANCAR } from './html-lancar.js';
 import { baixaMidia, MidiaGrande } from './midia.js';
 import { dadosDaEmpresa, salvaEmpresa, valida, proximoCampo, quantosFaltam, textoDaEmpresa, CAMPOS as CAMPOS_EMPRESA, validaLogo, logoDaEmpresa, salvaLogo } from './empresa.js';
-import { qualPergunta, RECURSO_DA_PERGUNTA, textoNaoEntendi } from './perguntas.js';
+import { qualPergunta, ehPergunta, RECURSO_DA_PERGUNTA, textoNaoEntendi } from './perguntas.js';
 import { simula, qualCenario } from './cenario.js';
 import { paginaPergunta, paginaHistorico } from './html-perguntas.js';
 import { createHash } from 'node:crypto';
@@ -89,7 +90,9 @@ import { rotasDoCrm, crmDaFicha } from './crm/web.js';
 import { respostaCrm } from './crm/zap.js';
 import { rotasDaEmpresaConfig } from './empresa-config.js';
 import { rotasDeCompras } from './compras/web.js';
+import { rotasDeEstoque } from './estoque-web.js';
 import { registraAviso, avisosRecentes, naoLidos, marcaLidos, preferenciaDeAvisos, salvaPreferenciaDeAvisos, PREFERENCIAS } from './avisos.js';
+import { dadosDoDia, textoDoDia, rodaAgenda, resumoDaCasa, salvaResumo, DESTINOS as DESTINOS_DO_RESUMO } from './diario.js';
 import { blocoCrmDaFicha } from './html-crm.js';
 import { fechamentoDoMes, textoDoFechamento } from './contabil/apuracao.js';
 import { assinaturaDaCasa, textoDaAssinatura } from './pagamento/assinaturas.js';
@@ -110,9 +113,10 @@ import { trilha, audita } from './auditoria.js';
 import { validaContrato, criaContrato, contratosDaCasa, receitaRecorrente, aplicaReajustes, encerraContrato } from './contratos.js';
 import { comissoesDoMes, defineRegra, defineMeta, lancaComissoes } from './comissoes.js';
 import { importaExtrato, pendentesComSugestao, concilia as conciliaExtrato, conciliaAutomatico } from './conciliacao.js';
+import { sugestoesDoExtrato, sugereRepasse, confirmaRepasse, desfazRepasse, repassesRecentes, aReceberPorDia } from './pdv/repasse.js';
 import { criaChave, chavesDaCasa, revogaChave, autentica as autenticaApi, respondeApi, criaWebhook, webhooksDaCasa, apagaWebhook, disparaEvento, entregaFila, EVENTOS as EVENTOS_API } from './api-publica.js';
 import { sugestoes, criaPedido, pedidosDaCasa, pedidoDaCasa, mudaSituacao, textoDoPedido as textoDoPedidoCompra } from './reposicao.js';
-import { paginaOrcamento, paginaProjecao, paginaMes, paginaTarefas, paginaAprovacoes, paginaAuditoria, paginaContratos, paginaComissoes, paginaConciliacao, paginaIntegracoes, paginaReposicao } from './html-gestao2.js';
+import { paginaOrcamento, paginaProjecao, paginaMes, paginaTarefas, paginaAprovacoes, paginaAuditoria, paginaContratos, paginaComissoes, paginaConciliacao, paginaMaquininha, paginaIntegracoes, paginaReposicao } from './html-gestao2.js';
 import { pedeAjuda, achaAjuda, textoDaAjuda } from './ajuda.js';
 import { depoimentosPublicados } from './depoimentos.js';
 import { codigoDoTexto, registraIndicacao, resumoDaIndicacao, textoDaIndicacao } from './indicacao.js';
@@ -574,6 +578,22 @@ async function lancamento(telefone, texto, estado, { origem = 'texto', pronto = 
     const casaNome = (await consulta('SELECT negocio_nome FROM casa WHERE id = $1', [quem.casa_id])).rows[0]?.negocio_nome ?? '';
     return await enviaTexto(telefone, await narrativa(textoDoMes(res0), { negocio: casaNome }));
   }
+  if (/^(resumo do dia|resumo diario|resumo de hoje|resumo de ontem|como foi ontem)$/.test(cmd)) {
+    await guardaRascunho(telefone, estado, null);
+    if (!acesso.pode('relatorios')) return await enviaTexto(telefone, textoSemPermissao(acesso));
+    const casaNome = (await consulta('SELECT negocio_nome FROM casa WHERE id = $1', [quem.casa_id])).rows[0]?.negocio_nome ?? '';
+    const nome = String(quem.nome ?? '').split(' ')[0];
+    return await enviaTexto(telefone, textoDoDia(await dadosDoDia(quem.casa_id, hojeISO()), { nome, empresa: casaNome }));
+  }
+  if (/^(tarefas|minhas tarefas|alertas|pendencias|pontos de atencao)$/.test(cmd)) {
+    await guardaRascunho(telefone, estado, null);
+    if (await trancado('tarefas')) return;
+    const minhas = acesso.pode('equipe.ver') ? null : acesso.funcionarioId ?? SEM_NINGUEM;
+    const ts = await tarefasDaCasa(quem.casa_id, { situacao: 'aberta', responsavelId: minhas, limite: 10 });
+    if (!ts.length) return await enviaTexto(telefone, '✅ Nenhuma tarefa em aberto.');
+    const ic = { vermelho: '🔴', ambar: '🟡', azul: '🔵' };
+    return await enviaTexto(telefone, `📋 *Tarefas em aberto*\n${ts.map((t) => `${ic[t.nivel] ?? '•'} #${t.numero} ${t.titulo}${t.prazo ? ` (até ${String(t.prazo).slice(8, 10)}/${String(t.prazo).slice(5, 7)})` : ''}`).join('\n')}\n\nPara fechar: _feito 12_`);
+  }
   const precisa = permissaoDaIntencao(r);
   if (precisa && !acesso.pode(precisa)) {
     await guardaRascunho(telefone, estado, null);
@@ -633,6 +653,10 @@ async function lancamento(telefone, texto, estado, { origem = 'texto', pronto = 
 
   // Pergunte à sua empresa: resposta só com o que está no banco
   if (r.intencao === 'pergunta') {
+    // pergunta que pede análise (por quê, compare, qual vendedor…), que a
+    // regra fixa não entende, ou continuação de uma conversa com o analista
+    if ((!r.pergunta || pedeAnalise(original) || emConversaComAnalista(estado))
+        && await respondeComAnalista(telefone, quem, estado, plano, acesso, original)) return;
     if (!r.pergunta) return await enviaTexto(telefone, textoNaoEntendi());
     if (RECURSO_DA_PERGUNTA[r.pergunta.tipo] && await trancado(RECURSO_DA_PERGUNTA[r.pergunta.tipo])) return;
     return await enviaTexto(telefone, await respondePergunta(quem.casa_id, r.pergunta, hojeISO()));
@@ -709,6 +733,10 @@ async function lancamento(telefone, texto, estado, { origem = 'texto', pronto = 
   }
 
   if (r.intencao === 'desconhecido') {
+    // não é lançamento mas parece pergunta ("e o mês passado?", "por que
+    // caiu?"): o analista tenta antes do "não entendi"
+    if (!pronto && (ehPergunta(original) || pedeAnalise(original) || emConversaComAnalista(estado)) && acesso.pode('relatorios')
+        && await respondeComAnalista(telefone, quem, estado, plano, acesso, original)) return;
     await guardaRascunho(telefone, estado, null);
     await enviaTexto(telefone,
       'Não entendi. Pode mandar assim:\n' +
@@ -1407,6 +1435,37 @@ function paginaSimplesComLinks(comPlanilhas = true) {
   });
 }
 
+// ------------------------------------------------------------ analista (IA)
+
+const MEMORIA_DO_ANALISTA = 15 * 60000;
+/** Conversou com o analista há pouco: "e no mês passado?" continua a conversa. */
+const emConversaComAnalista = (estado) => {
+  const ult = estado?.analista?.at?.(-1);
+  return !!ult && Date.now() - ult.em < MEMORIA_DO_ANALISTA;
+};
+
+/**
+ * O analista responde no WhatsApp. true = respondeu (ou avisou da cota);
+ * false = não tem analista (sem chave, sem plano, erro) e quem chamou segue.
+ */
+async function respondeComAnalista(telefone, quem, estado, plano, acesso, texto) {
+  if (!acesso.pode('relatorios') || !String(texto ?? '').trim() || String(texto).startsWith('__')) return false;
+  const negocio = (await consulta('SELECT negocio_nome FROM casa WHERE id = $1', [quem.casa_id])).rows[0]?.negocio_nome ?? '';
+  const historico = emConversaComAnalista(estado) ? estado.analista : [];
+  const a = await perguntaAoAnalista({ casaId: quem.casa_id, hoje: hojeISO(), plano, acesso, negocio, nome: quem.nome },
+    texto, { historico }).catch((e) => { console.error('analista:', erroSemDados(e)); return null; });
+  if (!a) return false;
+  if (a.cota) {
+    await guardaRascunho(telefone, estado, null);
+    await enviaTexto(telefone, textoCotaCheia(a.limite));
+    return true;
+  }
+  const analista = [...historico, { pergunta: String(texto).slice(0, 500), resposta: a.texto.slice(0, 1500), em: Date.now() }].slice(-3);
+  await salvaConversa(telefone, { ...estado, rascunho: null, analista });
+  await enviaTexto(telefone, a.texto);
+  return true;
+}
+
 /** O rascunho pendente viaja junto com o estado da conversa. */
 async function guardaRascunho(telefone, estado, rascunho) {
   await salvaConversa(telefone, { ...estado, rascunho });
@@ -2027,7 +2086,8 @@ async function empresaWeb(req, res, url, { salvou = false, erros = {}, valores =
   const logo = await logoDaEmpresa(dono.casaId);
   const nonce = randomBytes(16).toString('base64');
   const avisos = { atual: await preferenciaDeAvisos(dono.casaId).catch(() => 'importantes'), opcoes: PREFERENCIAS, salvo: url.searchParams.get('avisos') === 'salvo' };
-  html(res, paginaEmpresa({ dono, dados, plano, salvou, erros, valores, nonce, form: tokenDoForm(req), logo, logoAviso, avisos }), cabecalhosSeguros(nonce));
+  const resumo = { ...(await resumoDaCasa(dono.casaId).catch(() => null) ?? { ligado: true, hora: 7, para: 'dono' }), destinos: DESTINOS_DO_RESUMO, salvo: url.searchParams.get('resumo') === 'salvo' };
+  html(res, paginaEmpresa({ dono, dados, plano, salvou, erros, valores, nonce, form: tokenDoForm(req), logo, logoAviso, avisos, resumo }), cabecalhosSeguros(nonce));
 }
 
 /** POST /empresa/logo — o logo reduzido pelo navegador, ou remover=1. */
@@ -2407,11 +2467,13 @@ function recursoDaRota(c) {
   if (c === '/pdv' || c.startsWith('/pdv/')) return 'pdv';
   if (c === '/crm' || c.startsWith('/crm/')) return 'crm';
   if (c === '/estoque/nota') return 'estoque';
+  if (c === '/produtos/grades' || c.startsWith('/produtos/grades/')) return 'estoque';
+  if (c === '/estoque/lojas' || c === '/estoque/transferencias' || c.startsWith('/estoque/transferencias/')) return 'multiempresa';
   if (c === '/contador' || c.startsWith('/contador/')) return 'contador';
   if (c === '/gerencial/orcamento' || c === '/gerencial/projecao' || c === '/gerencial/mes') return 'comparativo';
   if (c === '/contratos') return 'contratos';
   if (c === '/aprovacoes' || c === '/auditoria') return 'aprovacoes';
-  if (c === '/conciliacao') return 'conciliacao';
+  if (c === '/conciliacao' || c === '/conciliacao/maquininha') return 'conciliacao';
   if (c === '/integracoes') return 'api';
   if (c === '/compras/reposicao') return 'reposicao';
   if (c === '/comissoes') return 'comissoes';
@@ -2420,7 +2482,7 @@ function recursoDaRota(c) {
   return null;
 }
 /** Sem plano ativo ainda dá para: ajustar os dados da empresa e mandar fatura (receber o que já existe). */
-const POST_EM_LEITURA = new Set(['/painel/passos/ocultar', '/avisos/lidos', '/empresa/avisos', '/empresa', '/empresa/logo', '/entrar', '/entrar/verificacao', '/conta/senha', '/conta/mfa', '/assinatura', '/assinatura/atualizar', '/assinatura/cancelar']);
+const POST_EM_LEITURA = new Set(['/painel/passos/ocultar', '/avisos/lidos', '/empresa/avisos', '/empresa/resumo', '/empresa', '/empresa/logo', '/entrar', '/entrar/verificacao', '/conta/senha', '/conta/mfa', '/assinatura', '/assinatura/atualizar', '/assinatura/cancelar']);
 
 /** Id que não é de ninguém: vendedor sem funcionário ligado vê zero vendas, nunca todas. */
 const SEM_NINGUEM = '00000000-0000-0000-0000-000000000000';
@@ -3196,6 +3258,11 @@ async function avisosWeb(req, res, url) {
     res.writeHead(303, { location: '/painel', 'cache-control': 'no-store' }).end();
     return;
   }
+  if (url.pathname === '/empresa/resumo') {
+    await salvaResumo(dono.casaId, { ligado: campos.get('ligado'), hora: campos.get('hora'), para: campos.get('para') });
+    res.writeHead(303, { location: '/empresa?resumo=salvo#resumo', 'cache-control': 'no-store' }).end();
+    return;
+  }
   const r = await salvaPreferenciaDeAvisos(dono.casaId, campos.get('avisos'));
   res.writeHead(303, { location: r.erro ? '/empresa#avisos' : '/empresa?avisos=salvo#avisos', 'cache-control': 'no-store' }).end();
 }
@@ -3221,7 +3288,7 @@ async function perguntarWeb(req, res, url) {
   await garanteFixas(dono.casaId, hojeISO()).catch(() => {});
   const plano = await planoDaCasa(dono.casaId, hojeISO());
   const q = (url.searchParams.get('q') ?? '').slice(0, 300).trim();
-  let resposta = null, trancadoEm = null, ajuda = null;
+  let resposta = null, trancadoEm = null, ajuda = null, analise = null;
   // "como faço…?": a central de ajuda responde (artigo + link), sem IA
   if (q && pedeAjuda(q)) ajuda = achaAjuda(q);
   if (q && !ajuda?.length) {
@@ -3230,21 +3297,35 @@ async function perguntarWeb(req, res, url) {
     const pergunta = r.intencao === 'pergunta' ? r.pergunta : qualPergunta(q, hojeISO());
     if (cenario) {
       if (pode(plano, 'projecao')) resposta = await simula(dono.casaId, cenario, hojeISO()); else trancadoEm = 'projecao';
-    } else if (pergunta) {
-      const recurso = RECURSO_DA_PERGUNTA[pergunta.tipo];
-      if (recurso && !pode(plano, recurso)) trancadoEm = recurso;
-      else resposta = await respondePergunta(dono.casaId, pergunta, hojeISO());
-    } else if (qualRelatorio(q)) {
-      // "inadimplentes", "vendas da semana": é nome de relatório, abre o relatório
-      res.writeHead(302, { location: `/relatorios?q=${encodeURIComponent(q)}` }).end();
-      return;
     } else {
-      // não é pergunta sobre os números: talvez a ajuda tenha o assunto
-      ajuda = achaAjuda(q);
-      if (!ajuda.length) resposta = textoNaoEntendi();
+      const porRegra = async () => {
+        const recurso = RECURSO_DA_PERGUNTA[pergunta.tipo];
+        if (recurso && !pode(plano, recurso)) { trancadoEm = recurso; return null; }
+        return respondePergunta(dono.casaId, pergunta, hojeISO());
+      };
+      const analisa = !!(pedeAnalise(q) || !pergunta);
+      if (pergunta && !analisa) resposta = await porRegra();
+      else if (!pedeAnalise(q) && qualRelatorio(q)) {
+        // "inadimplentes", "vendas da semana": é nome de relatório, abre o relatório
+        res.writeHead(302, { location: `/relatorios?q=${encodeURIComponent(q)}` }).end();
+        return;
+      } else {
+        // o analista (IA com as consultas do sistema); sem ele, a regra fixa
+        const negocio = (await consulta('SELECT negocio_nome FROM casa WHERE id = $1', [dono.casaId])).rows[0]?.negocio_nome ?? '';
+        const a = await perguntaAoAnalista({ casaId: dono.casaId, hoje: hojeISO(), plano, acesso: dono.acesso, negocio, nome: dono.nome }, q)
+          .catch((e) => { console.error('analista:', e.message); return null; });
+        if (a?.texto) { resposta = a.texto; analise = a; }
+        else if (pergunta) resposta = await porRegra() ?? (a?.cota ? textoCotaCheia(a.limite) : null);
+        else if (a?.cota) resposta = textoCotaCheia(a.limite);
+        else {
+          // não é pergunta sobre os números: talvez a ajuda tenha o assunto
+          ajuda = achaAjuda(q);
+          if (!ajuda.length) resposta = textoNaoEntendi();
+        }
+      }
     }
   }
-  html(res, paginaPergunta({ dono, plano, pergunta: q, resposta, trancadoEm, ajuda }), cabecalhosSeguros(null));
+  html(res, paginaPergunta({ dono, plano, pergunta: q, resposta, trancadoEm, ajuda, analise }), cabecalhosSeguros(null));
 }
 
 async function historicoWeb(req, res, url, aviso = null) {
@@ -3703,6 +3784,11 @@ async function gestao2Web(req, res, url) {
       } else if (acao === 'auto') {
         const r = await conciliaAutomatico(dono.casaId, { pessoaId: dono.pessoaId });
         return volta(`/conciliacao?feito=auto&n=${r.feitas}`);
+      } else if (acao === 'cartao') {
+        // um depósito da maquininha que paga várias vendas de uma vez
+        const linha = (await consulta(`SELECT valor::float AS valor, data::text AS data FROM extrato_bancario WHERE id = $1 AND casa_id = $2`, [campos.get('id'), dono.casaId])).rows[0];
+        const r = linha ? await confirmaRepasse(dono.casaId, { dia: linha.data, depositado: linha.valor, chaves: campos.getAll('chave'), extratoId: campos.get('id'), pessoaId: dono.pessoaId }) : { erro: 'Linha não encontrada.' };
+        if (r.erro) erro = r.erro; else return volta(`/conciliacao?feito=cartao&n=${r.vendas}`);
       } else {
         const r = await conciliaExtrato(dono.casaId, campos.get('id'), { movimentoId: acao === 'confirmar' ? campos.get('movimento') : null, categoria: acao === 'criar' ? campos.get('categoria') : null, ignorar: acao === 'ignorar', pessoaId: dono.pessoaId });
         if (r.erro) erro = r.erro; else return volta('/conciliacao?feito=1');
@@ -3710,9 +3796,38 @@ async function gestao2Web(req, res, url) {
     }
     const [p, categorias] = await Promise.all([pendentesComSugestao(dono.casaId),
       consulta(`SELECT id, rotulo FROM categoria WHERE escopo = 'negocio' AND grupo_gerencial IS NOT NULL ORDER BY rotulo`).then((r) => r.rows)]);
+    const cartao = await sugestoesDoExtrato(dono.casaId, p.linhas);
     const nonce = randomBytes(16).toString('base64');
-    const aviso = feito === 'importou' ? `${url.searchParams.get('n')} linha(s) nova(s) do extrato${Number(url.searchParams.get('rep')) ? ` (${url.searchParams.get('rep')} já estavam aqui)` : ''}.` : feito === 'auto' ? `${url.searchParams.get('n')} conciliada(s) automaticamente.` : null;
-    return mostra(paginaConciliacao({ dono, plano, p, categorias, form, nonce, aviso, erro }), nonce);
+    const aviso = feito === 'importou' ? `${url.searchParams.get('n')} linha(s) nova(s) do extrato${Number(url.searchParams.get('rep')) ? ` (${url.searchParams.get('rep')} já estavam aqui)` : ''}.` : feito === 'auto' ? `${url.searchParams.get('n')} conciliada(s) automaticamente.`
+      : feito === 'cartao' ? `Depósito da maquininha conciliado: ${url.searchParams.get('n')} venda(s) no cartão recebidas.` : null;
+    return mostra(paginaConciliacao({ dono, plano, p, cartao, categorias, form, nonce, aviso, erro }), nonce);
+  }
+  if (c === '/conciliacao/maquininha') {
+    let erro = null, sugestao = null, pedido = null;
+    if (campos) {
+      const acao = campos.get('acao');
+      if (acao === 'desfazer') {
+        const r = await desfazRepasse(dono.casaId, campos.get('id'), { pessoaId: dono.pessoaId });
+        if (r.erro) erro = r.erro; else return volta('/conciliacao/maquininha?feito=desfeito');
+      } else if (acao === 'confirmar') {
+        const r = await confirmaRepasse(dono.casaId, { dia: campos.get('dia'), depositado: numeroDito(campos.get('valor') ?? ''), chaves: campos.getAll('chave'), pessoaId: dono.pessoaId });
+        if (r.erro) erro = r.erro; else return volta(`/conciliacao/maquininha?feito=ok&n=${r.vendas}&d=${r.diferenca}`);
+      } else {
+        // "caiu um depósito": acha as vendas que ele paga
+        pedido = { valor: campos.get('valor') ?? '', dia: /^\d{4}-\d{2}-\d{2}$/.test(campos.get('dia') ?? '') ? campos.get('dia') : hoje };
+        const v = numeroDito(pedido.valor);
+        if (!(v > 0)) erro = 'Digite o valor que caiu na conta.';
+        else {
+          sugestao = await sugereRepasse(dono.casaId, v, pedido.dia);
+          if (!sugestao) erro = 'Não achei vendas no cartão que somem esse depósito (perto dessa data). Confira o valor e a data, ou se as vendas foram lançadas no cartão.';
+        }
+      }
+    }
+    const [aReceber, repasses] = await Promise.all([aReceberPorDia(dono.casaId, hoje), repassesRecentes(dono.casaId)]);
+    const d = Number(url.searchParams.get('d'));
+    const aviso = feito === 'desfeito' ? 'Repasse desfeito: as vendas voltaram para "a receber".'
+      : feito === 'ok' ? `Conciliado: ${url.searchParams.get('n')} venda(s) no cartão recebidas.${d < -0.004 ? ` A operadora cobrou R$ ${(-d).toFixed(2).replace('.', ',')} a mais que a taxa contratada (lançado como taxa).` : d > 0.004 ? ` A taxa saiu R$ ${d.toFixed(2).replace('.', ',')} menor que a prevista.` : ''}` : null;
+    return mostra(paginaMaquininha({ dono, plano, aReceber, repasses, sugestao, pedido, form, hoje, aviso, erro }));
   }
   if (c === '/integracoes') {
     let erro = null, tokenNovo = null, segredoNovo = null;
@@ -3755,7 +3870,7 @@ async function gestao2Web(req, res, url) {
 }
 
 /** As rotas de gestão2 (para o despacho). */
-const ROTAS_GESTAO2 = new Set(['/gerencial/orcamento', '/gerencial/projecao', '/gerencial/mes', '/tarefas', '/aprovacoes', '/auditoria', '/contratos', '/comissoes', '/conciliacao', '/integracoes', '/compras/reposicao']);
+const ROTAS_GESTAO2 = new Set(['/gerencial/orcamento', '/gerencial/projecao', '/gerencial/mes', '/tarefas', '/aprovacoes', '/auditoria', '/contratos', '/comissoes', '/conciliacao', '/conciliacao/maquininha', '/integracoes', '/compras/reposicao']);
 
 /** Avisa os aprovadores (titular e, se a empresa permitir, gerentes) no WhatsApp. */
 async function avisaAprovadores(casaId, a, quem) {
@@ -3817,6 +3932,13 @@ let rotasDeComprasMontadas = null;
 function comprasWeb() {
   rotasDeComprasMontadas ??= rotasDeCompras({ donoOuEntrar, html, tokenDoForm, corpoCru, corpoRecusado, cabecalhosSeguros, hojeISO });
   return rotasDeComprasMontadas;
+}
+
+/** Grade de produto e estoque entre lojas (estoque-web.js). */
+let rotasDeEstoqueMontadas = null;
+function estoqueWeb() {
+  rotasDeEstoqueMontadas ??= rotasDeEstoque({ donoOuEntrar, html, tokenDoForm, corpoCru, corpoRecusado, cabecalhosSeguros, hojeISO });
+  return rotasDeEstoqueMontadas;
 }
 
 /** O CRM (crm/web.js). Montado na primeira vez que é pedido. */
@@ -3912,6 +4034,7 @@ const servidor = http.createServer(async (req, res) => {
     if (temBanco() && await pdvWeb()(req, res, url)) return;
     // entrada de mercadoria pela NF-e de compra (XML do fornecedor)
     if (temBanco() && await comprasWeb()(req, res, url)) return;
+    if (temBanco() && await estoqueWeb()(req, res, url)) return;
     // Minha Empresa: recebimentos/maquininha e código de barras/balança
     if (temBanco() && await empresaConfigWeb()(req, res, url)) return;
     // CRM: hoje, clientes por segmento, funil e campanhas
@@ -3951,7 +4074,7 @@ const servidor = http.createServer(async (req, res) => {
       if (url.pathname === '/historico') return await historicoWeb(req, res, url);
     }
     if (temBanco() && req.method === 'POST' && url.pathname === '/painel/passos/ocultar') return await ocultaPassosWeb(req, res);
-    if (temBanco() && req.method === 'POST' && (url.pathname === '/avisos/lidos' || url.pathname === '/empresa/avisos')) return await avisosWeb(req, res, url);
+    if (temBanco() && req.method === 'POST' && (url.pathname === '/avisos/lidos' || url.pathname === '/empresa/avisos' || url.pathname === '/empresa/resumo')) return await avisosWeb(req, res, url);
     if (temBanco() && req.method === 'POST' && url.pathname === '/empresa') return await salvaEmpresaWeb(req, res, url);
     if (temBanco() && req.method === 'POST' && url.pathname === '/empresa/logo') return await logoWeb(req, res, url);
     if (temBanco() && req.method === 'POST' && /^\/clientes\/[0-9a-f-]{36}$/i.test(url.pathname)) return await salvaFichaWeb(req, res, url);
@@ -4051,6 +4174,20 @@ servidor.listen(PORTA, () => {
       .catch((e) => console.error('lembretes falharam:', e.message));
     setTimeout(lembra, 60_000).unref();
     setInterval(lembra, 60 * 60 * 1000).unref();
+  }
+  // Zappy Diário e alertas proativos (diario.js): a cada 15 min, só onde
+  // RESUMO_DIARIO=1 (produção) — pelo mesmo motivo do lembrete do teste.
+  if (temBanco() && process.env.RESUMO_DIARIO === '1') {
+    const agenda = () => rodaAgenda(hojeISO(), { texto: enviaTexto, modelo: enviaModelo }, {
+      painel: (casaId, hoje) => dadosDoPainel(casaId, hoje),
+      avisa: async (casaId, texto) => {
+        const t = (await consulta("SELECT telefone FROM pessoa WHERE casa_id = $1 AND papel = 'titular' AND telefone IS NOT NULL LIMIT 1", [casaId])).rows[0]?.telefone;
+        if (t) await enviaTexto(t, texto);
+      },
+    }).then((r) => { if (r.resumos || r.alertas) console.log(`agenda: ${r.resumos} resumo(s), ${r.alertas} alerta(s) novo(s)`); })
+      .catch((e) => console.error('agenda falhou:', e.message));
+    setTimeout(agenda, 90_000).unref();
+    setInterval(agenda, 15 * 60 * 1000).unref();
   }
   const faltando = [
     ['WHATSAPP_VERIFY_TOKEN', process.env.WHATSAPP_VERIFY_TOKEN],

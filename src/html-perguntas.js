@@ -53,7 +53,7 @@ export function campoDePergunta(valor = '', autofoco = false) {
   <div class="exemplos">${EXEMPLOS.slice(0, 4).map((e) => `<a href="/perguntar?q=${encodeURIComponent(e)}">${esc(e)}</a>`).join('')}</div>`;
 }
 
-export function paginaPergunta({ dono, plano, pergunta, resposta, trancadoEm, ajuda = null }) {
+export function paginaPergunta({ dono, plano, pergunta, resposta, trancadoEm, ajuda = null, analise = null }) {
   const tranca = trancadoEm ? (() => {
     const alvo = planoQueTem(trancadoEm);
     return `<div class="tranca">🔒 <b>${esc(RECURSOS[trancadoEm] ?? 'Este recurso')}</b> está no <b>${esc(alvo?.nome ?? '+Empresa Plus')}</b>. Seu plano hoje é o ${esc(plano?.nome ?? '')}. <a href="/planos">Ver planos</a></div>`;
@@ -62,12 +62,23 @@ export function paginaPergunta({ dono, plano, pergunta, resposta, trancadoEm, aj
 <main class="perg">
   <h1>Pergunte à sua empresa</h1>
   ${campoDePergunta(pergunta, !pergunta)}
-  ${resposta ? `<div class="resp"><div class="q">${esc(pergunta)}</div>${textoParaHtml(resposta)}</div>` : ''}
+  ${resposta ? `<div class="resp"><div class="q">${esc(pergunta)}</div>${textoParaHtml(resposta)}${analise ? notaDoAnalista(analise) : ''}</div>` : ''}
   ${tranca}
   ${ajuda?.length ? blocoAjuda(ajuda) : ''}
-  ${!pergunta ? `<p style="margin-top:22px;font-size:13.5px;color:#6C737B;line-height:1.6">As respostas saem só do que você lançou — nenhum número é inventado. Quando faltar dado, eu digo. Também dá para simular: <a href="/perguntar?q=${encodeURIComponent(EXEMPLOS[7])}">${esc(EXEMPLOS[7])}</a></p>` : ''}
+  ${!pergunta ? `<p style="margin-top:22px;font-size:13.5px;color:#6C737B;line-height:1.6">As respostas saem só do que você lançou — nenhum número é inventado. Quando faltar dado, eu digo. Pode perguntar do seu jeito: <i>por que vendi menos esta semana?</i>, <i>qual vendedor dá mais desconto?</i>, <i>o que repor antes do fim de semana?</i> Também dá para simular: <a href="/perguntar?q=${encodeURIComponent(EXEMPLOS[7])}">${esc(EXEMPLOS[7])}</a></p>` : ''}
 </main>`;
   return moldura('Perguntar', `<style>${ESTILO}</style>${corpo}`);
+}
+
+const NOMES_DAS_CONSULTAS = {
+  vendas_resumo: 'vendas', vendas_por: 'vendas por grupo', produto: 'produtos', cliente: 'clientes', contas: 'contas em aberto',
+  caixa: 'caixa', resultado: 'resultado', resultado_mensal: 'resultado mês a mês', estoque: 'estoque', alertas: 'alertas',
+  pdv: 'frente de caixa', clientes: 'CRM', maquininha: 'maquininha', calcular: 'calculadora',
+};
+/** De onde saiu a resposta do analista: as consultas feitas e se os números foram conferidos. */
+function notaDoAnalista(a) {
+  const fontes = (a.ferramentas ?? []).map((f) => NOMES_DAS_CONSULTAS[f] ?? f);
+  return `<p style="margin:12px 0 0;font-size:12.5px;color:#6C737B">🤖 Analista com IA${fontes.length ? ` · consultou: ${esc(fontes.join(', '))}` : ''}${a.conferido ? ' · números conferidos com os seus dados' : ''}</p>`;
 }
 
 /** A central de ajuda: o passo a passo e o botão para ir direto (o primeiro aberto, os outros recolhidos). */

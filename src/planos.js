@@ -16,7 +16,7 @@
 // grátis: a conta nasce SOMENTE LEITURA e libera tudo do plano assim que o
 // primeiro pagamento é confirmado (assinaturas.js → definePlano). Os códigos
 // antigos (plus, pro, premium) foram migrados para "empresa" (migração 045).
-const BASE = ['whatsapp', 'contas', 'painel_mes', 'relatorio_basico', 'servicos', 'orcamentos', 'faturas', 'estoque', 'inadimplencia', 'equipe', 'tarefas', 'comissoes'];
+const BASE = ['whatsapp', 'contas', 'painel_mes', 'relatorio_basico', 'servicos', 'orcamentos', 'faturas', 'estoque', 'inadimplencia', 'equipe', 'tarefas', 'comissoes', 'analista'];
 const EMPRESA = [...BASE, 'contador', 'fiscal', 'multiempresa', 'comparativo', 'projecao', 'meta', 'saude', 'relatorio_clientes', 'planilha',
   'contratos', 'aprovacoes', 'conciliacao', 'reposicao'];
 const SEM_LIMITE = { clientes: Infinity, fornecedores: Infinity, produtos: Infinity };
@@ -28,7 +28,7 @@ export const PLANOS = {
     anual: 899,
     frase: 'Vendas, financeiro, catálogo e equipe de até 3 pessoas, com relatórios simples.',
     recursos: new Set(BASE),
-    limites: { ...SEM_LIMITE, pessoas: 3, fotos: 30, audios: 50, notas: 0, whatsapp: 50, empresas: 1 },
+    limites: { ...SEM_LIMITE, pessoas: 3, fotos: 30, audios: 50, perguntas: 40, notas: 0, whatsapp: 50, empresas: 1 },
   },
   empresa: {
     nome: 'Empresa+',
@@ -37,7 +37,7 @@ export const PLANOS = {
     recomendado: true,
     frase: 'Tudo do Essencial, com contador e impostos, notas fiscais, até 8 pessoas, várias empresas e relatórios estratégicos.',
     recursos: new Set(EMPRESA),
-    limites: { ...SEM_LIMITE, pessoas: 8, fotos: 200, audios: 300, notas: 300, whatsapp: Infinity, empresas: 3 },
+    limites: { ...SEM_LIMITE, pessoas: 8, fotos: 200, audios: 300, perguntas: 300, notas: 300, whatsapp: Infinity, empresas: 3 },
   },
   pdv: {
     nome: 'Empresa+ PDV',
@@ -45,7 +45,7 @@ export const PLANOS = {
     anual: 2590,
     frase: 'Tudo do Empresa+ e o PDV: frente de caixa com leitor, maquininha integrada, Pix e caderneta.',
     recursos: new Set([...EMPRESA, 'pdv']),
-    limites: { ...SEM_LIMITE, pessoas: 8, fotos: 200, audios: 300, notas: 1000, whatsapp: Infinity, empresas: 3 },
+    limites: { ...SEM_LIMITE, pessoas: 8, fotos: 200, audios: 300, perguntas: 400, notas: 1000, whatsapp: Infinity, empresas: 3 },
   },
   crm: {
     nome: 'Empresa+ CRM',
@@ -53,7 +53,7 @@ export const PLANOS = {
     anual: 2990,
     frase: 'Tudo do Empresa+ PDV e o CRM: quem está sumindo, o que cada cliente compra, funil de vendas e campanhas.',
     recursos: new Set([...EMPRESA, 'pdv', 'crm', 'api']),
-    limites: { ...SEM_LIMITE, pessoas: 8, fotos: 200, audios: 300, notas: 1000, whatsapp: Infinity, empresas: 3 },
+    limites: { ...SEM_LIMITE, pessoas: 8, fotos: 200, audios: 300, perguntas: 600, notas: 1000, whatsapp: Infinity, empresas: 3 },
   },
 };
 
@@ -72,7 +72,7 @@ export const SEM_PLANO = {
   frase: 'Somente leitura: veja e exporte seus dados; para lançar, contrate um plano.',
   leitura: true,
   recursos: new Set(['whatsapp', 'contas', 'painel_mes', 'relatorio_basico']),
-  limites: { clientes: 0, fornecedores: 0, produtos: 0, pessoas: Infinity, fotos: 0, audios: 0, notas: 0, whatsapp: Infinity, empresas: 1 },
+  limites: { clientes: 0, fornecedores: 0, produtos: 0, pessoas: Infinity, fotos: 0, audios: 0, perguntas: 0, notas: 0, whatsapp: Infinity, empresas: 1 },
 };
 
 export const ORDEM = ['essencial', 'empresa', 'pdv', 'crm'];
@@ -119,6 +119,7 @@ export const RECURSOS = {
   conciliacao: 'Conciliação bancária por extrato OFX',
   reposicao: 'Reposição sugerida e pedido de compra',
   api: 'API pública e webhooks para integrar outros sistemas',
+  analista: 'Analista com IA: responde qualquer pergunta sobre vendas, clientes, estoque, caixa e equipe, só com os números do sistema',
 };
 
 const dia = 86400000;

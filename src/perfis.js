@@ -279,7 +279,7 @@ export function permissaoDaRota(metodo, caminho) {
   if (c === '/auditoria') return 'exportar';
   if (c === '/contratos') return post ? 'financeiro.lancar' : 'financeiro.ver';
   if (c === '/comissoes') return 'equipe.ver';
-  if (c === '/conciliacao') return 'financeiro.lancar';
+  if (c === '/conciliacao' || c === '/conciliacao/maquininha') return 'financeiro.lancar';
   if (c === '/integracoes') return 'empresa';
   if (c === '/compras/reposicao') return post ? 'estoque.movimentar' : 'estoque.ver';
   if (c === '/comando' || c === '/gerencial/dre' || c === '/gerencial/lancamentos') return 'relatorios';
@@ -289,10 +289,11 @@ export function permissaoDaRota(metodo, caminho) {
   // o balcão: quem lança venda opera o caixa (o relatório de um caixa é do financeiro, conferido na rota)
   if (c === '/pdv' || c.startsWith('/pdv/')) return 'vendas.lancar';
   // CRM: quem vê clientes vê o CRM; mudar (anotar, funil, campanha) é de quem edita clientes
+  if (c === '/crm/cashback' && post) return 'empresa';
   if (c === '/crm' || c.startsWith('/crm/')) return post || /^\/crm\/campanhas\/[0-9a-f-]{36}\/enviar\//i.test(c) ? 'clientes.editar' : 'clientes.ver';
   // levar os números da empresa ao contador é do dono (a mesma permissão de exportar)
   if (c === '/contador' || c.startsWith('/contador/')) return 'exportar';
-  if (c === '/empresa' || c === '/empresa/logo' || c === '/empresa/recebimentos' || c === '/empresa/codigos' || c === '/empresa/avisos' || c === '/avisos/lidos') return 'empresa';
+  if (c === '/empresa' || c === '/empresa/logo' || c === '/empresa/recebimentos' || c === '/empresa/codigos' || c === '/empresa/avisos' || c === '/empresa/resumo' || c === '/avisos/lidos') return 'empresa';
   // o que cada cargo pode: quem gere a equipe configura (dentro do que tem — salvaPerfil)
   if (c === '/equipe/perfis') return 'equipe.gerir';
   if (c === '/equipe') return post ? 'equipe.gerir' : 'equipe.ver';
@@ -300,6 +301,11 @@ export function permissaoDaRota(metodo, caminho) {
   if (c === '/clientes') return 'clientes.ver';
   if (new RegExp(`^/clientes/${id}$`, 'i').test(c)) return post ? 'clientes.editar' : 'clientes.ver';
   if (c === '/produtos') return 'produtos.ver';
+  // grade (tamanho e cor): ver é de quem vê produtos; criar e dar entrada, de quem edita
+  if (c === '/produtos/grades' || new RegExp(`^/produtos/grades/${id}$`, 'i').test(c)) return post ? 'produtos.editar' : 'produtos.ver';
+  // estoque nas lojas: ver é do estoque; transferir e receber, de quem movimenta
+  if (c === '/estoque/lojas') return 'estoque.ver';
+  if (c === '/estoque/transferencias' || new RegExp(`^/estoque/transferencias/${id}$`, 'i').test(c)) return post ? 'estoque.movimentar' : 'estoque.ver';
   if (c === '/vendas') return ['vendas.ver', 'vendas.proprias'];
   if (c === '/vender') return 'vendas.lancar';
   // serviços: o mesmo catálogo dos produtos, as mesmas permissões

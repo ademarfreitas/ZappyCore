@@ -16,6 +16,7 @@
 import { randomUUID } from 'node:crypto';
 import { consulta, transacao } from './banco.js';
 import { cifra, decifra } from './cifra.js';
+import { estornaDaVenda } from './crm/cashback.js';
 
 export const novaOperacao = () => randomUUID();
 
@@ -135,6 +136,8 @@ export async function desfazOperacao(casaId, id) {
       await c.query(
         `UPDATE vale v SET saldo = v.saldo + p.valor FROM venda_pagamento p
           WHERE p.vale_id = v.id AND p.forma = 'vale' AND p.casa_id = $1 AND p.venda_id = ANY($2::uuid[])`, [casaId, vendas]);
+      // o cashback que a venda deu sai do saldo do cliente (o que ele já usou fica usado)
+      for (const vid of vendas) await estornaDaVenda(c, casaId, vid);
       // venda que nasceu de orçamento aprovado: o orçamento volta a esperar resposta
       await c.query(
         `UPDATE proposta SET status = 'enviado', venda_id = NULL, respondido_em = NULL, resposta_nome = NULL, resposta_ip = NULL
