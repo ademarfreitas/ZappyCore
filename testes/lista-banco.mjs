@@ -42,4 +42,5 @@ export const ARQUIVOS_COM_BANCO = [
   'grade-banco.test.mjs',
   'analista-banco.test.mjs',
   'perguntas-gestao-banco.test.mjs',
+  'perguntas-catalogo-banco.test.mjs',
 ];

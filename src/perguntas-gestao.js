@@ -18,6 +18,8 @@
  * rápido e gratuito para as perguntas diretas.
  */
 
+import { perguntaDoCatalogo, TIPOS_DO_CATALOGO } from './perguntas-catalogo.js';
+
 const semAcento = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 // ------------------------------------------------------------ normalização
@@ -30,6 +32,7 @@ const ABREVIACOES = [
   [/\b(qtos|qntos|qts|qtds)\b/g, 'quantos'],
   [/\b(qtas|qntas)\b/g, 'quantas'],
   [/\b(ql|qal)\b/g, 'qual'],
+  [/\b(qm|qmm|quen)\b/g, 'quem'],
   [/\b(qls|qais)\b/g, 'quais'],
   [/\bq\b/g, 'que'],
   [/\b(vc|vcs)\b/g, 'voce'],
@@ -143,7 +146,7 @@ export const C = {
   produto: /\b(produtos?|itens|item|mercadorias?|artigos?|pecas?|skus?|modelos?|referencias?|sabor(es)?|marcas?|linha de produtos?|mix)\b/,
   oque: /\b(o que|que coisas?|quais coisas)\b/,
   categoria: /\b(categorias?|departamentos?|secao|secoes|setor(es)?|tipo de produto|tipos de produtos?)\b/,
-  vende: /\b(vend\w*|sai|saem|saiu|sairam|saindo|sair|saida|gir\w*|procur\w*|pedem|pediram|compram|compraram|comprado|comprados|levam|levaram|rodou|rodam|rodando|fatur\w*|movimenta\w*)\b|\bcarro[ -]?chefe|\bbest ?sellers?|\bcampe(ao|oes|a) de vendas?/,
+  vende: /\b(vend\w*|sai|saem|saiu|sairam|saindo|sair|saida|gir\w*|procur\w*|pedem|pediram|compram|compraram|comprado|comprados|leva|levam|levaram|rodou|rodam|rodando|fatur\w*|movimenta\w*)\b|\bcarro[ -]?chefe|\bbest ?sellers?|\bcampe(ao|oes|a) de vendas?/,
   mais: /\b(mais|maior(es)?|top|melhor(es)?|campe(ao|oes|a)|lider(es)?|ranking|principa(l|is)|primeiros?|carro[ -]?chefe|best ?sellers?|destaques?)\b/,
   menos: /\b(menos|menor(es)?|pior(es)?|fracos?|fracas?|ultimos colocados|lanterna)\b/,
   // pedir de novo, porque está acabando
@@ -153,7 +156,7 @@ export const C = {
   lucro: /\b(lucr\w*|margens?|rentab\w*|rendem|rende mais|ganho mais|ganhar mais|da mais dinheiro|dao mais dinheiro|deixa mais dinheiro|rentave(l|is))\b/,
   cliente: /\b(clientes?|fregues(es)?|freguesia|compradores?|consumidores?|clientela)\b/,
   vendedor: /\b(vendedor(a|es|as)?|funcionari\w*|colaborador\w*|atendentes?|equipe|operador(a|es|as)?|balconist\w*|time de vendas|representantes?)\b/,
-  forma: /\b(pix|cartao|cartoes|credito|debito|fiado|crediario|vale|voucher|ticket refeicao|vale refeicao|formas? de pagamento|meios? de pagamento|forma que (os clientes |eles )?pagam)\b|\b(em|no|na|de|por|via|com) (dinheiro|especie|boleto)\b|\bcomo (os |meus )?(clientes |fregueses |eles |o pessoal )?(pagam|pagaram|pagou)\b/,
+  forma: /\b(pix|cartao|cartoes|credito|debito|fiado|crediario|vale|voucher|ticket refeicao|vale refeicao|formas? de pagamento|meios? de pagamento|forma que (os clientes |eles )?pagam|(usam|usa|usaram) (mais )?(pra|para) pagar)\b|\b(em|no|na|de|por|via|com) (dinheiro|especie|boleto)\b|\bcomo (os |meus )?(clientes |fregueses |eles |o pessoal )?(pagam|pagaram|pagou)\b/,
   semanal: /\b(dias? da semana|qual dia|que dia|melhor dia|pior dia|dia mais|dia que mais|dia de mais|dia mais fraco|dia mais forte|segunda|terca|quarta|quinta|sexta|sabado|domingo|fim de semana)\b/,
   hora: /\b(horario|horarios|que horas?|qual hora|hora do dia|horas do dia|pico|periodo do dia|manha|tarde|noite|hora mais|hora de mais|horario de mais)\b/,
   ticket: /\b(ticket|tiquete|tique|valor medio|media por (venda|cliente|compra|pedido)|gasto medio|compra media|venda media|cada (cliente|venda|compra) (gasta|deixa|vale|da)|quanto (o cliente|cada cliente|um cliente|os clientes) (gasta|gastam|deixa|deixam))\b/,
@@ -224,7 +227,7 @@ export function produtoDa(sem) {
   for (const re of tenta) {
     const m = sem.match(re);
     const nome = m ? limpaNome(m[1]) : null;
-    if (nome && !/\b(vendas?|clientes?|fornecedor\w*|contas?|dinheiro|caixa|saldo|mes|semana|lucro|despesas?|gastos?|meta|comiss\w*|vendedor\w*|funcionari\w*|empresa|loja|negocio|pix|cartao|boleto)\b/.test(nome)) return nome;
+    if (nome && !/\b(vendas?|clientes?|fornecedor\w*|contas?|dinheiro|caixa|saldo|mes|semana|lucro|despesas?|gastos?|meta|comiss\w*|vendedor\w*|funcionari\w*|empresa|loja|negocio|pix|cartao|boleto|leads?|mensalistas?|assinantes?|contratos?|notas?|orcamentos?|tarefas?|pedidos?|dias|lojas|filia(l|is)|operador\w*|servicos?|aprovac\w*|campanhas?|promoc\w*|trocas?|devoluc\w*)\b/.test(nome)) return nome;
   }
   return null;
 }
@@ -261,10 +264,15 @@ export function clienteDa(orig) {
  * vem antes (comissão antes de vendedor; "repor" antes de "produto").
  */
 export function perguntaDeGestao(sem, orig, per) {
+  // o catálogo (falta, ABC, pontualidade, DRE, PDV, fiscal…) vem antes: cada
+  // regra dele exige palavras que só aquela intenção usa
+  const doCatalogo = perguntaDoCatalogo(sem, orig, per, clienteDa(orig));
+  if (doCatalogo) return doCatalogo;
+
   const financeiro = /\b(pagar|receber|recebi|devo(?! (comprar|pedir|repor|encomendar))|deve|devendo|boletos?|contas? (a|pra|para|que|em)|vencid\w*|vence\w*|inadimpl\w*|saldo|dinheiro em caixa|no banco)\b/;
 
   // --- visão geral: "como está minha empresa?", "o que preciso saber hoje?"
-  if (/\b(como (esta|estao|ta|tao|vai|vao|anda|andam|foi|foram) (a |as |o |os |minha |meu |minhas |meus |nossa |nosso )?(empresa|loja|negocio|firma|comercio|coisas|situacao|operacao|dia|semana)( hoje| ate agora)?$|resumo( geral| da empresa| da loja| do negocio| executivo| de hoje| do dia)?$|visao geral|panorama|o que (eu )?(preciso|devo|tenho que) (saber|olhar|ver|resolver|fazer)( hoje)?$|(tem|ha|existe) (algo|alguma coisa|algum problema|algum alerta|algo errado)|pontos? de atencao|o que (merece|precisa de|pede) (minha )?atencao|alertas?( de hoje)?$|como (estamos|estou)( hoje| indo)?$|me (atualiza|atualize|de um resumo|da um resumo|passa um resumo))\b/.test(sem)) {
+  if (/\b(como (esta|estao|ta|tao|vai|vao|anda|andam|foi|foram) (a |as |o |os |minha |meu |minhas |meus |nossa |nosso )?(empresa|loja|negocio|firma|comercio|coisas|situacao|operacao|dia|semana)( hoje| ate agora)?$|resumo( geral| da empresa| da loja| do negocio| executivo| de hoje| do dia)?$|visao geral|panorama|o que (eu )?(preciso|devo|tenho que) (saber|olhar|ver|resolver|fazer)( hoje)?$|(tem|ha|existe) (algo|alguma coisa|algum problema|algum alerta|algo errado)|pontos? de atencao|o que (merece|precisa de|pede) (minha )?atencao|alertas?( de hoje)?$|como (estamos|estou)( hoje| indo)?$|como (esta|ta|anda|vai|vao) (tudo|as coisas)( por ai| hoje| ai)?$|tudo (bem|certo|em ordem) (na|com a) (empresa|loja)|me (atualiza|atualize|de um resumo|da um resumo|passa um resumo))\b/.test(sem)) {
     return { tipo: 'resumo' };
   }
 
@@ -281,7 +289,7 @@ export function perguntaDeGestao(sem, orig, per) {
   }
   if (/\bfalt\w*\b/.test(sem) && produtoOuEstoque && !financeiro.test(sem) && !/\bmeta\b/.test(sem)) return { tipo: 'repor' };
   if (C.estoque.test(sem) && /\b(quanto (vale|custa|custou|tenho investido|tem investido|tenho empatado|tenho parado|de dinheiro)|valor (total )?(do|de|em|no) estoque|dinheiro (parado|empatado|investido)|capital (parado|empatado))\b/.test(sem)) return { tipo: 'valor_estoque' };
-  if (/\bdinheiro (parado|empatado) em (mercadoria|produto)/.test(sem)) return { tipo: 'valor_estoque' };
+  if (/\bdinheiro (parado|empatado) em (mercadoria|produto)/.test(sem) || /\bquanto (eu )?(tenho|tem|temos) (em|de) (mercadorias?|estoque|produtos?)( parad\w*| guardad\w*)?$/.test(sem)) return { tipo: 'valor_estoque' };
   if (C.parado.test(sem) && !C.cliente.test(sem) && (produtoOuEstoque || /\bnao (sai|vende|gira)/.test(sem))) return { tipo: 'parados' };
 
   // --- um cliente pelo nome (a maiúscula do texto original diz quem)
@@ -309,6 +317,14 @@ export function perguntaDeGestao(sem, orig, per) {
     const menos = C.menos.test(sem) && !/\bmais\b/.test(sem.replace(/\bmenos\b.*$/, ''));
     return { tipo: categoria ? 'categorias' : 'produtos_ranking', ordem: ordemDa(sem), crescente: menos, limite: limiteDa(sem), periodo: per('30d') };
   }
+  // "onde ganho mais?", "o que me dá mais dinheiro?": lucro por produto
+  if ((/\bonde (eu )?(ganho|lucro|ganhamos) mais\b/.test(sem) || (/^(o que|qual|quais)\b/.test(sem) && /\bmais\b/.test(sem) && /\b(da|dao|deixa|deixam|rende|rendem|traz|trazem)\b/.test(sem) && /\b(dinheiro|lucro|grana)\b/.test(sem))) && !financeiro.test(sem)) {
+    return { tipo: 'produtos_ranking', ordem: 'lucro', crescente: false, limite: limiteDa(sem), periodo: per('30d') };
+  }
+  // "qual o pior produto?", "melhores itens": ranking mesmo sem verbo de venda
+  if (/\b(pior(es)?|melhor(es)?) (produtos?|itens|item|mercadorias?)\b/.test(sem) && !financeiro.test(sem) && !C.cliente.test(sem)) {
+    return { tipo: 'produtos_ranking', ordem: ordemDa(sem), crescente: /\bpior/.test(sem), limite: limiteDa(sem), periodo: per('30d') };
+  }
   // "qual produto dá mais lucro?" (sem verbo de venda)
   if (sobreProduto && C.lucro.test(sem) && !financeiro.test(sem)) {
     return { tipo: 'produtos_ranking', ordem: 'lucro', crescente: C.menos.test(sem), limite: limiteDa(sem), periodo: per('30d') };
@@ -317,13 +333,13 @@ export function perguntaDeGestao(sem, orig, per) {
   // um produto pelo nome: "quantas camisetas tenho?", "preço da coca", "quanto vendi de arroz"
   {
     const nome = produtoDa(sem);
-    const sinal = /\b(quant[oa]s .+ (tenho|tem|temos|vendi|vendeu|sairam)|estoque d|tem .+ (em|no|na) (estoque|loja|deposito)|preco d|valor d|quanto custa|margem d|custo d|vendi de|vendeu de|saiu d|ficha d|produto |como (esta|ta|anda|estao|vai) (vendendo|saindo|girando)|(vendendo|saindo|girando) (bem|mal|pouco|muito))/.test(sem);
+    const sinal = /\b(quant[oa]s .+ (tenho|tem|temos|vendi|vendeu|sairam)|quanto (eu )?(tenho|tem|temos|ha|sobrou|resta) de|estoque d|tem .+ (em|no|na) (estoque|loja|deposito)|preco d|valor d|quanto custa|margem d|custo d|vendi de|vendeu de|saiu d|ficha d|produto |como (esta|ta|anda|estao|vai) (vendendo|saindo|girando)|(vendendo|saindo|girando) (bem|mal|pouco|muito)|(esta|ta|estao|tao) (vendendo|saindo|girando)$)/.test(sem);
     if (nome && sinal && !financeiro.test(sem)) return { tipo: 'produto', produto: nome, periodo: temPeriodo(sem) ? per('30d') : null };
   }
   if (C.estoque.test(sem) && /\b(como (esta|ta|anda)|situacao|posicao|resumo|visao|quantos produtos|quanto tenho)\b/.test(sem) && !financeiro.test(sem)) return { tipo: 'estoque' };
 
   // --- equipe
-  if ((C.vendedor.test(sem) || /\bquem (mais )?(vend\w*|fatur\w*|bateu)|\bquem (vende|vendeu) (mais|menos|melhor|pior)\b/.test(sem)) && !/\b(salario|folha|pagamento de|contratar|demitir)\b/.test(sem)) {
+  if ((C.vendedor.test(sem) || /\bquem (mais )?(vend\w*|fatur\w*|bateu)|\bquem (vende|vendeu) (mais|menos|melhor|pior)\b/.test(sem)) && !/\b(salario\w*|folha|pagamento de|contratar|demitir|despesas?|gastos?|gastei|paguei|custo com)\b/.test(sem)) {
     if (/\bdescont\w*/.test(sem)) return { tipo: 'descontos', periodo: per('mes') };
     if (/\bcancel\w*/.test(sem)) return { tipo: 'cancelamentos', periodo: per('mes') };
     return { tipo: 'vendedores', ordem: /\bticket\b/.test(sem) ? 'ticket' : 'faturamento', crescente: C.menos.test(sem), periodo: per('mes') };
@@ -334,7 +350,7 @@ export function perguntaDeGestao(sem, orig, per) {
     const m = sem.match(/\b(pix|cartao de credito|credito|cartao de debito|debito|cartao|dinheiro|especie|boleto|fiado|crediario|vale)\b/);
     return { tipo: 'formas', forma: m && /\b(quanto|quantas?)\b/.test(sem) ? m[1] : null, periodo: per('mes') };
   }
-  if (C.semanal.test(sem) && /\b(vend\w*|movimento|movimentad\w*|cheio|fraco|forte|bom|boa|melhor|pior|mais|menos|fatur\w*|clientes)\b/.test(sem) && !/\b(venc\w*|pagar|receber)\b/.test(sem)
+  if (C.semanal.test(sem) && !/\b(caixa|saldo|apertad\w*|vermelho)\b/.test(sem) && /\b(vend\w*|movimento|movimentad\w*|cheio|fraco|forte|bom|boa|melhor|pior|mais|menos|fatur\w*|clientes)\b/.test(sem) && !/\b(venc\w*|pagar|receber)\b/.test(sem)
       && /\b(qual|que|quais|melhor|pior|mais|menos|dias? da semana|ranking)\b/.test(sem)) {
     // "dia da semana" não é "esta semana", nem "fim de semana" o último sábado
     return { tipo: 'dias_semana', periodo: per('90d', false, sem.replace(/\b(dias? da semana|fim de semana|semana)\b/g, ' ')) };
@@ -348,7 +364,7 @@ export function perguntaDeGestao(sem, orig, per) {
   if (/\bdescont\w*/.test(sem) && /\b(quanto|quantos|total|dei|demos|deram|concedi|conced\w*|dando|muito|qual|quem)\b/.test(sem)) return { tipo: 'descontos', periodo: per('mes') };
   if (/\bcancel\w*/.test(sem) && /\b(vendas?|cupons?|pedidos?|quantas?|quanto|teve|tive|houve)\b/.test(sem) && !/\b(nota|nf|contrato|assinatura|plano)\b/.test(sem)) return { tipo: 'cancelamentos', periodo: per('mes') };
   if (/\bmargem\b/.test(sem) && !financeiro.test(sem)) return { tipo: 'margem', periodo: per('mes') };
-  if ((C.compara.test(sem) || /\bcomo (estao|tao|vao|andam|foram) (as |minhas |nossas )?vendas\b|\bvendas (estao|tao) (boas|ruins|fracas|fortes|bem|mal)\b|\bvendendo (bem|mal|pouco|muito)\b|\bvendi (mais|menos)\b|\bvendemos (mais|menos)\b|\bestou vendendo\b/.test(sem))
+  if ((C.compara.test(sem) || /\bcomo (estao|tao|vao|andam|foram) (as |minhas |nossas )?vendas\b|\bvendas (estao|tao) (boas|ruins|fracas|fortes|bem|mal)\b|\bvendendo (bem|mal|pouco|muito)\b|\bvendi (mais|menos)\b|\bvendemos (mais|menos)\b|\b(estou|to|tou|estamos|tamos|tamo) vendendo\b|\bvendendo (mais|menos|melhor|pior)\b/.test(sem))
       && /\b(vend\w*|fatur\w*|movimento|receita)\b/.test(sem) && !financeiro.test(sem)) {
     // "vendi mais que o mês passado?": o período é o de agora; o passado é a comparação
     return { tipo: 'comparativo', periodo: per('mes', false, sem.replace(/\b(mais|menos|melhor|pior|igual) (do |de )?(que|ao|a|comparad\w*|em relacao)\b.*$|\b(compar\w*|contra|versus|vs|em relacao)\b.*$/, ' ')) };
@@ -363,7 +379,7 @@ export function perguntaDeGestao(sem, orig, per) {
   if (/\b(funil|pipeline|oportunidades?|negociac\w*|negocios? em (aberto|andamento)|leads?)\b/.test(sem)) return { tipo: 'funil' };
   if (/\b(tarefas?|pendencias?|afazeres|to ?do)\b/.test(sem)) return { tipo: 'tarefas' };
   if (/\b(notas?( fisca\w*)?|nf-?e|nfc-?e|nfs-?e|nfe|nfce|nfse|cupo(m|ns) fisca\w*|sefaz)\b/.test(sem) && /\b(quant\w*|emiti\w*|rejeit\w*|pendent\w*|cancel\w*|faltam|falta|tem|teve|quais|qual|ultim\w*|valor|total)\b/.test(sem) && !/\bnota de (compra|entrada)\b/.test(sem)) return { tipo: 'notas', periodo: per('mes') };
-  if (/\b(contratos?|receita recorrente|mensalidades?|assinantes?|recorrencia|mrr)\b/.test(sem)) return { tipo: 'contratos' };
+  if (/\b(contratos?|receita recorrente|mensalidades?|mensalistas?|assinantes?|recorrencia|mrr)\b/.test(sem)) return { tipo: 'contratos' };
   if (/\b(pedidos? de compra|compras? (em aberto|pendentes?|a chegar|chegando|abertas?)|mercadorias? (a chegar|chegando|que (vai|vao) chegar)|o que (vai|esta para) chegar)\b/.test(sem)) return { tipo: 'compras' };
   return null;
 }
@@ -372,7 +388,7 @@ export function perguntaDeGestao(sem, orig, per) {
 export const TIPOS_DE_GESTAO = new Set(['resumo', 'comissoes', 'metas', 'produto', 'repor', 'parados', 'valor_estoque', 'estoque', 'cliente',
   'aniversariantes', 'clientes_sumindo', 'clientes_novos', 'clientes_total', 'cashback', 'categorias', 'produtos_ranking', 'vendedores',
   'descontos', 'cancelamentos', 'formas', 'dias_semana', 'horarios', 'ticket', 'margem', 'comparativo', 'maquininha', 'pdv', 'orcamentos',
-  'funil', 'tarefas', 'notas', 'contratos', 'compras']);
+  'funil', 'tarefas', 'notas', 'contratos', 'compras', ...TIPOS_DO_CATALOGO]);
 
 /** A frase diz um período? (para não trocar "últimos 30 dias" pelo padrão quando ela não diz) */
 export const temPeriodo = (sem) => /\b(hoje|ontem|anteontem|amanha|semana|mes|meses|ano|dias|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|trimestre|semestre|sempre|desde)\b/.test(sem);

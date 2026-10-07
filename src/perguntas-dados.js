@@ -192,6 +192,25 @@ R.vencimentos = async (casaId, p, hoje) => {
 };
 
 R.a_pagar_fornecedores = async (casaId, p, hoje) => {
+  // num período ("nesta semana"): o que vence, de quem, quando e o total
+  if (p.periodo) {
+    const { de, ate, rotulo } = p.periodo;
+    const l = await abertas(casaId, 'saida', ate, de > hoje ? de : null);
+    const noPeriodo = l.filter((x) => x.data >= de), atrasadas = l.filter((x) => x.data < de);
+    if (!noPeriodo.length && !atrasadas.length) return `Nada a pagar a fornecedor ${rotulo}. 👏`;
+    const porQuem = new Map();
+    for (const x of noPeriodo) {
+      const k = x.quem ?? 'Sem fornecedor';
+      const g = porQuem.get(k) ?? { total: 0, datas: [] };
+      g.total = cent(g.total + x.falta); g.datas.push(ddmm(x.data));
+      porQuem.set(k, g);
+    }
+    const linhas = [`*A pagar ${rotulo}: ${reais(soma(noPeriodo))}*${porQuem.size ? `, a ${plural(porQuem.size, 'fornecedor', 'fornecedores')}` : ''}`,
+      ...[...porQuem].sort((a, b) => b[1].total - a[1].total).slice(0, 12)
+        .map(([q, g]) => `• ${q}: ${reais(g.total)} · vence ${[...new Set(g.datas)].join(', ')}`)];
+    if (atrasadas.length) linhas.push('', `⚠️ E ${plural(atrasadas.length, 'conta vencida', 'contas vencidas')} de antes, ainda em aberto: ${reais(soma(atrasadas))}`);
+    return linhas.join('\n');
+  }
   const r = await relFornecedores(casaId, hoje, 'mes');
   const devendo = r.linhas.filter((l) => l.aberto > 0);
   if (!devendo.length && !r.semFornecedor.aberto) {
@@ -359,6 +378,21 @@ R.caixa_futuro = async (casaId, p, hoje) => {
     if (fim < 0) linhas.push('', `📌 Pelo que está lançado, falta ${reais(-fim)} até ${ddmm(ate)}. Veja a semana do aperto no _painel_.`);
   } else {
     linhas.push(`*Diferença: ${reais(entra - sai)}*`, '', 'Não sei seu saldo de hoje, então não digo quanto sobra. Mande _meu caixa tem X_.');
+  }
+  // dia a dia: o dia mais apertado (o menor saldo) dentro do horizonte
+  if (s.conhecido && (p.apertado || dias > 7)) {
+    const porDia = new Map();
+    for (const x of receber) porDia.set(x.data, cent((porDia.get(x.data) ?? 0) + x.falta));
+    for (const x of pagar) { const d = x.data < hoje ? hoje : x.data; porDia.set(d, cent((porDia.get(d) ?? 0) - x.falta)); }
+    let saldo = s.valor, pior = null;
+    for (const d of [...porDia.keys()].sort()) {
+      saldo = cent(saldo + porDia.get(d));
+      if (!pior || saldo < pior.saldo) pior = { dia: d, saldo };
+    }
+    if (pior && (p.apertado || pior.saldo < 0)) {
+      linhas.push('', pior.saldo < 0 ? `📌 Dia mais apertado: *${ddmm(pior.dia)}*, com ${reais(pior.saldo)} (fica no vermelho).`
+        : `📌 Dia mais apertado: *${ddmm(pior.dia)}*, com ${reais(pior.saldo)}.`);
+    } else if (p.apertado) linhas.push('', '📌 Nenhum dia aperta: o saldo não cai abaixo do de hoje.');
   }
   if (vencidoReceber.length) linhas.push(`(Fora da conta: ${reais(soma(vencidoReceber))} já vencidos a receber — não conto com dinheiro atrasado.)`);
   linhas.push(RODAPE);

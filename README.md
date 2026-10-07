@@ -219,6 +219,18 @@ sumindo/novos, aniversariantes, cashback, comissões e metas, maquininha, PDV,
 orçamentos, funil, tarefas, notas, contratos, pedidos de compra e um resumo da
 empresa. O "não entendi" mostra exemplos do assunto da frase.
 
+O catálogo completo (`src/perguntas-catalogo.js` + `src/respostas-catalogo.js`,
+dados em `src/analista/consultas-catalogo.js`, que também viram ferramentas da
+IA) cobre o resto do sistema: produtos em falta, dias de cobertura, curva ABC,
+vendidos no prejuízo, custo que subiu, grade (tamanho/cor), trocas, promoções,
+lojas e canais, crédito de um cliente, quem paga à vista, quem paga em dia,
+ranking de inadimplentes, frequência, campanhas, contas atrasadas e fixas,
+aprovações, conciliação, DRE, ponto de equilíbrio, orçado x realizado, projeção
+do ano, turnos e anomalias do caixa, operadores, serviços, limite do MEI e
+impostos. Também entende prazo ("quem me deve há mais de 30 dias", "como estará
+meu caixa em 15 dias", "qual fornecedor pago nesta semana").
+`testes/perguntas-catalogo.test.mjs` traz as frases de cada intenção.
+
 ## Diário, desfazer e "Pergunte à sua empresa"
 
 Arquitetura e próximas etapas: [ARQUITETURA.md](ARQUITETURA.md).

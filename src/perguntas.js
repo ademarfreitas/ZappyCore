@@ -8,6 +8,7 @@
  *
  * Função pura (recebe `hoje`), testada em testes/perguntas.test.mjs.
  */
+import { RECURSO_DO_CATALOGO } from './perguntas-catalogo.js';
 import { somaMeses } from './negocio.js';
 import { normaliza, perguntaDeGestao, EXEMPLOS_POR_ASSUNTO } from './perguntas-gestao.js';
 
@@ -95,8 +96,10 @@ export function periodoDa(sem, hoje, padrao = 'mes', futuro = false) {
       : { de: inicioDoMes(hoje), ate: hoje, rotulo: 'este mês' };
   }
   // rankings e médias: sem período dito, uma janela que já tem dado no dia 2
-  if (padrao === '30d') return { de: emDias(hoje, -29), ate: hoje, rotulo: 'nos últimos 30 dias' };
-  if (padrao === '90d') return { de: emDias(hoje, -89), ate: hoje, rotulo: 'nos últimos 90 dias' };
+  if ((m = /^(\d+)d$/.exec(padrao))) {
+    const k = Number(m[1]);
+    return { de: emDias(hoje, -(k - 1)), ate: hoje, rotulo: k === 365 ? 'nos últimos 12 meses' : `nos últimos ${k} dias` };
+  }
   return { de: hoje, ate: emDias(hoje, 7), rotulo: 'nos próximos 7 dias' };
 }
 
@@ -143,9 +146,22 @@ export function qualPergunta(texto, hoje, { semPerguntar = false } = {}) {
   if (m && !/^(eu|ele|ela|voce|você|cada|todo|todos|pessoal|povo|galera|clientes?|mundo|gente)$/i.test(m[1].trim())) return { tipo: 'a_receber', cliente: m[1].trim() };
 
   // inadimplência
+  // "faz mais de um mês", "desde o mês passado": é o filtro de dias, não "o mais antigo"
+  {
+    const meses = sem.match(/\b(?:ha |faz |a )?mais de (um|uma|\d+|dois|tres|quatro|seis) mes(?:es)?\b/);
+    const emDias_ = sem.match(/\b(?:ha |faz |a )?mais de (\d+|\w+) dias?\b/);
+    const dias = meses ? (n(meses[1]) || 1) * 30 : emDias_ && n(emDias_[1]) ? n(emDias_[1]) : /\b(desde o mes passado|do mes passado pra tras)\b/.test(sem) ? 30 : null;
+    if (dias && /\bdev\w*|atras\w*|inadimpl\w*|em aberto|nao pag\w*|fiado/.test(sem)) return { tipo: 'inadimplentes', minDias: dias };
+  }
+  if (/\b(fiado|caderneta|crediario|pendura\w*) (em aberto|pendente\w*|atrasad\w*|que (nao|ainda nao) (pagaram|pagou)|pra receber|a receber)\b|\bcaloteir\w*|\bquem (ainda )?nao (me )?pag(ou|aram)\b|\blista de devedores\b|\bquem (me )?deve\b|\bquem (me )?devem\b/.test(sem)) {
+    const f = { tipo: 'inadimplentes' };
+    if ((m = sem.match(/\b(ha )?mais de (\d+|\w+) dias?\b/)) && n(m[2])) f.minDias = n(m[2]);
+    return f;
+  }
   if (/\b(ha|a) mais tempo\b|\bmais antig|\bdevendo faz mais|\bmais velh/.test(sem) && /\bdev|atras|inadimpl/.test(sem)) return { tipo: 'mais_antigo' };
-  if (/\bmais atras\w*|\bquem mais atrasa|\bpiores? pagador|\batrasam mais\b|\bmais demora\w* (pra|para) pagar/.test(sem)) return { tipo: 'mais_atrasam' };
+  if (/\bmais atras\w*|\bquem mais atrasa|\bpiores? pagador|\batrasam mais\b|\bmais demora\w* (pra|para) pagar/.test(sem)) return { tipo: 'ranking_inadimplentes' };
   if (/\btaxa de (recebimento|inadimplencia)|\bem dia\b.*\b(recebo|pagam|pagaram)|\b(recebo|pagam) em dia/.test(sem)) return { tipo: 'taxa_recebimento' };
+  if (/\bquanto (eu )?(tenho|tem) (de )?vencido\b|\btotal vencido\b/.test(sem) && !/\b(pagar|fornecedor\w*|contas? a pagar|boletos?)\b/.test(sem)) return { tipo: 'vencido_total' };
   if (/\bvencido por cliente|\bpor cliente\b.*\bvencid|\bvencid\w* de cada cliente/.test(sem)) return { tipo: 'inadimplentes', porCliente: true };
   if (/\binadimpl|\b(esta|estao|ta|tao|anda|andam) (me )?devendo\b|\bme deve(m)?\b|\batrasad[oa]s?\b|\bem atraso\b|\bdevedor/.test(sem)
       && !/\bcontas? (atrasad|em atraso)|\bboleto/.test(sem)) {
@@ -156,6 +172,11 @@ export function qualPergunta(texto, hoje, { semPerguntar = false } = {}) {
     return f;
   }
 
+  // fornecedor a pagar NUM PERÍODO: "quanto e qual fornecedor devo pagar nesta semana?", "a quem pago essa semana?"
+  if ((/\bfornecedor\w*/.test(sem) && /\b(devo|devendo|a pagar|pagar|pago|vence\w*|boletos?)\b/.test(sem) && /\b(hoje|amanha|semana|mes|dias|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b/.test(sem))
+      || /^(a )?quem (eu )?(pago|devo pagar|tenho (que|de|pra|para) pagar|vou pagar)\b/.test(sem)) {
+    return { tipo: 'a_pagar_fornecedores', periodo: per('semana', true) };
+  }
   // contas e vencimentos
   if (/\b(cobrancas?|recebimentos?|parcelas?) (que )?(vencem|vence|vao vencer|a vencer|pra vencer)|\bvai (me )?entrar\b|\bvou receber\b/.test(sem)) {
     return { tipo: 'vencimentos', lado: 'entrada', periodo: per('proximos7', true) };
@@ -182,25 +203,35 @@ export function qualPergunta(texto, hoje, { semPerguntar = false } = {}) {
     if (nome && !PALAVRA.test(nome) && !/\b(semana|mes|mês|dias?|hoje|amanha|amanhã)\b/.test(nome)) return { tipo: 'a_pagar', fornecedor: nome, periodo: null };
   }
   if (/\bcomprometid/.test(sem)) return { tipo: 'a_pagar', periodo: /\bmes que vem|proximo mes/.test(sem) || !/\bmes\b|semana/.test(sem) ? periodoDa('proximo mes', hoje) : per('mes', true) };
-  if (/\bquanto (eu )?(tenho|preciso|vou|devo|falta)( ainda)? (pra |para |a )?pagar\b|\bquanto devo\b|\bcontas a pagar\b|\ba pagar\b/.test(sem)) {
+  if (/\b(o que|quanto|quais contas|que contas) (eu )?(tenho|preciso|vou|devo|falta)( ainda)? (pra |para |a |que |de )?pagar\b|\bquanto (eu )?pago\b|\bcontas (da|desta|dessa|do|deste|desse) (semana|mes)\b|\bboletos (da|desta|dessa|do|deste|desse) (semana|mes)\b|\bquanto devo\b|\bcontas a pagar\b|\ba pagar\b/.test(sem)) {
     const temPeriodo = /\b(hoje|amanha|semana|mes|dias|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b/.test(sem);
     return { tipo: 'a_pagar', periodo: temPeriodo ? per('mes', true) : null };
   }
 
   // caixa
   if (/\bse eu pagar\b/.test(sem)) return { tipo: 'sobra_se_pagar', periodo: per('mes', true) };
-  if (/\bcomo (esta|ta|fica|vai|vai estar|vai ficar) (o |meu )?caixa\b|\bcaixa (pr[oa]s?|nos|para os|dos) proxim|\bvai faltar (dinheiro|caixa)\b|\bvou ter dinheiro\b|\bprevisao de caixa\b|\bfluxo de caixa\b/.test(sem)) {
-    m = sem.match(/\bproxim[oa]s? (\d+|\w+) dias\b/);
-    return { tipo: 'caixa_futuro', dias: m && n(m[1]) ? n(m[1]) : 30 };
+  const apertado = /\b(dia|semana) mais apertad\w*|\bquando (eu )?(fico|vou ficar|fica|vai ficar) (no )?(vermelho|negativo|sem dinheiro)|\b(vou|vai) ficar (no )?(vermelho|negativo)\b|\bdia (que|em que) (o caixa )?(fica|vai ficar) negativo\b|\bpior dia do caixa\b/.test(sem);
+  if (apertado || /\bcomo (esta|ta|fica|vai|vai estar|vai ficar|vai ta|vai tar|estara|ficara) (o |meu |nosso )?(caixa|saldo|dinheiro)\b|\b(caixa|saldo) (pr[oa]s?|nos|para os|dos) proxim|\bvai faltar (dinheiro|caixa)\b|\bvou ter dinheiro\b|\bprevisao de caixa\b|\bfluxo de caixa\b|\bquanto (eu )?(vou|vamos) ter (no caixa|na conta|em caixa|no banco|de dinheiro|de saldo|de caixa)\b|\b(caixa|saldo) (em|daqui a|no dia|dia|para o dia|pro dia|no fim do mes|fim do mes)\b|\bcomo (eu )?fecho o mes\b|\b(vai|vou) (sobrar|faltar) (dinheiro )?no (fim|final) do mes\b/.test(sem)) {
+    m = sem.match(/\bproxim[oa]s? (\d+|\w+) dias\b/) ?? sem.match(/\b(?:em|daqui a|daqui|dentro de|nos|pra|para|de) (\d+|\w+) dias\b/);
+    let dias = m && n(m[1]) ? n(m[1]) : null;
+    const dia = sem.match(/\bdia (\d{1,2})\b/);
+    if (!dias && dia) {
+      const d = Number(dia[1]), hojeD = Number(hoje.slice(8, 10));
+      const alvo = d > hojeD ? `${hoje.slice(0, 8)}${String(d).padStart(2, '0')}` : `${emDias(`${hoje.slice(0, 8)}01`, 32).slice(0, 8)}${String(d).padStart(2, '0')}`;
+      dias = Math.max(1, Math.round((Date.parse(`${alvo}T12:00:00Z`) - Date.parse(`${hoje}T12:00:00Z`)) / 86400000));
+    }
+    if (!dias && /\b(fim|final) do mes\b|\bfecho o mes\b/.test(sem)) dias = Math.max(1, Math.round((Date.parse(`${emDias(`${hoje.slice(0, 8)}01`, 32).slice(0, 8)}01T12:00:00Z`) - Date.parse(`${hoje}T12:00:00Z`)) / 86400000) - 1);
+    if (!dias && /\bsemana\b/.test(sem)) dias = 7;
+    return { tipo: 'caixa_futuro', dias: dias ?? 30, ...(apertado ? { apertado: true } : {}) };
   }
   if (/\b(qual|quanto) (e |eh )?(o )?(meu )?saldo\b|\bquanto tenho (no|em) caixa\b|\bquanto (tenho|tem) (no banco|na conta)\b/.test(sem)) return { tipo: 'saldo' };
 
   // resultado do período
   if (/\blucr|\bresultado\b|\bsobrou\b|\bdeu lucro\b|\bganhei de verdade\b|\bprejuizo\b|\bno (vermelho|azul|positivo|negativo)\b|\bpaguei as contas\b.*\bsobr|\bestou ganhando\b|\bto ganhando\b|\bvale a pena\b.*\bnegocio\b/.test(sem)) return { tipo: 'lucro', periodo: per('mes') };
   if (/\bmaior (despesa|gasto|conta|saida)\b|\bonde (eu )?(mais )?gastei\b|\bgastei mais\b|\bmais gastei\b/.test(sem)) return { tipo: 'maior_despesa', periodo: per('mes') };
-  if (/\bmaior(es)? cliente|\bquem (mais )?(me )?compr|\bcliente que mais\b/.test(sem)) return { tipo: 'maiores_clientes', periodo: per('mes') };
+  if (/\bmaior(es)? cliente|\bquem (mais )?(me )?compr|\bcliente que mais\b|^quem (mais )?gast\w* mais\b|^quem mais gast\w*/.test(sem)) return { tipo: 'maiores_clientes', periodo: per('mes') };
   if (/\bfornecedor/.test(sem) && /\bquanto|\bgast|\bpaguei/.test(sem)) return { tipo: 'fornecedores', periodo: per('mes') };
-  if (/\bquanto (eu )?(vendi|faturei|vendemos|faturamos|vendeu|faturou|fiz|fizemos|fiz de venda)\b|\bfaturamento\b|\bquanto (foi|deu) (de )?venda|\bquantas vendas\b|\bquanto (deu|foi|fez|rendeu) (o dia|a semana|o mes|hoje|ontem)\b|\bcomo (foi|foram|esta|estao) (o dia|as vendas|a venda)( de)? (hoje|ontem)\b|\breceita (bruta|de vendas|do mes|de hoje)\b|\bvendas (de|do|da) (hoje|ontem|semana|mes)\b/.test(sem)) return { tipo: 'vendas', periodo: per('mes') };
+  if (/\bquanto (eu )?(vendi|faturei|vendemos|faturamos|vendeu|faturou|fiz|fizemos|fiz de venda)\b|\bfaturamento\b|\bquanto (foi|deu) (de )?venda|\bquantas vendas\b|\bquanto (deu|foi|fez|rendeu) (o dia|a semana|o mes|hoje|ontem)\b|\bcomo (foi|foram|esta|estao) (o dia|as vendas|a venda)( de)? (hoje|ontem)\b|\breceita (bruta|de vendas|do mes|de hoje)\b|\bvendas (de|do|da) (hoje|ontem|semana|mes)\b|\bcomo (foi|esta|ta) (o )?dia de vendas?\b/.test(sem)) return { tipo: 'vendas', periodo: per('mes') };
   if (/\bquanto (dinheiro )?(entrou|recebi|eu recebi|ganhei|caiu)\b|\bentradas?\b/.test(sem)) return { tipo: 'entrou', periodo: per('mes') };
   if (/\bquanto (dinheiro )?(saiu|gastei|eu gastei|paguei|eu paguei)\b|\bsaidas?\b|\bdespesas?\b|\bgastos?\b/.test(sem)) {
     m = sem.match(/\b(?:com|de|em) (?!fornecedor)([a-z ]{3,30}?)(?: (?:este|esse|nest|ness|no|na|em|do|da|mes|semana|hoje|ontem|ultim)|$)/);
@@ -218,6 +249,7 @@ export const RECURSO_DA_PERGUNTA = {
   clientes_sumindo: 'crm', aniversariantes: 'crm', cashback: 'crm', funil: 'crm',
   comissoes: 'comissoes', maquininha: 'pdv', pdv: 'pdv', orcamentos: 'orcamentos', tarefas: 'tarefas',
   notas: 'fiscal', contratos: 'contratos', compras: 'reposicao',
+  ...RECURSO_DO_CATALOGO,
 };
 
 export const EXEMPLOS = [

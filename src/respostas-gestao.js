@@ -24,6 +24,7 @@ import { receitaRecorrente, contratosDaCasa } from './contratos.js';
 import { linhasDoFunil, resumoDoFunil } from './crm/funil.js';
 import { rotuloForma } from './crm/metricas.js';
 import { pode as planoPode } from './planos.js';
+import { RESPOSTAS_CATALOGO, EXIGE_CATALOGO } from './respostas-catalogo.js';
 
 const cent = (v) => Math.round(Number(v ?? 0) * 100) / 100;
 const reais = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -54,6 +55,7 @@ export const EXIGE = {
   orcamentos: { perm: [['orcamentos.ver', 'orcamentos.proprios']], recurso: 'orcamentos' },
   tarefas: { recurso: 'tarefas' }, notas: { perm: ['fiscal.ver'], recurso: 'fiscal' },
   contratos: { perm: ['financeiro.ver'], recurso: 'contratos' }, compras: { perm: ['estoque.ver'], recurso: 'reposicao' },
+  ...EXIGE_CATALOGO,
 };
 
 /** O perfil de quem pergunta pode ver este tipo? */
@@ -570,4 +572,4 @@ R.compras = async (ctx) => {
   return [`*Pedidos de compra em aberto: ${ps.length}*`, ...ps.slice(0, 10).map((x) => `• Nº ${x.numero} — ${x.fornecedor ?? 'sem fornecedor'} · ${plural((x.itens ?? []).length, 'item', 'itens')}${custo ? ` · ${reais(x.total)}` : ''} · ${x.situacao === 'enviado' ? `enviado ${ddmm(new Date(x.enviado_em).toISOString())}, aguardando` : 'rascunho, não enviado'}`)].join('\n');
 };
 
-export const RESPOSTAS_GESTAO = R;
+export const RESPOSTAS_GESTAO = { ...R, ...RESPOSTAS_CATALOGO };
