@@ -99,7 +99,7 @@ export async function listaOperacoes(casaId, limite = 60) {
  *   ex.: pagamento de uma venda) · contagem (contagem de estoque se corrige
  *   com outra contagem).
  */
-export async function desfazOperacao(casaId, id) {
+export async function desfazOperacao(casaId, id, { doPdv = false } = {}) {
   return transacao(async (c) => {
     const op = (await c.query('SELECT * FROM operacao WHERE casa_id = $1 AND id = $2 FOR UPDATE', [casaId, id])).rows[0];
     if (!op) return { ok: false, motivo: 'nao_achei' };
@@ -113,6 +113,28 @@ export async function desfazOperacao(casaId, id) {
           WHERE o.casa_id = $1 AND o.situacao = 'aplicada' AND o.id <> $2 AND a->>'id' = ANY($3::text[]) LIMIT 1`,
         [casaId, id, criados]);
       if (dep.rowCount) return { ok: false, motivo: 'depende', op };
+    }
+
+    // venda com devolução, nota fiscal válida ou de caixa já fechado não se desfaz pelo Histórico:
+    // o estoque voltaria duas vezes, o reembolso sumiria do caixa e a nota ficaria sem venda
+    const travas = (await c.query(
+      `SELECT v.caixa_sessao_id IS NOT NULL AS pdv,
+              EXISTS (SELECT 1 FROM devolucao d WHERE d.venda_id = v.id) AS devolvida,
+              EXISTS (SELECT 1 FROM nota_fiscal n WHERE n.venda_id = v.id AND n.status IN ('autorizada', 'processando')) AS nota,
+              EXISTS (SELECT 1 FROM caixa_sessao s WHERE s.id = v.caixa_sessao_id AND s.fechado_em IS NOT NULL) AS caixa_fechado
+         FROM venda v WHERE v.casa_id = $1 AND v.operacao_id = $2`, [casaId, id])).rows;
+    for (const k of ['devolvida', 'nota', 'caixa_fechado']) if (travas.some((x) => x[k])) return { ok: false, motivo: k, op };
+    // venda do balcão se cancela no PDV (PIN do gerente, estorno da maquininha, registro no caixa)
+    if (!doPdv && travas.some((x) => x.pdv)) return { ok: false, motivo: 'pdv', op };
+    // outra operação mexeu DEPOIS nas mesmas contas (ex.: dois recebimentos da mesma conta):
+    // voltar o retrato de antes apagaria o pagamento dela junto
+    const ids = (op.efeitos?.antes ?? []).map((a) => String(a.id));
+    if (ids.length) {
+      const depois = await c.query(
+        `SELECT 1 FROM operacao o, jsonb_array_elements(COALESCE(o.efeitos->'antes', '[]'::jsonb)) a
+          WHERE o.casa_id = $1 AND o.situacao = 'aplicada' AND o.id <> $2 AND o.criada_em > $3 AND a->>'id' = ANY($4::text[]) LIMIT 1`,
+        [casaId, id, op.criada_em, ids]);
+      if (depois.rowCount) return { ok: false, motivo: 'depende', op };
     }
 
     const estoque = (await c.query('SELECT produto_id, tipo, quantidade FROM estoque_movimento WHERE casa_id = $1 AND operacao_id = $2', [casaId, id])).rows;
@@ -142,6 +164,10 @@ export async function desfazOperacao(casaId, id) {
       await c.query(
         `UPDATE proposta SET status = 'enviado', venda_id = NULL, respondido_em = NULL, resposta_nome = NULL, resposta_ip = NULL
           WHERE casa_id = $1 AND venda_id = ANY($2::uuid[])`, [casaId, vendas]);
+      // a oportunidade ganha com esta venda volta para "orçamento" (o funil não guarda venda que não existe)
+      await c.query(
+        `UPDATE oportunidade SET etapa = 'orcamento', fechado_em = NULL, venda_id = NULL, etapa_desde = now()
+          WHERE casa_id = $1 AND venda_id = ANY($2::uuid[]) AND etapa = 'ganho'`, [casaId, vendas]);
       await c.query('DELETE FROM venda_item WHERE casa_id = $1 AND venda_id = ANY($2::uuid[])', [casaId, vendas]);
       await c.query('DELETE FROM venda WHERE casa_id = $1 AND id = ANY($2::uuid[])', [casaId, vendas]);
     }
@@ -220,6 +246,10 @@ export const MOTIVO_NAO_DESFEZ = {
   depende: 'Esse lançamento já tem pagamento registrado em cima dele. Desfaça o pagamento primeiro.',
   contagem: 'Contagem de estoque não se desfaz — mande a contagem certa: _contei 12 camisetas_.',
   estoque_negativo: 'Não dá para desfazer essa entrada: parte da mercadoria já foi vendida, e o estoque ficaria negativo. Se a quantidade estava errada, mande a contagem certa: _contei 12 camisetas_.',
+  devolvida: 'Essa venda já teve devolução. Para desfazer o resto, faça a devolução dos itens que faltam.',
+  nota: 'Essa venda tem nota fiscal. Cancele a nota primeiro (Notas Fiscais) e depois desfaça a venda.',
+  caixa_fechado: 'O caixa dessa venda já foi fechado. Para desfazer, use a devolução no PDV.',
+  pdv: 'Venda do balcão se cancela no PDV, em "Vendas do caixa" (ou pela devolução, se o caixa já fechou).',
 };
 
 // ------------------------------------------------------------ confirmação

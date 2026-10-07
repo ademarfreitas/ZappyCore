@@ -39,7 +39,8 @@ export async function vendaParaDevolver(casaId, numeroOuId) {
   if (!v) return { erro: `Venda ${n ?? ''} não encontrada.`.replace('  ', ' ') };
   const itens = (await consulta(
     `SELECT i.id, i.produto_id, i.descricao, i.quantidade::float AS quantidade, i.total::float AS total,
-            COALESCE((SELECT sum(d.quantidade) FROM devolucao_item d WHERE d.venda_item_id = i.id), 0)::float AS devolvido
+            COALESCE((SELECT sum(d.quantidade) FROM devolucao_item d WHERE d.venda_item_id = i.id), 0)::float AS devolvido,
+            COALESCE((SELECT sum(d.valor) FROM devolucao_item d WHERE d.venda_item_id = i.id), 0)::float AS devolvido_valor
        FROM venda_item i WHERE i.venda_id = $1 AND i.casa_id = $2 ORDER BY ctid`, [v.id, casaId])).rows
     .map((i) => ({ ...i, unitario: i.quantidade ? cent(i.total / i.quantidade) : 0, pode: qtd(i.quantidade - i.devolvido) }));
   const formas = (await consulta('SELECT forma, valor::float AS valor FROM venda_pagamento WHERE venda_id = $1', [v.id])).rows;
@@ -68,7 +69,8 @@ export async function devolve(casaId, p, ctx) {
     const it = venda.itens.find((i) => i.id === pd.id);
     if (!it) return { erro: 'Item não é desta venda.' };
     if (pd.quantidade > it.pode + 0.0005) return { erro: `${it.descricao}: só ${String(it.pode).replace('.', ',')} pode voltar.` };
-    const v = pd.quantidade >= it.pode - 0.0005 && it.devolvido === 0 ? it.total : cent(it.unitario * pd.quantidade);
+    // o que resta do item volta pelo que resta do valor (3 × 3,34 não passa de 10,01); parte, na proporção
+    const v = pd.quantidade >= it.pode - 0.0005 ? cent(it.total - it.devolvido_valor) : cent((it.total * pd.quantidade) / it.quantidade);
     valor = cent(valor + v);
     linhas.push({ ...it, q: pd.quantidade, valor: v });
   }

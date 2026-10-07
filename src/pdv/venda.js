@@ -223,8 +223,10 @@ export async function vendePdv(casaId, p, ctx) {
       // vales: confere e trava o saldo antes de gravar a venda
       const vales = {};
       for (const x of v.pagamentos.filter((y) => y.forma === 'vale')) {
-        const vl = (await c.query(`SELECT id, saldo::float AS saldo, validade::text AS validade FROM vale WHERE casa_id = $1 AND codigo = $2 FOR UPDATE`, [casaId, x.vale])).rows[0];
+        const vl = (await c.query(`SELECT id, saldo::float AS saldo, validade::text AS validade, origem, cliente_id FROM vale WHERE casa_id = $1 AND codigo = $2 FOR UPDATE`, [casaId, x.vale])).rows[0];
         if (!vl) return { erro: `Vale ${x.vale} não encontrado.` };
+        // cashback é do cliente: só vale numa venda para ele (vale-troca de devolução continua ao portador)
+        if (vl.origem === 'cashback' && vl.cliente_id && vl.cliente_id !== clienteId) return { erro: 'Esse cashback é de outro cliente: escolha o cliente dono dele na venda.' };
         if (vl.validade && vl.validade < ctx.hoje) return { erro: `O vale ${x.vale} venceu.` };
         if (vl.saldo + 0.009 < x.valor + (vales[vl.id]?.usado ?? 0)) return { erro: `O vale ${x.vale} tem só R$ ${vl.saldo.toFixed(2).replace('.', ',')}.` };
         vales[vl.id] = { usado: cent((vales[vl.id]?.usado ?? 0) + x.valor) };
@@ -346,7 +348,7 @@ export async function cancelaVendaPdv(casaId, vendaId, { pessoaId = null, motivo
   if (nota) return { erro: 'Essa venda tem nota fiscal. Cancele a nota primeiro (Notas Fiscais) e depois a venda.' };
   if ((await consulta('SELECT 1 FROM devolucao WHERE venda_id = $1', [vendaId])).rowCount) return { erro: 'Essa venda já teve devolução. Use a devolução para o resto.' };
   if (!v.operacao_id) return { erro: 'Não consegui achar o registro dessa venda para desfazer.' };
-  const r = await desfazOperacao(casaId, v.operacao_id);
+  const r = await desfazOperacao(casaId, v.operacao_id, { doPdv: true });
   if (!r.ok) return { erro: r.motivo === 'depende' ? 'Já houve pagamento da caderneta dessa venda. Desfaça o pagamento antes.' : 'Não deu para cancelar essa venda.' };
   await consulta('INSERT INTO caixa_operacao (casa_id, sessao_id, tipo, valor, motivo, pessoa_id) VALUES ($1, $2, $3, $4, $5, $6)',
     [casaId, v.caixa_sessao_id, 'cancelamento', v.total, `Venda nº ${v.numero}${motivo ? ` — ${String(motivo).slice(0, 120)}` : ''}${aprovadoPor ? ` · aprovado: ${aprovadoPor}` : ''}`, pessoaId]);

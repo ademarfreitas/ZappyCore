@@ -187,12 +187,19 @@ export function localDestino(ufEmitente, ufDestino) {
 }
 
 /** O CFOP do item: o do produto, se tiver; senão o da natureza, conforme o destino. */
+// interestadual que não é "primeiro dígito + 1" (5405 → 6405 não existe)
+const CFOP_INTERESTADUAL = { 5405: '6404' };
+
 export function cfopDoItem(natureza, local, cfopDoProduto = null) {
-  if (cfopDoProduto && cfopValido(cfopDoProduto)) {
+  // o CFOP do produto é de VENDA (saída interna): numa devolução ou entrada (tipo 0) ou
+  // em nota que não é normal (finalidade ≠ 1), quem manda é a natureza
+  const venda = Number(natureza.tipo_documento ?? 1) === 1 && Number(natureza.finalidade ?? 1) === 1;
+  if (venda && cfopDoProduto && cfopValido(cfopDoProduto) && String(cfopDoProduto)[0] === '5') {
     const d = String(cfopDoProduto);
+    if (local === 1) return d;
+    if (local === 2 && CFOP_INTERESTADUAL[d]) return CFOP_INTERESTADUAL[d];
     // o do produto vem como saída interna; o destino decide o primeiro dígito
-    const base = { 1: d[0], 2: String(Number(d[0]) + 1), 3: String(Number(d[0]) + 2) }[local];
-    return base + d.slice(1);
+    if (local === 2 || (local === 3 && !CFOP_INTERESTADUAL[d])) return String(Number(d[0]) + local - 1) + d.slice(1);
   }
   if (local === 1) return natureza.cfop_estadual;
   if (local === 2) return natureza.cfop_interestadual;

@@ -88,9 +88,11 @@ export async function anomaliasDoCaixa(casaId, hoje) {
             COALESCE(o.n, 0)::int AS cancelados, COALESCE(o.valor, 0)::float AS cancelado,
             COALESCE(g.n, 0)::int AS gavetas
        FROM caixa_sessao s
+       -- venda.desconto já é a soma dos itens (à mão + promoção + rateio do total); a promoção
+       -- automática é decisão do dono e não entra na conta do operador
        LEFT JOIN LATERAL (
          SELECT count(*) FILTER (WHERE vv.status = 'confirmada') AS n, sum(vv.total) FILTER (WHERE vv.status = 'confirmada') AS total,
-                sum(vv.desconto + COALESCE((SELECT sum(vi.desconto) FROM venda_item vi WHERE vi.venda_id = vv.id), 0)) FILTER (WHERE vv.status = 'confirmada') AS descontos
+                sum(vv.desconto - COALESCE((SELECT sum(vi.desconto_promocao) FROM venda_item vi WHERE vi.venda_id = vv.id), 0)) FILTER (WHERE vv.status = 'confirmada') AS descontos
            FROM venda vv WHERE vv.casa_id = s.casa_id AND vv.caixa_sessao_id = s.id) v ON true
        LEFT JOIN LATERAL (SELECT count(*) AS n, sum(valor) AS valor FROM caixa_operacao WHERE sessao_id = s.id AND tipo = 'cancelamento') o ON true
        LEFT JOIN LATERAL (SELECT count(*) AS n FROM auditoria a WHERE a.casa_id = s.casa_id AND a.entidade = 'gaveta' AND a.acao = 'abriu' AND a.entidade_id = s.id::text) g ON true

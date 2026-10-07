@@ -864,6 +864,9 @@ async function lancamento(telefone, texto, estado, { origem = 'texto', pronto = 
     } else if (r.intencao === 'nao_pagou') {
       // registrar a conta atrasada é de todo plano; o resumo de inadimplência é do Plus
       const x = await registraAtraso(quem.casa_id, r, hoje);
+      if (x.ambiguo) {
+        return await enviaTexto(telefone, `Tenho mais de um cliente com esse nome: ${x.candidatos.map((c) => `*${c.nome}*`).join(', ')}. Mande de novo com o nome completo.`);
+      }
       mudou = x.registrou;
       efeitos = { novos: x.novos ?? [] };
       resposta = confirmaAtraso(x, pode(plano, 'inadimplencia'));

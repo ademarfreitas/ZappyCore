@@ -11,7 +11,8 @@
  *   "1.200,50"  → 1200,50   (os dois presentes: vírgula manda)
  */
 
-const MULTIPLICADOR = { k: 1000, mil: 1000, mi: 1e6, milhao: 1e6, milhoes: 1e6, m: 1e6 };
+// sem "m": "3 m de tecido" é metro, e virava R$ 3 milhões
+const MULTIPLICADOR = { k: 1000, mil: 1000, mi: 1e6, milhao: 1e6, milhoes: 1e6 };
 
 const semAcento = (t) =>
   t.normalize('NFD').replace(/[̀-ͯ]/g, '');
@@ -25,7 +26,7 @@ export function achaValor(texto) {
   const t = semAcento(String(texto).toLowerCase());
 
   // número, com separadores opcionais, seguido de multiplicador opcional
-  const re = /(?:r\$\s*)?(\d{1,3}(?:[.\s]\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?|\d+)\s*(k|mil|mi|milhao|milhoes|m)?\b/g;
+  const re = /(?:r\$\s*)?(\d{1,3}(?:[.\s]\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?|\d+)\s*(k|mil|mi|milhao|milhoes)?\b/g;
 
   let m;
   while ((m = re.exec(t)) !== null) {
@@ -39,6 +40,11 @@ export function achaValor(texto) {
 
     let valor = converte(m[1], m[2]);
     if (valor === null) continue;
+    // "2 mil e 300 pro João": o resto depois do "e" também é dinheiro (antes ficava 2000)
+    if (m[2] === 'k' || m[2] === 'mil') {
+      const resto = t.slice(m.index + m[0].length).match(/^\s+e\s+(\d{1,3})(?=\s*(?:reais|r\$)?\s*(?:$|[,.!?]|\s(?:pro|pra|para|no|na|do|da|de|em|a vista|à vista|hoje|ontem)\b))/);
+      if (resto) valor = Math.round((valor + Number(resto[1])) * 100) / 100;
+    }
 
     // "3x de 100", "10 vezes de 50", "3 parcelas de 200": o número é a PARCELA,
     // e o primeiro valor dito — então o total é parcelas × parcela (300, 500, 600).

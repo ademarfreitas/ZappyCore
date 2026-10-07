@@ -144,7 +144,7 @@ export async function sincronizaOrcamentos(casaId) {
          SELECT DISTINCT ON (p.id) p.id AS proposta_id, o.id AS op_id, o.etapa, p.total
            FROM proposta p JOIN oportunidade o ON o.casa_id = p.casa_id AND o.cliente_id = p.cliente_id
           WHERE p.casa_id = $1 AND p.status IN ('enviado', 'aprovado', 'recusado') AND o.proposta_id IS NULL
-            AND o.etapa IN ('contato', 'qualificado', 'negociacao') AND o.criado_em <= COALESCE(p.enviado_em, p.criado_em) + interval '1 minute'
+            AND o.etapa IN ('contato', 'qualificado', 'orcamento', 'negociacao') AND o.criado_em <= COALESCE(p.enviado_em, p.criado_em) + interval '1 minute'
             AND NOT EXISTS (SELECT 1 FROM oportunidade o2 WHERE o2.proposta_id = p.id)
           ORDER BY p.id, o.criado_em DESC)
        UPDATE oportunidade o SET proposta_id = alvo.proposta_id, valor = GREATEST(o.valor, alvo.total),

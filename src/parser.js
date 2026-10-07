@@ -24,7 +24,7 @@ function recusaDoValor(valor) {
   if (valor === null) return null;
   if (valor < 0) return 'Não dá para registrar valor negativo. Se foi devolução, me diga assim: _devolvi 100 pro Carlos_.';
   if (valor === 0) return 'Valor zero eu não registro. Quanto foi de verdade?';
-  if (valor > VALOR_MAXIMO) return 'Esse valor é grande demais pra ser um lançamento. Confere pra mim?';
+  if (valor >= VALOR_MAXIMO) return 'Esse valor é grande demais pra ser um lançamento. Confere pra mim?';
   return null;
 }
 

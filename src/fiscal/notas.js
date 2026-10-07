@@ -1226,7 +1226,7 @@ export async function arquivosDasNotas(casaId, mes) {
     if (!xml) { await guardaXml(casaId, n.id).catch(() => {}); const y = (await consulta('SELECT xml FROM nota_fiscal WHERE id = $1', [n.id])).rows[0]; xml = y?.xml ? gunzipSync(y.xml) : null; }
     if (xml) arquivos.push({ nome: `${pasta}/${n.chave || n.numero}.xml`, dados: xml });
     if (n.xml_cancelamento) arquivos.push({ nome: `${pasta}/${n.chave || n.numero}-cancelamento.xml`, dados: gunzipSync(n.xml_cancelamento) });
-    linhas.push([MODELOS[n.modelo].nome, n.numero, n.serie ?? '', new Date(n.emitida_em).toISOString().slice(0, 10), n.status,
+    linhas.push([MODELOS[n.modelo].nome, n.numero, n.serie ?? '', new Date(n.emitida_em).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }), n.status,
       n.dest?.nome ?? '', n.dest?.documento ?? '', String(Number(n.valor_total).toFixed(2)).replace('.', ','), n.chave ?? ''].map(csv).join(';'));
   }
   arquivos.push({ nome: `resumo-${mes}.csv`, dados: `﻿${linhas.join('\r\n')}\r\n` });

@@ -217,8 +217,14 @@ export async function simplesDoMes(casaId, chave, cfg, receitas) {
   const ini = new Date(Date.UTC(a, m - 13, 1)).toISOString().slice(0, 10);
   const fim = new Date(Date.UTC(a, m - 1, 0)).toISOString().slice(0, 10);
   const r = (await consulta(
-    `SELECT COALESCE(sum(total), 0)::float AS t, count(DISTINCT date_trunc('month', data))::int AS meses
-       FROM venda WHERE casa_id = $1 AND status = 'confirmada' AND data BETWEEN $2::date AND $3::date`, [casaId, ini, fim])).rows[0];
+    // meses de ATIVIDADE (da primeira venda até o fim da janela), não meses COM venda:
+    // empresa antiga que ficou meses parada não tem o RBT12 inflado (LC 123, art. 18 §2
+    // é só para o ano em que a empresa começou)
+    `SELECT COALESCE(sum(total) FILTER (WHERE data BETWEEN $2::date AND $3::date), 0)::float AS t,
+            LEAST(12, GREATEST(0, (extract(year FROM age(date_trunc('month', $3::date) + interval '1 month', date_trunc('month', min(data)))) * 12
+              + extract(month FROM age(date_trunc('month', $3::date) + interval '1 month', date_trunc('month', min(data)))))::int)) AS meses
+       FROM venda WHERE casa_id = $1 AND status = 'confirmada' AND data <= $3::date`, [casaId, ini, fim])).rows[0];
+  r.meses = r.meses ?? 0;
   // menos de 12 meses de história: RBT12 proporcional (média dos meses × 12)
   const rbt12 = r.meses >= 12 || r.meses === 0 ? cent(r.t) : cent((r.t / r.meses) * 12);
   const anexos = {};

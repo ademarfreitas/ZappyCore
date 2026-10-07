@@ -95,7 +95,8 @@ function corpoVendas(d, soProprias = false) {
   const t = d.total;
   if (!t.vendas) return vazio(`Nenhuma venda ${soProprias ? 'sua ' : ''}em ${esc(d.periodo.rotulo)}.`);
   const sit = { recebida: '<span class="selo bom">recebida</span>', parcial: '<span class="selo med">parcial</span>', 'em aberto': '<span class="selo med">em aberto</span>',
-    'no cartão': '<span class="selo bom" title="Paga no cartão: falta a operadora depositar">no cartão</span>' };
+    'no cartão': '<span class="selo bom" title="Paga no cartão: falta a operadora depositar">no cartão</span>',
+    devolvida: '<span class="selo med">devolvida</span>' };
   const linhas = d.linhas.map((v) => `<tr>
     ${td('Venda', `<span class="n">#${v.numero}</span>`)}
     ${td('Data', data(v.data))}

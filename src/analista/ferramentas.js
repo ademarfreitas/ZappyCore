@@ -28,6 +28,7 @@ import { sugestoes, pedidosDaCasa } from '../reposicao.js';
 import { comissoesDoMes } from '../comissoes.js';
 import { listaPropostas } from '../propostas.js';
 import { linhasDoFunil, resumoDoFunil } from '../crm/funil.js';
+import { JANELA_RETORNO } from '../crm/campanhas.js';
 import { receitaRecorrente, contratosDaCasa } from '../contratos.js';
 import { relFornecedores } from '../relatorios.js';
 import { estoqueDasLojas } from '../transferencia.js';
@@ -632,7 +633,7 @@ export const FERRAMENTAS = [
     descricao: 'Clientes que mais voltam: ritmo (dias entre compras), compras, última compra e a próxima esperada.',
     esquema: { type: 'object', properties: {} }, roda: K.frequencia },
   { nome: 'campanhas', exige: { perm: ['clientes.ver'], recurso: ['crm'] },
-    descricao: 'Campanhas pelo WhatsApp e o retorno: enviadas, quantos compraram em até 30 dias e quanto.',
+    descricao: `Campanhas pelo WhatsApp e o retorno: enviadas, quantos compraram em até ${JANELA_RETORNO} dias e quanto.`,
     esquema: { type: 'object', properties: {} }, roda: K.campanhas },
   { nome: 'contas_atrasadas', exige: { perm: ['financeiro.ver'] },
     descricao: 'Contas A PAGAR vencidas e ainda em aberto, com fornecedor e dias de atraso.',

@@ -64,6 +64,9 @@ function vencimento(hoje, dia) {
     return d.toISOString().slice(0, 10);
   }
   const [a, m] = hoje.split('-').map(Number);
+  const ultimo = new Date(Date.UTC(a, m, 0)).getUTCDate();
+  // "dia 31" num mês de 30: este mês não tem o dia — vale o mês que vem (antes caía hoje)
+  if (dia > ultimo) return somaMeses(`${a}-${String(m).padStart(2, '0')}-01`, 1).slice(0, 8) + String(Math.min(dia, new Date(Date.UTC(a, m + 1, 0)).getUTCDate())).padStart(2, '0');
   const noMes = `${a}-${String(m).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
   // dia que já passou neste mês cai no mês que vem
   return noMes >= hoje ? noMes : somaMeses(noMes, 1);
@@ -200,7 +203,8 @@ async function registraVendaNaTransacao(casaId, r, hoje) {
     // que venha dito que já foi paga (Pix recebido, nota sem vencimento).
     const aVista = !clienteId || r.aVista === true;
     // a prazo: confere o limite de crédito e os atrasos do cliente (credito.js)
-    if (!aVista) {
+    // conta atrasada que já existia ("o João não pagou 500") não é crédito novo: só se anota
+    if (!aVista && !r.atraso) {
       const ok = podeVenderAPrazo(await creditoDoCliente(casaId, clienteId, hoje), total);
       if (!ok.ok) throw new CreditoRecusado(nomeCliente, ok.motivo);
     }
@@ -683,7 +687,9 @@ export async function registraAtraso(casaId, r, hoje) {
       venc = `${ano}-${String(mes).padStart(2, '0')}-${String(Math.min(dia, ultimo)).padStart(2, '0')}`;
     }
     const novos = [];
-    await registraVenda(casaId, { valor: r.valor, cliente: r.cliente, vencimentoEm: venc, parcelas: 1, atraso: true, referencia: r.referencia ?? null, operacaoId: r.operacaoId, novos }, venc);
+    const x = await registraVenda(casaId, { valor: r.valor, cliente: r.cliente, vencimentoEm: venc, parcelas: 1, atraso: true, referencia: r.referencia ?? null, operacaoId: r.operacaoId, novos }, venc);
+    // não gravou (cliente ambíguo, crédito travado, sem estoque): não dizer "anotei"
+    if (x?.ambiguo || x?.semCredito || x?.semEstoque) return { ...x, cliente: r.cliente, registrou: false, valor: r.valor ?? null };
     criados = novos;
     registrou = true;
     antes = await situacao();

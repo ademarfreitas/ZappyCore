@@ -80,17 +80,17 @@ export function projecaoDeCaixa({ saldoInicial = 0, aReceber = [], aPagar = [], 
       ? cent(aPagar.filter((x) => x.data < inicio).reduce((s, x) => s + Number(x.valor), 0))
       : 0;
 
-    const entradas = soma(aReceber);
+    // a receber que venceu entre segunda e ontem também já é atraso (fica fora, como no Fluxo de caixa)
+    const entradas = soma(aReceber.filter((x) => x.data >= hoje));
     const saidas = cent(soma(aPagar) + pagarAtrasado);
     saldo = cent(saldo + entradas - saidas);
     faixas.push({ inicio, fim, entradas, saidas, saldo, negativo: saldo < 0, atual: i === 0 });
   }
 
   const primeiroAperto = faixas.find((f) => f.negativo) ?? null;
-  const inicio0 = faixas[0]?.inicio ?? hoje;
   return {
     saldoInicial: cent(saldoInicial),
-    vencidoFora: cent(aReceber.filter((x) => x.data < inicio0).reduce((s, x) => s + Number(x.valor), 0)),
+    vencidoFora: cent(aReceber.filter((x) => x.data < hoje).reduce((s, x) => s + Number(x.valor), 0)),
     entraTotal: cent(faixas.reduce((s, f) => s + f.entradas, 0)),
     saiTotal: cent(faixas.reduce((s, f) => s + f.saidas, 0)),
     semanas: faixas,

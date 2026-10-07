@@ -29,13 +29,15 @@ export function score({ pagas = 0, emDia = 0, diasMedioAtraso = 0, vencidasAbert
 }
 
 /** A situação de crédito do cliente: limite, em aberto, disponível, score. */
+// o histórico de pagamento só olha venda A PRAZO (vencimento depois da venda): compra à vista
+// sempre "em dia" diluía o atraso de quem paga o fiado com 45 dias
 export async function creditoDoCliente(casaId, clienteId, hoje) {
   const r = (await consulta(
     `SELECT cl.limite_credito::float AS limite,
             COALESCE(SUM(m.valor - COALESCE(m.valor_baixado, 0)) FILTER (WHERE m.situacao = 'pendente'), 0)::float AS em_aberto,
-            COUNT(*) FILTER (WHERE m.situacao = 'baixado' AND m.data_caixa >= $3::date - 365)::int AS pagas,
-            COUNT(*) FILTER (WHERE m.situacao = 'baixado' AND m.data_caixa >= $3::date - 365 AND COALESCE(m.baixado_em, m.data_caixa) <= m.data_caixa)::int AS em_dia,
-            COALESCE(AVG(GREATEST(0, COALESCE(m.baixado_em, m.data_caixa) - m.data_caixa)) FILTER (WHERE m.situacao = 'baixado' AND m.data_caixa >= $3::date - 365), 0)::float AS atraso_medio,
+            COUNT(*) FILTER (WHERE m.situacao = 'baixado' AND m.data_caixa > m.data_fato AND m.data_caixa >= $3::date - 365)::int AS pagas,
+            COUNT(*) FILTER (WHERE m.situacao = 'baixado' AND m.data_caixa > m.data_fato AND m.data_caixa >= $3::date - 365 AND COALESCE(m.baixado_em, m.data_caixa) <= m.data_caixa)::int AS em_dia,
+            COALESCE(AVG(GREATEST(0, COALESCE(m.baixado_em, m.data_caixa) - m.data_caixa)) FILTER (WHERE m.situacao = 'baixado' AND m.data_caixa > m.data_fato AND m.data_caixa >= $3::date - 365), 0)::float AS atraso_medio,
             COUNT(*) FILTER (WHERE m.situacao = 'pendente' AND m.data_caixa < $3::date)::int AS vencidas,
             COALESCE(MAX($3::date - m.data_caixa) FILTER (WHERE m.situacao = 'pendente' AND m.data_caixa < $3::date), 0)::int AS maior_atraso
        FROM cliente cl

@@ -156,6 +156,7 @@ export async function relVendas(casaId, hoje, codigo = 'mes', { vendedorId = nul
               (SELECT COALESCE(SUM(m.valor - m.valor_baixado), 0) FROM movimento m
                 WHERE m.venda_id = v.id AND m.tipo = 'entrada' AND m.auto_liquida AND m.situacao = 'pendente' AND m.cancelado_em IS NULL) AS no_cartao,
               v.forma_pagamento,
+              (SELECT COALESCE(SUM(d.valor), 0) FROM devolucao d WHERE d.venda_id = v.id) AS devolvido,
               (SELECT json_agg(json_build_object('forma', p.forma, 'parcelas', p.parcelas, 'valor', p.valor))
                  FROM venda_pagamento p WHERE p.venda_id = v.id) AS pagamentos
          FROM venda v LEFT JOIN cliente cl ON cl.id = v.cliente_id
@@ -180,12 +181,14 @@ export async function relVendas(casaId, hoje, codigo = 'mes', { vendedorId = nul
     const pagamentos = v.pagamentos ?? [];
     // vale-troca quita a venda sem dinheiro novo: a devolução que gerou o vale também não tirou dinheiro do caixa
     const vale = cent(pagamentos.filter((p) => p.forma === 'vale').reduce((s, p) => s + n(p.valor), 0));
-    const total = n(v.total), recebido = cent(n(v.recebido) + vale), parcelas = Number(v.parcelas);
-    const falta = cent(Math.max(0, total - recebido));
+    const total = n(v.total), recebido = cent(n(v.recebido) + vale), parcelas = Number(v.parcelas), devolvido = cent(n(v.devolvido));
+    // o que voltou na devolução não é mais devido (abatido da caderneta, virou vale ou foi reembolsado)
+    const falta = cent(Math.max(0, total - devolvido - recebido));
     return {
       id: v.id, numero: v.numero, data: v.data, cliente: v.cliente, vendedor: v.vendedor ?? null, itens: v.itens, total, recebido, falta,
       forma: formaDaVenda({ pagamentos, formaPagamento: v.forma_pagamento, parcelas, aVista: v.a_vista }),
-      situacao: recebido >= total ? 'recebida'
+      devolvido,
+      situacao: devolvido >= total - 0.004 ? 'devolvida' : falta === 0 ? 'recebida'
         // cartão: a venda está paga, só falta a operadora depositar
         : falta > 0 && n(v.no_cartao) >= falta - 0.005 ? 'no cartão'
           : recebido > 0 ? 'parcial' : 'em aberto',
@@ -215,7 +218,9 @@ export async function relVendas(casaId, hoje, codigo = 'mes', { vendedorId = nul
       faturamento,
       ticket: linhas.length ? cent(faturamento / linhas.length) : 0,
       recebido,
-      aReceber: cent(faturamento - recebido),
+      // faturamento = já entrou + falta entrar + devolvido
+      aReceber: cent(linhas.reduce((s, v) => s + v.falta, 0)),
+      devolvido: cent(linhas.reduce((s, v) => s + v.devolvido, 0)),
     },
   };
 }

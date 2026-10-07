@@ -78,8 +78,8 @@ export async function resultadoPorMes(casaId, ate, meses = 6, bolso = 'negocio')
        JOIN categoria c ON c.id = m.categoria
       WHERE m.casa_id = $1 AND m.bolso = $2
         AND m.tipo <> 'transferencia' AND m.cancelado_em IS NULL
-        AND ${competencia()} > (date_trunc('month', $3::date) - interval '${meses - 1} months')
-        AND ${competencia()} <= $3::date
+        AND ${competencia()} >= (date_trunc('month', $3::date) - interval '${meses - 1} months')
+        AND ${competencia()} < (date_trunc('month', $3::date) + interval '1 month')
       GROUP BY 1 ORDER BY 1`,
     [casaId, bolso, ate],
   );
