@@ -23,7 +23,7 @@ const casos = [
   ['Quanto entrou este mês?', 'entrou'],
   ['Quanto saiu este mês?', 'saiu'],
   ['Qual foi meu lucro aproximado?', 'lucro'],
-  ['Quais clientes mais atrasam pagamentos?', 'mais_atrasam'],
+  ['Quais clientes mais atrasam pagamentos?', 'ranking_inadimplentes'],
   ['Como está meu caixa para os próximos 30 dias?', 'caixa_futuro'],
   ['Se eu pagar todas as contas previstas para outubro, quanto sobrará?', 'sobra_se_pagar'],
   ['Quanto gastei com fornecedores este mês?', 'fornecedores'],

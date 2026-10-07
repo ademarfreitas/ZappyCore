@@ -117,7 +117,9 @@ confere('recebimento não vira venda', interpreta('recebi 200 do Carlos').intenc
 
 console.log('\no que ele NÃO entende — e assume isso');
 confere('frase solta é desconhecida', interpreta('bom dia').intencao === 'desconhecido');
-confere('pergunta que não sei responder não vira lançamento nem chute', interpreta('Valor da cerveja ?').intencao === 'pergunta' && interpreta('Valor da cerveja ?').pergunta === null);
+confere('pergunta que não sei responder não vira lançamento nem chute', interpreta('Qual a previsão do tempo ?').intencao === 'pergunta' && interpreta('Qual a previsão do tempo ?').pergunta === null);
+// "valor da cerveja?" agora é a ficha do produto (preço, estoque, vendas), não um lançamento
+confere('"Valor da cerveja ?" é pergunta sobre o produto', interpreta('Valor da cerveja ?').intencao === 'pergunta' && interpreta('Valor da cerveja ?').pergunta?.tipo === 'produto' && interpreta('Valor da cerveja ?').pergunta?.produto === 'cerveja');
 confere('vazio não quebra', interpreta('').intencao === 'desconhecido');
 confere('nulo não quebra', interpreta(null).intencao === 'desconhecido');
 

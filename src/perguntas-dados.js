@@ -14,6 +14,8 @@ import { decifra } from './cifra.js';
 import { emDias } from './perguntas.js';
 import { relFornecedores, contasDoFornecedor } from './relatorios.js';
 import { LIVRO_DO_CAIXA } from './caixa.js';
+import { RESPOSTAS_GESTAO, perfilPode } from './respostas-gestao.js';
+import { acessoDoPerfil } from './perfis.js';
 
 const cent = (v) => Math.round(Number(v) * 100) / 100;
 export const reais = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -190,6 +192,25 @@ R.vencimentos = async (casaId, p, hoje) => {
 };
 
 R.a_pagar_fornecedores = async (casaId, p, hoje) => {
+  // num período ("nesta semana"): o que vence, de quem, quando e o total
+  if (p.periodo) {
+    const { de, ate, rotulo } = p.periodo;
+    const l = await abertas(casaId, 'saida', ate, de > hoje ? de : null);
+    const noPeriodo = l.filter((x) => x.data >= de), atrasadas = l.filter((x) => x.data < de);
+    if (!noPeriodo.length && !atrasadas.length) return `Nada a pagar a fornecedor ${rotulo}. 👏`;
+    const porQuem = new Map();
+    for (const x of noPeriodo) {
+      const k = x.quem ?? 'Sem fornecedor';
+      const g = porQuem.get(k) ?? { total: 0, datas: [] };
+      g.total = cent(g.total + x.falta); g.datas.push(ddmm(x.data));
+      porQuem.set(k, g);
+    }
+    const linhas = [`*A pagar ${rotulo}: ${reais(soma(noPeriodo))}*${porQuem.size ? `, a ${plural(porQuem.size, 'fornecedor', 'fornecedores')}` : ''}`,
+      ...[...porQuem].sort((a, b) => b[1].total - a[1].total).slice(0, 12)
+        .map(([q, g]) => `• ${q}: ${reais(g.total)} · vence ${[...new Set(g.datas)].join(', ')}`)];
+    if (atrasadas.length) linhas.push('', `⚠️ E ${plural(atrasadas.length, 'conta vencida', 'contas vencidas')} de antes, ainda em aberto: ${reais(soma(atrasadas))}`);
+    return linhas.join('\n');
+  }
   const r = await relFornecedores(casaId, hoje, 'mes');
   const devendo = r.linhas.filter((l) => l.aberto > 0);
   if (!devendo.length && !r.semFornecedor.aberto) {
@@ -358,6 +379,21 @@ R.caixa_futuro = async (casaId, p, hoje) => {
   } else {
     linhas.push(`*Diferença: ${reais(entra - sai)}*`, '', 'Não sei seu saldo de hoje, então não digo quanto sobra. Mande _meu caixa tem X_.');
   }
+  // dia a dia: o dia mais apertado (o menor saldo) dentro do horizonte
+  if (s.conhecido && (p.apertado || dias > 7)) {
+    const porDia = new Map();
+    for (const x of receber) porDia.set(x.data, cent((porDia.get(x.data) ?? 0) + x.falta));
+    for (const x of pagar) { const d = x.data < hoje ? hoje : x.data; porDia.set(d, cent((porDia.get(d) ?? 0) - x.falta)); }
+    let saldo = s.valor, pior = null;
+    for (const d of [...porDia.keys()].sort()) {
+      saldo = cent(saldo + porDia.get(d));
+      if (!pior || saldo < pior.saldo) pior = { dia: d, saldo };
+    }
+    if (pior && (p.apertado || pior.saldo < 0)) {
+      linhas.push('', pior.saldo < 0 ? `📌 Dia mais apertado: *${ddmm(pior.dia)}*, com ${reais(pior.saldo)} (fica no vermelho).`
+        : `📌 Dia mais apertado: *${ddmm(pior.dia)}*, com ${reais(pior.saldo)}.`);
+    } else if (p.apertado) linhas.push('', '📌 Nenhum dia aperta: o saldo não cai abaixo do de hoje.');
+  }
   if (vencidoReceber.length) linhas.push(`(Fora da conta: ${reais(soma(vencidoReceber))} já vencidos a receber — não conto com dinheiro atrasado.)`);
   linhas.push(RODAPE);
   return linhas.join('\n');
@@ -379,8 +415,17 @@ R.sobra_se_pagar = async (casaId, p, hoje) => {
     ...(soPagando < 0 ? ['', `📌 Só com o saldo de hoje não dá: faltam ${reais(-soPagando)}.`] : []), RODAPE].join('\n');
 };
 
-export async function respondePergunta(casaId, p, hoje) {
+/**
+ * A resposta. `ctx` = { plano, acesso } de quem pergunta (sem ele: dono com
+ * tudo, como antes). As de gestão conferem o perfil aqui; o recurso do plano,
+ * quem chamou confere antes (RECURSO_DA_PERGUNTA), para mostrar o "trancado".
+ */
+export async function respondePergunta(casaId, p, hoje, ctx = {}) {
   const f = R[p?.tipo];
-  if (!f) return null;
-  return f(casaId, p, hoje);
+  if (f) return f(casaId, p, hoje);
+  const g = RESPOSTAS_GESTAO[p?.tipo];
+  if (!g) return null;
+  const quem = { casaId, hoje, plano: ctx.plano ?? null, acesso: ctx.acesso ?? acessoDoPerfil({ titular: true }) };
+  if (!perfilPode(p.tipo, quem.acesso)) return `O seu perfil (${quem.acesso.rotulo}) não dá acesso a essa informação. Quem cuida dos perfis é o dono, em Equipe › Perfis.`;
+  return g(quem, p);
 }

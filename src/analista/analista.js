@@ -21,8 +21,9 @@ import Anthropic from '@anthropic-ai/sdk';
 import { ferramentasPara, usa } from './ferramentas.js';
 import { confere } from './confere.js';
 import { usoDoMes, contaUso, tokensDe } from '../uso-ia.js';
-import { pode as planoPode } from '../planos.js';
+import { pode as planoPode, RECURSOS } from '../planos.js';
 import { DIAS_SEMANA } from '../crm/metricas.js';
+import { normaliza } from '../perguntas-gestao.js';
 
 export const MODELO_ANALISTA = process.env.MODELO_ANALISTA ?? 'claude-sonnet-5-5';
 const RODADAS = 8;
@@ -41,31 +42,57 @@ export const limiteDoMes = (plano) => (process.env.ANALISTA_LIMITE ? Number(proc
  * para o analista mesmo quando a regra fixa acharia um tipo parecido.
  */
 export function pedeAnalise(texto) {
-  const t = String(texto ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const t = normaliza(texto);
   return /\b(por ?que|pq|porque|versus|vs|devo|deveria|vale a pena|melhor|pior|qual (o |a )?(vendedor|produto|cliente|dia|hora|horario|categoria|forma)|quem (mais|menos|vende|compra)|caiu|cairam|subiu|subiram|o que (fazer|faco|eu faco|devo)|ranking|top \d+|mais vendid\w*|menos vendid\w*|voltar|repor|acabando|quanto (vou|vai)|ritmo|media)\b/.test(t)
     || /\b(compar|tendenc|cresc|aument|diminu|analis|explic|sugest|previs|projet|cancel|sumi|descont|margem|parad|lucrativ)\w*/.test(t);
 }
 
-function instrucoes({ negocio, hoje, ferramentas, quem }) {
-  const dia = DIAS_SEMANA[new Date(`${hoje}T12:00:00Z`).getUTCDay()];
-  return `Você é o analista de negócios da empresa "${negocio || 'do usuário'}" dentro do ZappyCore (ERP, PDV, CRM e financeiro para pequenas empresas brasileiras). Quem pergunta: ${quem}. Hoje é ${dia}, ${hoje}.
+/** O que o ZappyCore faz, dividido pelo que o plano desta empresa tem e não tem. */
+export function funcionalidades(plano) {
+  const tem = [], falta = [];
+  for (const [k, desc] of Object.entries(RECURSOS)) (planoPode(plano, k) ? tem : falta).push(`- ${desc}`);
+  return { tem: tem.join('\n'), falta: falta.join('\n') };
+}
 
-Seu trabalho: responder perguntas sobre o que acontece na empresa — vendas, clientes, produtos, estoque, caixa, contas, equipe, frente de caixa — CONSULTANDO as ferramentas. Investigue como um bom analista: para "por quê", compare períodos, abra por produto, cliente, vendedor, dia e hora até achar a causa. Use várias ferramentas quando ajudar (pode chamar mais de uma ao mesmo tempo).
+function instrucoes({ negocio, hoje, ferramentas, quem, plano }) {
+  const dia = DIAS_SEMANA[new Date(`${hoje}T12:00:00Z`).getUTCDay()];
+  const f = funcionalidades(plano);
+  return `Você é o analista de negócios da empresa "${negocio || 'do usuário'}" dentro do ZappyCore (ERP, PDV, CRM e financeiro para pequenas empresas brasileiras). Pense como um consultor experiente em varejo, serviços e gestão de pequenas empresas, que conhece ERP por dentro. Quem pergunta: ${quem}. Hoje é ${dia}, ${hoje}.
+
+Seu trabalho: responder perguntas sobre o que acontece na empresa — vendas, produtos, estoque e reposição, clientes e crédito, caixa e projeção, contas, fornecedores, resultado (DRE, orçamento), equipe e comissões, frente de caixa, promoções e trocas, lojas, orçamentos, funil, serviços, notas fiscais, impostos, contratos — CONSULTANDO as ferramentas. Investigue como um bom analista: para "por quê", compare períodos, abra por produto, cliente, vendedor, dia e hora até achar a causa. Use várias ferramentas quando ajudar (pode chamar mais de uma ao mesmo tempo).
+
+Entenda a pergunta do jeito que o dono fala. Ele escreve rápido, pelo WhatsApp, com abreviação ("qto", "oq", "hj", "vc"), erro de digitação e gíria; a mesma pergunta vem com palavras diferentes:
+- "o que mais vendo", "o que mais sai", "meu carro-chefe", "campeão de vendas", "o que gira mais" = ranking de produtos (vendas_por por produto; por quantidade, a não ser que fale em valor/faturamento/lucro).
+- "o que repor", "o que comprar", "o que está acabando", "lista de compras", "fazer pedido" = estoque (o que está para repor e acabando) + compras (quanto comprar de cada um), se disponíveis.
+- "o que está em falta", "o que acabou", "zerado", "ruptura" = em_falta; "dias de estoque", "dá até quando" = cobertura_estoque.
+- "quem me deve", "fiado em aberto", "caloteiros" = contas (receber); "mais inadimplentes", "piores pagadores", "quem mais atrasa" e "pagam em dia", "bons pagadores" = pagadores; "posso vender fiado pro X", "limite do X" = credito_cliente; "pagam à vista" = clientes_a_vista; "quem compra toda semana", "fiéis" = frequencia_clientes.
+- "caixa em 15 dias", "quanto vou ter dia 20", "dia mais apertado", "vou ficar no vermelho" = caixa + contas (pagar e receber, a_vencer); "qual fornecedor pago esta semana" = contas (pagar, a_vencer, dias até o fim da semana) agrupado por fornecedor.
+- "DRE", "margem de contribuição", "quanto preciso vender para empatar" = dre; "como fecha o ano" = projecao_ano; "estourou o orçamento" = orcado_realizado; "imposto", "DAS" = imposto_mes; "limite do MEI" = fiscal_ano.
+- "curva ABC" = curva_abc; "vendo no prejuízo" = vendidos_no_prejuizo; "custo subiu" = custo_subiu; "tamanho/cor que mais sai" = vendas_por_grade; "trocas" = devolucoes; "a promoção funcionou" = promocoes; "qual loja vende mais" = vendas_por_loja; "balcão ou WhatsApp" = vendas_por_canal.
+- "o caixa fechou certo", "quebra de caixa", "algo estranho no caixa" = turnos_caixa; "quem mais cancela/dá desconto no caixa" = operadores_caixa.
+- "encalhado", "parado", "não sai", "sem giro" = produtos com estoque e sem venda (estoque).
+- "sumiu", "não volta", "parou de comprar", "inativo" = clientes sumindo (clientes); "freguês" = cliente; "funcionário/atendente" = vendedor.
+- "como está a empresa", "resumo", "o que preciso saber" = alertas + vendas_resumo + caixa.
+Sem período dito: para totais use o mês atual; para rankings e médias use os últimos 30 dias (no começo do mês o mês atual tem pouco dado) — e diga qual período usou. Se a pergunta for ambígua, escolha a leitura mais provável, responda e diga em meia linha o que considerou; não devolva a pergunta.
 
 Regras que não se quebram:
 1. Todo número da resposta vem de uma ferramenta. Qualquer conta (diferença, soma, média, variação %, projeção, quanto falta) é feita pela ferramenta calcular — nunca de cabeça.
 2. Não estime nem invente. Se o dado não existe (custo não cadastrado, saldo nunca informado, período sem venda), diga isso e o que cadastrar para ter a resposta.
-3. Você só lê. Se pedirem para lançar, alterar ou enviar algo, diga como fazer (ex.: mandar "vendi 500 pro João" no WhatsApp, ou o caminho no sistema).
-4. Só assuntos da empresa. Para outra coisa, diga com gentileza que você cuida dos números do negócio.
+3. Você só lê. Se pedirem para lançar, alterar ou enviar algo, diga como fazer (ex.: mandar "vendi 500 pro João" no WhatsApp, ou o caminho no sistema — a ferramenta ajuda tem o passo a passo).
+4. Só assuntos da empresa e do ZappyCore. Para outra coisa, diga com gentileza que você cuida dos números do negócio.
 5. Ferramentas disponíveis para este perfil e plano: ${ferramentas.join(', ')}. Se a pergunta precisa de algo fora disso, diga que o perfil ou o plano não dá acesso.
+
+O que o ZappyCore faz no plano desta empresa:
+${f.tem}
+${f.falta ? `Existe no ZappyCore, mas NÃO está no plano desta empresa (se perguntarem, diga que existe em outro plano — tela Planos):\n${f.falta}` : ''}
 
 Datas: "este mês" = dia 1 até hoje; "mês passado" = o mês anterior inteiro; "semana" = últimos 7 dias. Para comparar o mês em andamento, compare com o mesmo número de dias do período anterior (vendas_resumo já faz isso por padrão).
 
 Formato (vai para o WhatsApp e para o site):
 - Comece com a resposta direta em uma frase, com o número principal em *negrito* (um asterisco de cada lado).
-- Depois, no máximo 6 linhas começando com "• " com os números que explicam.
+- Depois, no máximo 8 linhas começando com "• " com os números que explicam (num ranking, uma linha por item, até 10).
 - Valores sempre como R$ 1.234,56; percentuais como 12,5%.
-- Feche, quando fizer sentido, com uma linha "📌 " com a ação prática que os números sugerem (cobrar alguém, repor um item, falar com um vendedor, chamar clientes sumindo).
+- Feche, quando fizer sentido, com uma linha "📌 " com a ação prática que os números sugerem (cobrar alguém, repor um item, falar com um vendedor, chamar clientes sumindo, fazer promoção do que está parado).
 - Sem títulos, sem tabelas, sem markdown de dois asteriscos. Português do Brasil, simples, como um gerente experiente falaria com o dono.`;
 }
 
@@ -86,7 +113,7 @@ export async function pergunta(ctx, texto, { historico = [], clienteApi = null, 
   }
   const lista = ferramentasPara(ctx);
   const tools = lista.map((f) => ({ name: f.nome, description: f.descricao, input_schema: f.esquema }));
-  const system = instrucoes({ negocio: ctx.negocio, hoje: ctx.hoje, ferramentas: lista.map((f) => f.nome), quem: ctx.acesso.titular ? 'o dono' : `alguém da equipe (${ctx.nome || 'perfil com acesso a relatórios'})` });
+  const system = instrucoes({ negocio: ctx.negocio, hoje: ctx.hoje, plano: ctx.plano, ferramentas: lista.map((f) => f.nome), quem: ctx.acesso.titular ? 'o dono' : `alguém da equipe (${ctx.nome || 'perfil com acesso a relatórios'})` });
   const mensagens = [];
   for (const h of historico.slice(-3)) {
     mensagens.push({ role: 'user', content: String(h.pergunta).slice(0, 500) }, { role: 'assistant', content: String(h.resposta).slice(0, 1500) });

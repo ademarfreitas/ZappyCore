@@ -202,6 +202,35 @@ passado?"). Cota mensal por plano (`limites.perguntas`; `ANALISTA_LIMITE` troca)
 contada em `uso_ia.perguntas` com os tokens. Sem `ANTHROPIC_API_KEY`, tudo
 segue nas respostas por regra.
 
+As ferramentas cobrem o sistema inteiro: além das de cima, reposição e pedidos
+de compra, comissões e metas, orçamentos, funil, notas fiscais, contratos,
+fornecedores, estoque entre lojas e a central de ajuda ("como faço…?"). O
+prompt diz ao modelo o que o plano da empresa tem e o que não tem.
+
+**Sem chave de IA** (ou cota cheia), o "Pergunte" continua entendendo do jeito
+que o dono fala: `src/perguntas-gestao.js` normaliza a frase (abreviação de
+WhatsApp, erro de digitação nas palavras-chave) e reconhece CONCEITOS — "o que
+mais vendo", "o que mais sai", "meu carro-chefe" e "top 5 itens" são a mesma
+pergunta. As respostas (`src/respostas-gestao.js`) usam as mesmas consultas do
+analista: ranking de produtos e categorias, o que repor (com quanto comprar),
+parados, valor do estoque, ficha de um produto ou cliente, vendedores, formas
+de pagamento, dia e hora, ticket, comparativo, descontos, margem, clientes
+sumindo/novos, aniversariantes, cashback, comissões e metas, maquininha, PDV,
+orçamentos, funil, tarefas, notas, contratos, pedidos de compra e um resumo da
+empresa. O "não entendi" mostra exemplos do assunto da frase.
+
+O catálogo completo (`src/perguntas-catalogo.js` + `src/respostas-catalogo.js`,
+dados em `src/analista/consultas-catalogo.js`, que também viram ferramentas da
+IA) cobre o resto do sistema: produtos em falta, dias de cobertura, curva ABC,
+vendidos no prejuízo, custo que subiu, grade (tamanho/cor), trocas, promoções,
+lojas e canais, crédito de um cliente, quem paga à vista, quem paga em dia,
+ranking de inadimplentes, frequência, campanhas, contas atrasadas e fixas,
+aprovações, conciliação, DRE, ponto de equilíbrio, orçado x realizado, projeção
+do ano, turnos e anomalias do caixa, operadores, serviços, limite do MEI e
+impostos. Também entende prazo ("quem me deve há mais de 30 dias", "como estará
+meu caixa em 15 dias", "qual fornecedor pago nesta semana").
+`testes/perguntas-catalogo.test.mjs` traz as frases de cada intenção.
+
 ## Diário, desfazer e "Pergunte à sua empresa"
 
 Arquitetura e próximas etapas: [ARQUITETURA.md](ARQUITETURA.md).
