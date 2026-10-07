@@ -115,6 +115,26 @@ export async function relClientes(casaId, hoje, codigo = 'mes') {
 
 // ----------------------------------------------------------------- vendas
 
+const FORMA_VENDA = { dinheiro: 'dinheiro', pix: 'Pix', debito: 'débito', credito: 'crédito', caderneta: 'caderneta',
+  vale: 'vale-troca', prazo: 'a prazo', parcelado: 'parcelado', misto: 'dividido', vista: 'à vista' };
+
+/**
+ * Como a venda foi paga. Vale o que o caixa (PDV) ou a venda guardou; só sem
+ * isso, o jeito que o dinheiro entrou. "Tem cliente" não quer dizer "a prazo":
+ * o Pix de um cliente cadastrado é à vista, e o cartão no balcão sem cliente
+ * não é dinheiro na mão.
+ */
+export function formaDaVenda({ pagamentos = [], formaPagamento = null, parcelas = 0, aVista = null }) {
+  if (new Set(pagamentos.map((p) => p.forma)).size > 1) return 'dividido';
+  const f = pagamentos[0]?.forma ?? formaPagamento;
+  const vezes = Math.max(Number(pagamentos[0]?.parcelas) || 1, parcelas);
+  if (f === 'credito' && vezes > 1) return `crédito ${vezes}x`;
+  if ((f === 'parcelado' || f === 'prazo' || f === 'caderneta') && vezes > 1) return `${vezes}x`;
+  if (FORMA_VENDA[f]) return FORMA_VENDA[f];
+  if (parcelas > 1) return `${parcelas}x`;
+  return aVista === false ? 'a prazo' : 'à vista';
+}
+
 /** `filtro.vendedorId`: só as vendas dele (o perfil Vendedor vê só as próprias). */
 export async function relVendas(casaId, hoje, codigo = 'mes', { vendedorId = null } = {}) {
   const p = periodoDe(codigo, hoje);
@@ -128,7 +148,16 @@ export async function relVendas(casaId, hoje, codigo = 'mes', { vendedorId = nul
                  FROM venda_item vi WHERE vi.venda_id = v.id) AS itens,
               (SELECT COUNT(*) FROM movimento m WHERE m.venda_id = v.id AND m.tipo = 'entrada') AS parcelas,
               (SELECT COALESCE(SUM(m.valor_baixado), 0) FROM movimento m
-                WHERE m.venda_id = v.id AND m.tipo = 'entrada') AS recebido
+                WHERE m.venda_id = v.id AND m.tipo = 'entrada') AS recebido,
+              -- entrou tudo no dia da venda (ou antes): foi à vista, tenha cliente ou não
+              (SELECT bool_and(m.situacao = 'baixado' AND m.baixado_em <= v.data) FROM movimento m
+                WHERE m.venda_id = v.id AND m.tipo = 'entrada' AND m.cancelado_em IS NULL) AS a_vista,
+              -- o que a operadora do cartão ainda vai depositar (baixa sozinho no dia)
+              (SELECT COALESCE(SUM(m.valor - m.valor_baixado), 0) FROM movimento m
+                WHERE m.venda_id = v.id AND m.tipo = 'entrada' AND m.auto_liquida AND m.situacao = 'pendente' AND m.cancelado_em IS NULL) AS no_cartao,
+              v.forma_pagamento,
+              (SELECT json_agg(json_build_object('forma', p.forma, 'parcelas', p.parcelas, 'valor', p.valor))
+                 FROM venda_pagamento p WHERE p.venda_id = v.id) AS pagamentos
          FROM venda v LEFT JOIN cliente cl ON cl.id = v.cliente_id
          LEFT JOIN funcionario fu ON fu.id = v.vendedor_id
         WHERE v.casa_id = $1 AND v.status = 'confirmada' AND v.data BETWEEN $2 AND $3
@@ -148,12 +177,18 @@ export async function relVendas(casaId, hoje, codigo = 'mes', { vendedorId = nul
   ]);
 
   const linhas = vendas.rows.map((v) => {
-    const total = n(v.total), recebido = n(v.recebido), parcelas = Number(v.parcelas);
+    const pagamentos = v.pagamentos ?? [];
+    // vale-troca quita a venda sem dinheiro novo: a devolução que gerou o vale também não tirou dinheiro do caixa
+    const vale = cent(pagamentos.filter((p) => p.forma === 'vale').reduce((s, p) => s + n(p.valor), 0));
+    const total = n(v.total), recebido = cent(n(v.recebido) + vale), parcelas = Number(v.parcelas);
+    const falta = cent(Math.max(0, total - recebido));
     return {
-      id: v.id, numero: v.numero, data: v.data, cliente: v.cliente, vendedor: v.vendedor ?? null, itens: v.itens, total, recebido,
-      falta: cent(Math.max(0, total - recebido)),
-      forma: !v.cliente ? 'à vista' : parcelas > 1 ? `${parcelas}x` : 'a prazo',
-      situacao: recebido >= total ? 'recebida' : recebido > 0 ? 'parcial' : 'em aberto',
+      id: v.id, numero: v.numero, data: v.data, cliente: v.cliente, vendedor: v.vendedor ?? null, itens: v.itens, total, recebido, falta,
+      forma: formaDaVenda({ pagamentos, formaPagamento: v.forma_pagamento, parcelas, aVista: v.a_vista }),
+      situacao: recebido >= total ? 'recebida'
+        // cartão: a venda está paga, só falta a operadora depositar
+        : falta > 0 && n(v.no_cartao) >= falta - 0.005 ? 'no cartão'
+          : recebido > 0 ? 'parcial' : 'em aberto',
     };
   });
   const faturamento = cent(linhas.reduce((s, v) => s + v.total, 0));

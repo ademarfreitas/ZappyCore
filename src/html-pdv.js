@@ -1116,9 +1116,9 @@ export function paginaRelatorioPdv({ dono, plano, nonce, r }) {
     ${kpi('Margem (venda − custo)', reais(r.vendas.margem))}
     ${kpi('Descontos', reais(r.vendas.descontos), r.vendas.aprovados ? `${r.vendas.aprovados} com o gerente` : '')}
     ${kpi('Taxas da maquininha', reais(r.taxas), 'estimadas pelas taxas configuradas')}
-    ${kpi('A receber da maquininha', reais(r.maquininha.aReceber), r.maquininha.proximo ? `próximo depósito ${dataBr(r.maquininha.proximo)}` : 'nada pendente')}
-    ${kpi('Vales-troca em aberto', reais(r.vales.saldo), `${r.vales.n} vale(s)`)}
-    ${kpi('Diferenças de caixa', reais(r.caixas.saldoDiferencas), `${r.caixas.comDiferenca.length} de ${r.caixas.fechados} caixas`)}
+    ${kpi('A receber da maquininha', reais(r.maquininha.aReceber), r.maquininha.proximo ? `hoje, de todas as vendas no cartão (não só deste período) · próximo depósito ${dataBr(r.maquininha.proximo)}` : 'nada pendente')}
+    ${kpi('Vales-troca em aberto', reais(r.vales.saldo), `hoje, de todos os períodos · ${r.vales.n} vale(s)`)}
+    ${kpi('Diferenças de caixa', reais(r.caixas.saldoDiferencas), `${r.caixas.comDiferenca.length} de ${r.caixas.fechados} caixas fechados no período${r.caixas.saldoDiferencas < 0 ? ' · a falta já saiu do financeiro' : ''}`)}
   </div>
   <div class="duas" style="margin-top:16px">
     <section class="cx"><h2>Por forma de pagamento</h2><table class="rel" style="margin-top:8px"><thead><tr><th>Forma</th><th class="d">Vezes</th><th class="d">Valor</th><th class="d">Taxa</th></tr></thead>

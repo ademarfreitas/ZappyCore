@@ -48,7 +48,7 @@ export function textoVendas(r) {
     lista(r.linhas, (v) => {
       const quem = v.cliente ?? 'balcão';
       const oque = v.itens ? ` · ${v.itens}` : '';
-      const sit = v.situacao === 'recebida' ? '✓' : v.situacao === 'parcial' ? `falta ${reais(v.falta)}` : 'em aberto';
+      const sit = v.situacao === 'recebida' ? '✓' : v.situacao === 'parcial' ? `falta ${reais(v.falta)}` : v.situacao === 'no cartão' ? 'no cartão' : 'em aberto';
       return `#${v.numero} ${ddmm(v.data)} · ${quem}${oque} · *${reais(v.total)}* · ${v.forma} · ${sit}`;
     }),
   ];
