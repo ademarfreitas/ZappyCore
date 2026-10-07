@@ -239,7 +239,7 @@ async function contasEmAberto(casaId, hoje, tipo) {
   const r = await consulta(
     `SELECT m.id, m.cliente_id, m.data_caixa::text AS vencimento, m.valor, m.valor_baixado,
             (m.valor - m.valor_baixado) AS aberto, m.parcela_n, m.parcela_total, m.categoria,
-            m.descricao_cifrada, m.descricao_chave,
+            m.descricao_cifrada, m.descricao_chave, m.auto_liquida,
             v.numero AS venda, cl.nome AS cliente, f.nome AS fornecedor,
             (m.data_caixa - $3::date) AS dias
        FROM movimento m
@@ -258,7 +258,9 @@ async function contasEmAberto(casaId, hoje, tipo) {
       vencimento: x.vencimento,
       valor: n(x.valor), pago: n(x.valor_baixado), aberto: n(x.aberto),
       parcela: x.parcela_total ? `${x.parcela_n}/${x.parcela_total}` : null,
-      venda: x.venda, cliente: x.cliente, fornecedor: x.fornecedor,
+      venda: x.venda, fornecedor: x.fornecedor,
+      // parcela do cartão: quem deve é a operadora (o depósito cai sozinho no dia)
+      cliente: x.cliente ?? (x.auto_liquida ? 'Maquininha (cartão)' : null),
       categoria: CATEGORIA[x.categoria] ?? x.categoria,
       descricao: x.descricao_cifrada ? decifra(x.descricao_cifrada, x.descricao_chave) : null,
       diasAteVencer: dias, diasAtraso: Math.max(0, -dias),

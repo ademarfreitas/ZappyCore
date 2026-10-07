@@ -267,10 +267,12 @@ export async function vendePdv(casaId, p, ctx) {
 
       // cada forma de pagamento na sua conta
       const contas = await contasPdv(c, casaId);
+      // o recebível do cartão é dívida da OPERADORA, não do cliente: sem cliente_id ele não
+      // entra em "quem me deve", no limite de crédito nem dá para "receber" na caderneta
       const entrada = (valor, { situacao = 'baixado', dia = ctx.hoje, carteira, auto = false }) => c.query(
         `INSERT INTO movimento (casa_id, tipo, valor, data_fato, data_caixa, situacao, bolso, categoria, cliente_id, carteira_id, venda_id, valor_baixado, baixado_em, auto_liquida)
          VALUES ($1, 'entrada', $2, $3, $4, $5, 'negocio', 'venda', $6, $7, $8, $9, $10, $11)`,
-        [casaId, valor, ctx.hoje, dia, situacao, clienteId, carteira, venda.id, situacao === 'baixado' ? valor : 0, situacao === 'baixado' ? dia : null, auto]);
+        [casaId, valor, ctx.hoje, dia, situacao, auto ? null : clienteId, carteira, venda.id, situacao === 'baixado' ? valor : 0, situacao === 'baixado' ? dia : null, auto]);
       let taxas = 0;
       for (const x of v.pagamentos) {
         let taxa = 0, liquidaEm = null;

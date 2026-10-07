@@ -108,8 +108,9 @@ try {
     perto(p.fechamento, p.saldoAgora + p.aindaEntra - p.aindaSai));
   confere('os movimentos de hoje são só os baixados hoje',
     p.movimentos.every((l) => l.baixadoEm === HOJE), JSON.stringify(p.movimentos.map((l) => l.baixadoEm)));
-  confere('o que ainda vence hoje está em aberto e vence hoje',
-    p.venceHoje.every((l) => l.aberto > 0 && l.vencimento === HOJE));
+  confere('o que ainda vence hoje está em aberto e vence hoje (ou é conta a pagar já vencida)',
+    p.venceHoje.every((l) => l.aberto > 0 && (l.vencimento === HOJE || (l.tipo === 'saida' && l.vencimento < HOJE))));
+  confere('"fecha o dia com" = saldo de hoje na tabela dia a dia', perto(p.fechamento, fx.diario.linhas[0].saldo), `${p.fechamento} × ${fx.diario.linhas[0].saldo}`);
   confere('entrou hoje bate com os movimentos de entrada',
     perto(p.entrou, p.movimentos.filter((l) => l.tipo === 'entrada').reduce((s, l) => s + l.pago, 0)));
 

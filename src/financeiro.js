@@ -229,6 +229,7 @@ function posicaoDoDia(saldoAgora, movimentosDeHoje, venceHoje, hoje) {
   const saiu = soma(movimentosDeHoje, 'saida', 'pago');
   const aindaEntra = soma(venceHoje, 'entrada', 'aberto');
   const aindaSai = soma(venceHoje, 'saida', 'aberto');
+  const atrasadoSai = soma(venceHoje.filter((x) => x.vencimento < hoje), 'saida', 'aberto');
   return {
     hoje,
     abertura: cent(saldoAgora - entrou + saiu),
@@ -237,6 +238,7 @@ function posicaoDoDia(saldoAgora, movimentosDeHoje, venceHoje, hoje) {
     saldoAgora,
     aindaEntra,
     aindaSai,
+    atrasadoSai,
     fechamento: cent(saldoAgora + aindaEntra - aindaSai),
     movimentos: movimentosDeHoje,
     venceHoje,
@@ -318,11 +320,14 @@ export async function fluxoDeCaixa(casaId, mes, hoje, horizonte = '30') {
         WHERE m.casa_id = $1 AND m.bolso = 'negocio' AND m.cancelado_em IS NULL AND m.tipo <> 'transferencia'
           AND m.baixado_em = $2::date
         ORDER BY m.criado_em`, [casaId, hoje]),
-    // o que ainda vence hoje e continua em aberto
+    // o que ainda vence hoje e continua em aberto — e a conta A PAGAR já vencida,
+    // pela mesma regra da projeção (ela cai no primeiro dia): sem isso o "fecha o
+    // dia com" e a linha de hoje da tabela davam dois números para o mesmo dia
     consulta(
       `SELECT ${LINHA} ${JUNCOES}
         WHERE m.casa_id = $1 AND m.bolso = 'negocio' AND m.cancelado_em IS NULL AND m.tipo <> 'transferencia'
-          AND m.situacao = 'pendente' AND m.valor > m.valor_baixado AND m.data_caixa = $2::date
+          AND m.situacao = 'pendente' AND m.valor > m.valor_baixado
+          AND (m.data_caixa = $2::date OR (m.tipo = 'saida' AND m.data_caixa < $2::date))
         ORDER BY m.tipo DESC, m.valor DESC`, [casaId, hoje]),
     // saída semanal das últimas 12 semanas — a régua do fôlego de caixa
     consulta(
