@@ -34,6 +34,7 @@ export const CATEGORIA = {
   estrutura: 'Aluguel, luz e contas', impostos: 'Impostos e taxas', transporte_neg: 'Transporte e frete',
   marketing: 'Divulgação', prolabore: 'Pró-labore', outros_neg: 'Outros',
   taxas_cartao: 'Taxas de cartão', devolucao: 'Devolução de venda', quebra_caixa: 'Diferença de caixa',
+  reembolso: 'Reembolso de devolução',
 };
 
 // --------------------------------------------------------------- clientes
