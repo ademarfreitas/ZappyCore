@@ -16,6 +16,8 @@ import { randomInt } from 'node:crypto';
 import { consulta, transacao } from '../banco.js';
 import { configPdv, contasPdv, aprovacao } from './config.js';
 import { estornaDaVenda } from '../crm/cashback.js';
+import { mexeNoDeposito } from '../deposito.js';
+import { devolveAosLotes } from '../lote.js';
 
 const cent = (v) => Math.round((Number(v) || 0) * 100) / 100;
 const qtd = (v) => Math.round((Number(v) || 0) * 1000) / 1000;
@@ -121,8 +123,13 @@ export async function devolve(casaId, p, ctx) {
         const up = (await c.query(`UPDATE produto SET estoque = estoque + $3, atualizado_em = now() WHERE id = $1 AND casa_id = $2 AND tipo = 'produto' RETURNING estoque`,
           [l.produto_id, casaId, l.q])).rows[0];
         if (up) {
-          await c.query(`INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, venda_id, motivo) VALUES ($1, $2, 'entrada', $3, $4, $5, $6)`,
-            [casaId, l.produto_id, l.q, up.estoque, venda.id, `devolução nº ${numero}`]);
+          // volta para o depósito de onde saiu, e para os lotes que a venda consumiu
+          const saiu = (await c.query(`SELECT deposito_id FROM estoque_movimento WHERE casa_id = $1 AND venda_id = $2 AND produto_id = $3 AND tipo = 'saida' LIMIT 1`, [casaId, venda.id, l.produto_id])).rows[0];
+          const deposito = saiu?.deposito_id ?? null;
+          const mov = (await c.query(`INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, venda_id, motivo, deposito_id) VALUES ($1, $2, 'entrada', $3, $4, $5, $6, $7) RETURNING id`,
+            [casaId, l.produto_id, l.q, up.estoque, venda.id, `devolução nº ${numero}`, deposito])).rows[0];
+          await mexeNoDeposito(c, casaId, l.produto_id, deposito, l.q);
+          await devolveAosLotes(c, { casaId, produtoId: l.produto_id, vendaId: venda.id, quantidade: l.q, movimentoId: mov.id });
         }
       }
     }

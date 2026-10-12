@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { consulta, transacao } from './banco.js';
 import { cifra, decifra } from './cifra.js';
 import { estornaDaVenda } from './crm/cashback.js';
+import { desfazNosDepositos } from './deposito.js';
 
 export const novaOperacao = () => randomUUID();
 
@@ -137,7 +138,7 @@ export async function desfazOperacao(casaId, id, { doPdv = false } = {}) {
       if (depois.rowCount) return { ok: false, motivo: 'depende', op };
     }
 
-    const estoque = (await c.query('SELECT produto_id, tipo, quantidade FROM estoque_movimento WHERE casa_id = $1 AND operacao_id = $2', [casaId, id])).rows;
+    const estoque = (await c.query('SELECT id, produto_id, tipo, quantidade, deposito_id FROM estoque_movimento WHERE casa_id = $1 AND operacao_id = $2', [casaId, id])).rows;
     if (estoque.some((e) => e.tipo === 'contagem')) return { ok: false, motivo: 'contagem', op };
     // Desfazer uma entrada ("chegaram 20") depois de já ter vendido parte dela
     // deixaria o estoque negativo. Confere TODOS antes de mexer em qualquer um.
@@ -149,6 +150,8 @@ export async function desfazOperacao(casaId, id, { doPdv = false } = {}) {
       await c.query('UPDATE produto SET estoque = estoque - $3::numeric, atualizado_em = now() WHERE id = $1 AND casa_id = $2',
         [e.produto_id, casaId, e.quantidade]);
     }
+    // o depósito do caixa e os lotes que a venda consumiu voltam junto (deposito.js, lote.js)
+    await desfazNosDepositos(c, casaId, estoque);
     await c.query('DELETE FROM estoque_movimento WHERE casa_id = $1 AND operacao_id = $2', [casaId, id]);
 
     const vendas = (await c.query('SELECT id FROM venda WHERE casa_id = $1 AND operacao_id = $2', [casaId, id])).rows.map((x) => x.id);

@@ -31,6 +31,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { consulta } from '../banco.js';
+import { depositosDaCasa } from '../deposito.js';
 import { caixaAberto, abreCaixa, movimentaCaixa, recebeNoCaixa, resumoDoCaixa, fechaCaixa, caixasRecentes, textoDoFechamento } from './caixa.js';
 import { promocoesAtivas, promocoesDaCasa, criaPromocao, encerraPromocao, categoriasDeProduto, TIPOS as TIPOS_PROMO, DIAS as DIAS_PROMO } from './promocoes.js';
 import { vendePdv, catalogoPdv, clientesPdv, vendedoresPdv, cancelaVendaPdv, vendasDoCaixa, vendaParaRecibo, valePorCodigo, orcamentoParaPdv } from './venda.js';
@@ -123,7 +124,9 @@ export function rotasDoPdv(d) {
     if (!sessao) {
       const podeVerTurnos = pode(dono, 'financeiro.ver');
       const recentes = podeVerTurnos ? await caixasRecentes(dono.casaId) : [];
-      return pagina(res, (n) => paginaAbrirCaixa({ dono, plano: dono.plano, form: tokenDoForm(req), nonce: n, recentes, podeVerTurnos, erro: extra.erro ?? null }));
+      // com mais de um depósito, o caixa escolhe de qual ele vende (deposito.js)
+      const depositos = (await depositosDaCasa(dono.casaId)).filter((d) => d.ativo);
+      return pagina(res, (n) => paginaAbrirCaixa({ dono, plano: dono.plano, form: tokenDoForm(req), nonce: n, recentes, podeVerTurnos, erro: extra.erro ?? null, depositos: depositos.length > 1 ? depositos : [] }));
     }
     // o que a maquininha já depositou baixa agora (além do relógio do servidor)
     liquidaRecebiveis(hojeISO(), dono.casaId).catch(() => {});
@@ -296,7 +299,7 @@ export function rotasDoPdv(d) {
       const f = await formulario(req, res);
       if (!f) return true;
       const fundo = f.get('fundo') ? num(f.get('fundo')) : 0;
-      const r = await abreCaixa(dono.casaId, { pessoaId: dono.pessoaId ?? null, operador: (f.get('operador') || dono.nome || 'Caixa').trim(), fundo: Number.isNaN(fundo) ? -1 : fundo });
+      const r = await abreCaixa(dono.casaId, { pessoaId: dono.pessoaId ?? null, operador: (f.get('operador') || dono.nome || 'Caixa').trim(), fundo: Number.isNaN(fundo) ? -1 : fundo, depositoId: f.get('deposito') || null });
       if (r.erro && !r.id) { await inicio(req, res, dono, { erro: r.erro }); return true; }
       vai(res, '/pdv');
       return true;

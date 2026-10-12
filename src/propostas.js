@@ -335,7 +335,7 @@ export async function aprovaProposta(casaId, id, hoje, { nome = null, ip = null,
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
           [venda.id, casaId, i.produto_id, i.descricao, i.quantidade, i.preco_unitario, custo, d]);
         if (i.produto_id && i.produto_tipo === 'produto') {
-          await baixaNaVenda(c, casaId, { produto: i.produto_nome, quantidade: n(i.quantidade), vendaId: venda.id });
+          await baixaNaVenda(c, casaId, { produtoId: i.produto_id, quantidade: n(i.quantidade), vendaId: venda.id });
         }
       }
       await c.query('UPDATE venda SET custo_total = $2 WHERE id = $1', [venda.id, cent(custoTotal)]);
