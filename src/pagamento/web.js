@@ -14,7 +14,7 @@
  * formulário para outro site — e um link comum não é barrado.
  */
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
-import { contrata, cancela, sincroniza, processaAviso, assinaturaDaCasa, pagamentosDaCasa, dadosParaCobrar } from './assinaturas.js';
+import { contrata, cancela, sincroniza, processaAviso, assinaturaDaCasa, pagamentosDaCasa, dadosParaCobrar, pixEmAberto } from './assinaturas.js';
 import { cobrancaLigada } from './asaas.js';
 import { resumoDaIndicacao } from '../indicacao.js';
 import { paginaAssinatura } from '../html-assinatura.js';
@@ -39,12 +39,14 @@ export function rotasDaAssinatura(d) {
       assinaturaDaCasa(dono.casaId), pagamentosDaCasa(dono.casaId), dadosParaCobrar(dono.casaId),
       resumoDaIndicacao(dono.casaId, appUrl).catch(() => null),
     ]);
+    // atrasou: o Pix da cobrança vencida na própria tela (provedor fora do ar não derruba a página)
+    const pix = dono.plano?.emAtraso || assinatura?.status === 'atrasada' ? await pixEmAberto(dono.casaId).catch(() => null) : null;
     const n = randomBytes(16).toString('base64');
     html(res, paginaAssinatura({
       dono, plano: dono.plano, assinatura, pagamentos, indica, form: tokenDoForm(req), nonce: n,
       pedido: extra.pedido ?? url.searchParams.get('plano'), cicloPedido: extra.ciclo ?? url.searchParams.get('ciclo'),
       aviso: url.searchParams.get('feito'), erro: extra.erro ?? null,
-      precisaDocumento: !dados?.documento, ligada: cobrancaLigada(), contato: contato(),
+      precisaDocumento: !dados?.documento, ligada: cobrancaLigada(), contato: contato(), pix,
     }), cabecalhosSeguros(n));
   }
 

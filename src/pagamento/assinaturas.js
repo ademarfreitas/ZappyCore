@@ -187,6 +187,29 @@ async function gravaPagamento(c, casaId, p, { plano, ciclo }) {
       iso(p.dueDate), iso(p.clientPaymentDate ?? p.paymentDate ?? p.confirmedDate), p.invoiceUrl ?? null]);
 }
 
+/**
+ * O Pix da cobrança em aberto da assinatura (a vencida primeiro), para o aviso
+ * do atraso: { id, valor, vencimento, link, copiaECola }. O copia e cola é
+ * lido no provedor uma vez e guardado no pagamento — a tela não espera o Asaas
+ * a cada visita. Sem cobrança em aberto (ou o provedor fora do ar), devolve o
+ * que tiver: o link da fatura sempre serve.
+ */
+export async function pixEmAberto(casaId) {
+  const p = (await consulta(
+    `SELECT p.id, p.valor::float AS valor, p.vencimento::text, p.link, p.pix_copia_cola
+       FROM pagamento p JOIN assinatura a ON a.casa_id = p.casa_id AND a.status <> 'cancelada'
+      WHERE p.casa_id = $1 AND p.status IN ('OVERDUE', 'PENDING') AND p.aplicado_em IS NULL
+      ORDER BY (p.status = 'OVERDUE') DESC, p.vencimento NULLS LAST LIMIT 1`, [casaId])).rows[0];
+  if (!p) return null;
+  let copia = p.pix_copia_cola;
+  if (!copia && asaas.cobrancaLigada()) {
+    const q = await asaas.pixDaCobranca(p.id).catch(() => null);
+    copia = typeof q?.payload === 'string' && q.payload.length <= 600 ? q.payload : null;
+    if (copia) await consulta('UPDATE pagamento SET pix_copia_cola = $2 WHERE id = $1', [p.id, copia]);
+  }
+  return { id: p.id, valor: p.valor, vencimento: p.vencimento, link: p.link, copiaECola: copia };
+}
+
 /** Cancelar: as próximas cobranças somem; o que foi pago vale até o fim do período. */
 export async function cancela(casaId) {
   return comTrava(`assinatura:${casaId}`, async () => {
