@@ -12,7 +12,7 @@
  * "multiempresa" (servidor.js). Permissões: perfis.js.
  */
 import { randomBytes } from 'node:crypto';
-import { validaGrade, criaGrade, gradesDaCasa, gradeComMatriz, entradaNaGrade, precoDaGrade, adicionaValor, codigosDaGrade } from './grade.js';
+import { validaGrade, criaGrade, gradesDaCasa, gradeComMatriz, entradaNaGrade, precoDaGrade, adicionaValor, codigosDaGrade, editaVariacao } from './grade.js';
 import { lojasDoGrupo, estoqueDasLojas, validaTransferencia, enviaTransferencia, transferenciasDaLoja, transferencia, recebeTransferencia, cancelaTransferencia } from './transferencia.js';
 import { audita } from './auditoria.js';
 import { paginaGrades, paginaGrade, paginaLojas, paginaTransferencia } from './html-gestao2.js';
@@ -71,6 +71,10 @@ export function rotasDeEstoque(d) {
       } else if (acao === 'valor') {
         r = await adicionaValor(dono.casaId, id, f.get('eixo'), f.get('valor'));
         if (r.ok) r.aviso = `${r.criadas} ${r.criadas === 1 ? 'variação nova' : 'variações novas'}.`;
+      } else if (acao === 'variacao') {
+        // o que é só da variação: SKU, código de barras e preço próprio
+        r = await editaVariacao(dono.casaId, id, f.get('produto'), { sku: f.get('sku'), codigo: f.get('codigo'), preco: f.get('preco') });
+        if (r.ok) r.aviso = `${r.nome} atualizada.`;
       } else if (acao === 'codigos') {
         r = await codigosDaGrade(dono.casaId, id);
         if (r.ok) r.aviso = r.gerados ? `${r.gerados} códigos de barras gerados.` : 'Todas as variações já têm código.';
