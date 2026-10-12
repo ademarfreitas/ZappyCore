@@ -54,7 +54,10 @@ export function validaVendaPdv(p) {
   if (limpos.some((i) => !(i.preco >= 0) || i.preco > 10000000)) erros.push('Preço inválido em algum item.');
   if (limpos.some((i) => !i.produtoId && !i.descricao)) erros.push('Item avulso precisa de descrição.');
   if (limpos.some((i) => !(i.desconto >= 0) || !(i.promo >= 0) || cent(i.desconto + i.promo) > cent(i.quantidade * i.preco))) erros.push('Desconto de item maior que o item.');
-  const bruto = cent(limpos.reduce((s, i) => s + i.quantidade * i.preco, 0));
+  // cada linha arredondada antes de somar: é assim que a nota e o cupom somam
+  // (0,333 kg × 29,90 = 9,96 na linha). Somar sem arredondar e arredondar no
+  // fim deixava o total 1 centavo diferente da soma das linhas.
+  const bruto = cent(limpos.reduce((s, i) => s + cent(i.quantidade * i.preco), 0));
   const promo = cent(limpos.reduce((s, i) => s + i.promo, 0));
   const descItens = cent(limpos.reduce((s, i) => s + i.desconto + i.promo, 0));
   const descontoTotal = cent(p?.desconto ?? 0);

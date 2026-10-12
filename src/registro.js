@@ -177,16 +177,25 @@ async function registraVendaNaTransacao(casaId, r, hoje) {
       if (total < soma) await c.query('UPDATE venda SET desconto = $2 WHERE id = $1', [venda.id, cent(soma - total)]);
       await c.query('UPDATE venda SET custo_total = $2 WHERE id = $1', [venda.id, cent(custoTotal)]);
     } else {
+      // A linha tem que fechar com o total: 3 itens por 10 dava 3,33 × 3 = 9,99.
+      // O preço arredonda para cima e a sobra vira desconto da linha — junto com
+      // o desconto dito ("vendi 100 menos 10 de desconto").
+      const qtd = r.quantidade ?? 1;
+      const descontoDito = r.desconto > 0 ? cent(r.desconto) : 0;
+      const bruto = cent(total + descontoDito);
+      let preco = r.quantidade ? cent(r.precoUnitario ?? bruto / qtd) : bruto;
+      if (r.quantidade && r.precoUnitario == null && cent(qtd * preco) < bruto) preco = Math.ceil((bruto / qtd) * 100 - 1e-6) / 100;
+      const descontoLinha = Math.max(0, cent(cent(qtd * preco) - total));
       const { rows: [item] } = await c.query(
-        `INSERT INTO venda_item (venda_id, casa_id, descricao, quantidade, preco_unitario)
-         VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+        `INSERT INTO venda_item (venda_id, casa_id, descricao, quantidade, preco_unitario, desconto)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
         [
           venda.id, casaId,
           r.aReceber || r.atraso ? `Conta a receber${r.referencia ? `: ${r.referencia}` : ''}` : (r.produto ?? 'Venda'),
-          r.quantidade ?? 1,
-          r.quantidade ? cent(r.precoUnitario ?? total / r.quantidade) : total,
+          qtd, preco, descontoLinha,
         ],
       );
+      if (descontoDito) await c.query('UPDATE venda SET desconto = $2 WHERE id = $1', [venda.id, descontoDito]);
 
       // Produto cadastrado: baixa o estoque e grava o custo do cadastro no item.
       // É isso que faz "o que vale mais a pena vender" ter margem de verdade.
@@ -687,7 +696,10 @@ export async function registraAtraso(casaId, r, hoje) {
       venc = `${ano}-${String(mes).padStart(2, '0')}-${String(Math.min(dia, ultimo)).padStart(2, '0')}`;
     }
     const novos = [];
-    const x = await registraVenda(casaId, { valor: r.valor, cliente: r.cliente, vencimentoEm: venc, parcelas: 1, atraso: true, referencia: r.referencia ?? null, operacaoId: r.operacaoId, novos }, venc);
+    // A data do registro é HOJE e o vencimento é o dia dito. Gravar com a data do
+    // vencimento jogava a venda no mês passado ("venciam dia 20" dito em 05/10
+    // virava venda de 20/09) e mudava o faturamento de um mês já fechado.
+    const x = await registraVenda(casaId, { valor: r.valor, cliente: r.cliente, vencimentoEm: venc, parcelas: 1, atraso: true, referencia: r.referencia ?? null, operacaoId: r.operacaoId, novos }, hoje);
     // não gravou (cliente ambíguo, crédito travado, sem estoque): não dizer "anotei"
     if (x?.ambiguo || x?.semCredito || x?.semEstoque) return { ...x, cliente: r.cliente, registrou: false, valor: r.valor ?? null };
     criados = novos;

@@ -104,13 +104,36 @@ const NAO_E_PRODUTO = new Set([
   'de', 'do', 'da', 'dos', 'das', 'ao', 'aos', 'cada', 'ate',
 ]);
 
-/** Quantidade inteira no começo da frase: "vendi 5 camisetas". */
+// Quantidade quebrada só com unidade de medida: "1,5 kg", "1/2 kg", "0,5 l".
+// Sem unidade, "49,90 camiseta" é preço — antes virava 90 camisetas.
+const UNIDADE_FRACIONADA = new Set(['kg', 'kgs', 'g', 'gr', 'grama', 'gramas', 'quilo', 'quilos', 'kilo', 'kilos', 'l', 'lt', 'litro', 'litros',
+  'ml', 'm', 'metro', 'metros', 'cm', 'm2', 'duzia', 'duzias', 'hora', 'horas', 'h']);
+
+/**
+ * Quantidade no começo da frase: "vendi 5 camisetas", "vendi 1,5 kg de carne",
+ * "vendi 1/2 kg de queijo", "chegaram 1.000 parafusos".
+ * Antes só lia inteiro, e pela metade: "1/2 kg" virava 2 kg (e a data 01/02),
+ * "1,5 kg" virava 5 kg e "1.000 parafusos" virava 0.
+ */
 export function achaQuantidade(texto) {
   const t = semAcento(String(texto ?? '').toLowerCase());
-  const m = t.match(/\b(\d{1,6})\s+([a-z]{2,})/);
+  const m = t.match(/(?<![\d.,/])(\d{1,3}(?:\.\d{3})+|\d{1,6}(?:,\d{1,3}|\.\d{1,2})?|\d{1,2}\/\d{1,2})\s+([a-z]{2,}\d?|[glmh](?=[\s.,!?]|$))/);
   if (!m) return null;
   if (NAO_E_PRODUTO.has(m[2])) return null;
-  return { quantidade: Number(m[1]), indice: m.index };
+  const cru = m[1];
+  let quantidade;
+  if (cru.includes('/')) {
+    const [a, b] = cru.split('/').map(Number);
+    if (!b || a >= b) return null;              // "15/10" é data, não fração
+    quantidade = a / b;
+  } else if (/^\d{1,3}(?:\.\d{3})+$/.test(cru)) {
+    quantidade = Number(cru.replace(/\./g, ''));
+  } else {
+    quantidade = Number(cru.replace(',', '.'));
+  }
+  if (!Number.isInteger(quantidade) && !UNIDADE_FRACIONADA.has(m[2])) return null;
+  if (!(quantidade > 0)) return null;
+  return { quantidade: Math.round(quantidade * 1000) / 1000, indice: m.index, bruto: cru };
 }
 
 export const MAX_PARCELAS = 36;
