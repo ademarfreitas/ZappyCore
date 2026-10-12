@@ -145,10 +145,83 @@ export async function cadastraProduto(casaId, { nome, preco = null, custo = null
   return fora ? faz(fora) : transacao(faz);
 }
 
+// ------------------------------------------------- custo médio e kardex
+
+/**
+ * CUSTO MÉDIO PONDERADO MÓVEL, com 4 casas (a arruela de R$ 0,015 não vira
+ * R$ 0,02). Pura. A entrada com custo mistura o que já havia com o que chegou:
+ *
+ *   (saldo × custo médio + quantidade × custo da entrada) ÷ (saldo + quantidade)
+ *
+ * Saldo zerado ou negativo não pesa (não há mercadoria com aquele custo): o
+ * custo passa a ser o da entrada. Entrada sem custo (devolução de cliente,
+ * "chegaram 20" sem preço) e saída não mudam o custo médio — saem e voltam
+ * pelo custo médio vigente.
+ */
+export const custo4 = (v) => Math.round((Number(v) || 0) * 10000) / 10000;
+export function custoMedioDepois({ saldo, custo }, quantidade, custoUnitario) {
+  if (!(Number(quantidade) > 0) || custoUnitario === null || custoUnitario === undefined || !(Number(custoUnitario) >= 0)) return custo4(custo);
+  const base = Math.max(0, Number(saldo) || 0);
+  if (base <= 0.0005) return custo4(custoUnitario);
+  return custo4((base * Number(custo) + Number(quantidade) * Number(custoUnitario)) / (base + Number(quantidade)));
+}
+
+/**
+ * O ÚNICO lugar que mexe no saldo e no custo de um produto: trava a linha,
+ * calcula o custo médio, grava o produto e a linha do kardex (custo da
+ * unidade, custo médio antes e depois). Dentro da transação de quem chama.
+ *
+ * `quantidade`: positiva entra, negativa sai; com `absoluto` (contagem), é o
+ * saldo conferido. `custoUnitario`: só na entrada com custo (compra, nota,
+ * transferência recebida); sem ele, entra e sai pelo custo médio.
+ * Devolve null se o produto não é desta empresa.
+ */
+export async function movimentaEstoque(c, casaId, produtoId, { tipo, quantidade, custoUnitario = null, motivo = null, vendaId = null, notaCompraId = null, absoluto = false }) {
+  const p = (await c.query('SELECT estoque::float AS estoque, custo::float AS custo FROM produto WHERE id = $1 AND casa_id = $2 FOR UPDATE', [produtoId, casaId])).rows[0];
+  if (!p) return null;
+  const q = qtd3(quantidade);
+  const delta = absoluto ? qtd3(q - p.estoque) : q;
+  const comCusto = delta > 0 && custoUnitario !== null && custoUnitario !== undefined && Number(custoUnitario) >= 0;
+  const medio = comCusto ? custoMedioDepois({ saldo: p.estoque, custo: p.custo }, delta, custoUnitario) : custo4(p.custo);
+  const unitario = comCusto ? custo4(custoUnitario) : custo4(p.custo);
+  const up = (await c.query(
+    `UPDATE produto SET estoque = ${absoluto ? '$2::numeric' : 'estoque + $2::numeric'}, custo = $3, atualizado_em = now()
+      WHERE id = $1 RETURNING estoque::float AS estoque`, [produtoId, q, medio])).rows[0];
+  const mov = (await c.query(
+    `INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, venda_id, motivo, nota_compra_id, custo_unitario, custo_anterior, custo_medio)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+    [casaId, produtoId, tipo, q, up.estoque, vendaId, motivo ? String(motivo).slice(0, 200) : null, notaCompraId, unitario, custo4(p.custo), medio])).rows[0];
+  return { id: mov.id, saldo: up.estoque, antes: p.estoque, custo: medio, custoAnterior: custo4(p.custo), custoUnitario: unitario };
+}
+
+/**
+ * O kardex de um produto: cada movimento com a quantidade, o custo da
+ * unidade, o saldo e o valor do estoque depois dele (saldo × custo médio).
+ */
+export async function kardex(casaId, produtoId, { limite = 200 } = {}) {
+  const p = (await consulta(
+    `SELECT id, nome, estoque::float AS estoque, custo::float AS custo FROM produto WHERE id = $1 AND casa_id = $2`, [produtoId, casaId])).rows[0];
+  if (!p) return null;
+  const linhas = (await consulta(
+    `SELECT criado_em, tipo, quantidade::float AS quantidade, saldo_depois::float AS saldo, motivo,
+            custo_unitario::float AS custo_unitario, custo_anterior::float AS custo_anterior, custo_medio::float AS custo_medio
+       FROM estoque_movimento WHERE casa_id = $1 AND produto_id = $2
+      ORDER BY criado_em DESC, id DESC LIMIT $3`, [casaId, produtoId, limite])).rows
+    .map((l) => ({
+      ...l,
+      // na contagem a quantidade gravada é o saldo conferido; o kardex mostra a diferença
+      movimento: l.tipo === 'contagem' ? null : l.quantidade,
+      valorMovimento: l.tipo === 'contagem' ? null : cent(l.quantidade * (l.custo_unitario ?? 0)),
+      valorEstoque: cent(Math.max(0, l.saldo ?? 0) * (l.custo_medio ?? 0)),
+    }));
+  return { produto: { ...p, valor: cent(Math.max(0, p.estoque) * p.custo) }, linhas };
+}
+
 /**
  * Soma ao estoque. Produto que não existe é criado — quem manda "chegaram 50
  * camisetas" está dizendo que camiseta é produto dele.
- * O custo informado vira o custo do produto (o da última compra).
+ * O custo informado entra no CUSTO MÉDIO (não substitui: 10 a R$ 2 com 10 a
+ * R$ 4 dão R$ 3). Sem custo, o custo médio não muda.
  */
 export async function entradaDeEstoque(casaId, { produto: nome, quantidade, custoUnitario = null, motivo = 'entrada' }, c = null) {
   const faz = async (c) => {
@@ -157,40 +230,27 @@ export async function entradaDeEstoque(casaId, { produto: nome, quantidade, cust
     if (!p) {
       const r = await c.query(
         `INSERT INTO produto (casa_id, nome, chave, tipo, custo)
-         VALUES ($1, $2, $3, 'produto', COALESCE($4::numeric, 0))
+         VALUES ($1, $2, $3, 'produto', 0)
          RETURNING id, nome, chave, tipo, preco, custo, estoque, estoque_minimo`,
-        [casaId, exibicao(nome), chaveDoProduto(nome), custoUnitario]);
+        [casaId, exibicao(nome), chaveDoProduto(nome)]);
       p = normaliza(r.rows[0]);
       criado = true;
     }
     if (p.tipo !== 'produto') return { servico: true, produto: p };
-    const r = await c.query(
-      `UPDATE produto SET estoque = estoque + $2, custo = COALESCE($3, custo), atualizado_em = now()
-        WHERE id = $1 RETURNING estoque, custo`,
-      [p.id, quantidade, custoUnitario]);
-    const saldo = Number(r.rows[0].estoque);
-    await c.query(
-      `INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, motivo)
-       VALUES ($1, $2, 'entrada', $3, $4, $5)`,
-      [casaId, p.id, quantidade, saldo, motivo]);
-    return { criado, produto: { ...p, estoque: saldo, custo: Number(r.rows[0].custo) }, quantidade: qtd3(quantidade) };
+    const m = await movimentaEstoque(c, casaId, p.id, { tipo: 'entrada', quantidade, custoUnitario, motivo });
+    return { criado, produto: { ...p, estoque: m.saldo, custo: m.custo }, quantidade: qtd3(quantidade), custoDaEntrada: m.custoUnitario, custoAnterior: m.custoAnterior };
   };
   return c ? faz(c) : transacao(faz);
 }
 
-/** "contei 42 camisetas": o estoque passa a ser 42, e a diferença fica registrada. */
+/** "contei 42 camisetas": o estoque passa a ser 42, e a diferença fica registrada (pelo custo médio). */
 export async function contagemDeEstoque(casaId, { produto: nome, quantidade, motivo = 'contagem' }, fora = null) {
   const faz = async (c) => {
     const p = await achaProduto(casaId, nome, c);
     if (!p) return { naoExiste: true, nome };
     if (p.tipo !== 'produto') return { servico: true, produto: p };
-    const antes = (await c.query('SELECT estoque FROM produto WHERE id = $1 FOR UPDATE', [p.id])).rows[0].estoque;
-    await c.query('UPDATE produto SET estoque = $2, atualizado_em = now() WHERE id = $1', [p.id, quantidade]);
-    await c.query(
-      `INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, motivo)
-       VALUES ($1, $2, 'contagem', $3, $3, $4)`,
-      [casaId, p.id, quantidade, String(motivo ?? 'contagem').slice(0, 80)]);
-    return { produto: { ...p, estoque: Number(quantidade) }, antes: Number(antes), diferenca: qtd3(quantidade - Number(antes)) };
+    const m = await movimentaEstoque(c, casaId, p.id, { tipo: 'contagem', quantidade, absoluto: true, motivo: String(motivo ?? 'contagem').slice(0, 80) });
+    return { produto: { ...p, estoque: Number(quantidade) }, antes: Number(m.antes), diferenca: qtd3(quantidade - Number(m.antes)) };
   };
   return fora ? faz(fora) : transacao(faz);
 }
@@ -231,16 +291,11 @@ export async function baixaNaVenda(c, casaId, { produto: nome, quantidade, venda
   if (p.tipo !== 'produto') return { produto: p, servico: true };
   const tem = Number((await c.query('SELECT estoque FROM produto WHERE id = $1 FOR UPDATE', [p.id])).rows[0].estoque);
   if (tem - Number(quantidade) < -0.0005) throw new EstoqueInsuficiente(p, tem, Number(quantidade));
-  const r = await c.query(
-    'UPDATE produto SET estoque = estoque - $2, atualizado_em = now() WHERE id = $1 RETURNING estoque',
-    [p.id, quantidade]);
-  const saldo = Number(r.rows[0].estoque);
-  await c.query(
-    `INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, venda_id, motivo)
-     VALUES ($1, $2, 'saida', $3, $4, $5, 'venda')`,
-    [casaId, p.id, -quantidade, saldo, vendaId]);
+  // sai pelo custo médio do momento: é ele que a venda grava no item (o CMV)
+  const m = await movimentaEstoque(c, casaId, p.id, { tipo: 'saida', quantidade: -Number(quantidade), motivo: 'venda', vendaId });
+  const saldo = m.saldo;
   return {
-    produto: { ...p, estoque: saldo },
+    produto: { ...p, estoque: saldo, custo: m.custoUnitario },
     restante: saldo,
     negativo: saldo < 0,
     baixo: p.minimo !== null && saldo <= p.minimo,

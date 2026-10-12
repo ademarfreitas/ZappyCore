@@ -8,7 +8,7 @@
  * mercadoria de uma vez, o preço de todas, e o que mais vende.
  */
 import { consulta, transacao } from './banco.js';
-import { chaveDoProduto, exibicao } from './estoque.js';
+import { chaveDoProduto, exibicao, movimentaEstoque, custo4 } from './estoque.js';
 import { geraCodigosInternos } from './pdv/etiquetas.js';
 
 const cent = (v) => Math.round((Number(v) || 0) * 100) / 100;
@@ -167,12 +167,9 @@ export async function entradaNaGrade(casaId, gradeId, quantidades, { custo = nul
     if (daGrade !== itens.length) return { erro: 'Variação não encontrada nesta grade.' };
     let pecas = 0;
     for (const [id, q] of itens) {
-      const r = (await c.query(
-        `UPDATE produto SET estoque = estoque + $3, custo = COALESCE($4, custo), atualizado_em = now()
-          WHERE id = $1 AND casa_id = $2 AND grade_id = $5 RETURNING estoque`, [id, casaId, q, c2, gradeId])).rows[0];
+      // o custo informado entra no custo médio de cada variação (estoque.js)
+      const r = await movimentaEstoque(c, casaId, id, { tipo: 'entrada', quantidade: q, custoUnitario: c2, motivo: 'entrada na grade' });
       if (!r) return { erro: 'Variação não encontrada nesta grade.' };
-      await c.query(`INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, motivo) VALUES ($1, $2, 'entrada', $3, $4, 'entrada na grade')`,
-        [casaId, id, q, r.estoque]);
       pecas += q;
     }
     return { ok: true, pecas, variacoes: itens.length };
@@ -184,7 +181,7 @@ export async function precoDaGrade(casaId, gradeId, { preco, custo }) {
   const p = num(preco), c2 = num(custo);
   if (p === null || !(p >= 0)) return { erro: 'Digite o preço.' };
   if (c2 !== null && !(c2 >= 0)) return { erro: 'Custo inválido.' };
-  const r = await consulta(`UPDATE produto SET preco = $3, custo = COALESCE($4, custo), atualizado_em = now() WHERE grade_id = $1 AND casa_id = $2 AND ativo`, [gradeId, casaId, cent(p), c2 === null ? null : cent(c2)]);
+  const r = await consulta(`UPDATE produto SET preco = $3, custo = COALESCE($4, custo), atualizado_em = now() WHERE grade_id = $1 AND casa_id = $2 AND ativo`, [gradeId, casaId, cent(p), c2 === null ? null : custo4(c2)]);
   return r.rowCount ? { ok: true, variacoes: r.rowCount } : { erro: 'Grade não encontrada.' };
 }
 

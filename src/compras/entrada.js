@@ -10,7 +10,7 @@
  * fornecedor na sua: 1 caixa com 12 = fator 12.
  */
 import { consulta, transacao } from '../banco.js';
-import { chaveDoProduto, exibicao } from '../estoque.js';
+import { chaveDoProduto, exibicao, movimentaEstoque, custo4 } from '../estoque.js';
 import { cifra } from '../cifra.js';
 import { precoSugerido, fatorSugerido, nomeLimpo } from './nota-xml.js';
 
@@ -127,13 +127,9 @@ export async function importaNota(casaId, nota, escolhas, opcoes) {
       }
       if (i.ncm && !p.ncm) await c.query('UPDATE produto SET ncm = $3 WHERE id = $1 AND casa_id = $2', [p.id, casaId, i.ncm]);
       const quantidade = Math.round(i.quantidade * e.fator * 1000) / 1000;
-      const custoUnit = quantidade > 0 ? Math.round((i.custoTotal / quantidade) * 100) / 100 : null;
-      const up = (await c.query(
-        `UPDATE produto SET estoque = estoque + $3, custo = COALESCE($4, custo), atualizado_em = now() WHERE id = $1 AND casa_id = $2 RETURNING estoque`,
-        [p.id, casaId, quantidade, custoUnit])).rows[0];
-      await c.query(
-        `INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, motivo, nota_compra_id) VALUES ($1, $2, 'entrada', $3, $4, $5, $6)`,
-        [casaId, p.id, quantidade, up.estoque, motivo, reg.id]);
+      // custo da unidade com 4 casas (caixa de 1.000 arruelas a R$ 15 = R$ 0,015 cada), no custo médio
+      const custoUnit = quantidade > 0 ? custo4(i.custoTotal / quantidade) : null;
+      await movimentaEstoque(c, casaId, p.id, { tipo: 'entrada', quantidade, custoUnitario: custoUnit, motivo, notaCompraId: reg.id });
       if (i.codigo) {
         await c.query(
           `INSERT INTO produto_fornecedor (casa_id, fornecedor_id, codigo, produto_id, fator) VALUES ($1, $2, $3, $4, $5)

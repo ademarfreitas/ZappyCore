@@ -15,7 +15,7 @@
  * com o contador.
  */
 import { consulta, transacao } from './banco.js';
-import { chaveDoProduto } from './estoque.js';
+import { chaveDoProduto, movimentaEstoque } from './estoque.js';
 import { abreTarefa, conclui } from './tarefas.js';
 
 const cent = (v) => Math.round((Number(v) || 0) * 100) / 100;
@@ -122,11 +122,10 @@ export async function enviaTransferencia(origemId, { destino, itens, observacao 
     let pecas = 0;
     for (const [k, it] of itens.entries()) {
       const p = produtos[k];
-      const saldo = (await c.query('UPDATE produto SET estoque = estoque - $2, atualizado_em = now() WHERE id = $1 RETURNING estoque', [p.id, it.quantidade])).rows[0].estoque;
-      await c.query(`INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, motivo) VALUES ($1, $2, 'saida', $3, $4, $5)`,
-        [origemId, p.id, -it.quantidade, saldo, `transferência nº ${numero} para ${destino.nome}`.slice(0, 80)]);
+      // sai pelo custo médio da origem, e é com ele que entra no destino
+      const m = await movimentaEstoque(c, origemId, p.id, { tipo: 'saida', quantidade: -it.quantidade, motivo: `transferência nº ${numero} para ${destino.nome}`.slice(0, 80) });
       await c.query(`INSERT INTO estoque_transferencia_item (transferencia_id, produto_id, nome, codigo_barras, quantidade, custo) VALUES ($1, $2, $3, $4, $5, $6)`,
-        [t.id, p.id, p.nome, p.codigo_barras, it.quantidade, cent(p.custo)]);
+        [t.id, p.id, p.nome, p.codigo_barras, it.quantidade, m.custoUnitario]);
       pecas = q3(pecas + it.quantidade);
     }
     return { ok: true, id: t.id, numero, pecas };
@@ -182,13 +181,12 @@ export async function recebeTransferencia(destinoId, id, { pessoaId = null } = {
         p = (await c.query(
           `INSERT INTO produto (casa_id, nome, chave, tipo, preco, custo, estoque_minimo, categoria, codigo_barras, ncm, cest, origem, unidade, gtin, atributos)
            VALUES ($1, $2, $3, 'produto', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
-          [destinoId, it.nome, chaveDoProduto(it.nome), o?.preco ?? 0, it.custo, o?.estoque_minimo ?? null, o?.categoria ?? null, it.codigo_barras,
+          [destinoId, it.nome, chaveDoProduto(it.nome), o?.preco ?? 0, 0, o?.estoque_minimo ?? null, o?.categoria ?? null, it.codigo_barras,
             o?.ncm ?? null, o?.cest ?? null, o?.origem ?? null, o?.unidade ?? null, o?.gtin ?? null, o?.atributos ? JSON.stringify(o.atributos) : null])).rows[0];
         criados++;
       }
-      const saldo = (await c.query('UPDATE produto SET estoque = estoque + $2, atualizado_em = now() WHERE id = $1 RETURNING estoque', [p.id, it.quantidade])).rows[0].estoque;
-      await c.query(`INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, motivo) VALUES ($1, $2, 'entrada', $3, $4, $5)`,
-        [destinoId, p.id, it.quantidade, saldo, `transferência nº ${t.numero} de ${t.origem}`.slice(0, 80)]);
+      // entra no custo médio do destino com o custo que saiu da origem (o produto novo nasce com ele)
+      await movimentaEstoque(c, destinoId, p.id, { tipo: 'entrada', quantidade: Number(it.quantidade), custoUnitario: Number(it.custo), motivo: `transferência nº ${t.numero} de ${t.origem}`.slice(0, 80) });
       await c.query('UPDATE estoque_transferencia_item SET produto_destino_id = $2 WHERE id = $1', [it.id, p.id]);
     }
     await c.query(`UPDATE estoque_transferencia SET situacao = 'recebida', recebida_por = $2, fechada_em = now() WHERE id = $1`, [id, pessoaId]);
@@ -206,10 +204,8 @@ export async function cancelaTransferencia(origemId, id, { pessoaId = null } = {
     if (t.situacao !== 'enviada') return { erro: `Essa transferência já está ${t.situacao}.` };
     for (const it of (await c.query('SELECT * FROM estoque_transferencia_item WHERE transferencia_id = $1', [id])).rows) {
       if (!it.produto_id) continue;
-      const saldo = (await c.query('UPDATE produto SET estoque = estoque + $2, atualizado_em = now() WHERE id = $1 AND casa_id = $3 RETURNING estoque', [it.produto_id, it.quantidade, origemId])).rows[0]?.estoque;
-      if (saldo === undefined) continue;
-      await c.query(`INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, motivo) VALUES ($1, $2, 'ajuste', $3, $4, $5)`,
-        [origemId, it.produto_id, it.quantidade, saldo, `transferência nº ${t.numero} cancelada`]);
+      // volta pelo custo com que saiu
+      await movimentaEstoque(c, origemId, it.produto_id, { tipo: 'ajuste', quantidade: Number(it.quantidade), custoUnitario: Number(it.custo), motivo: `transferência nº ${t.numero} cancelada` });
     }
     await c.query(`UPDATE estoque_transferencia SET situacao = 'cancelada', fechada_em = now() WHERE id = $1`, [id]);
     return { ok: true, numero: t.numero, destino: t.destino_id };
