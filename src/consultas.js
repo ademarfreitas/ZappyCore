@@ -7,7 +7,7 @@
 import { consulta } from './banco.js';
 import { analisa } from './analise.js';
 import { decifra } from './cifra.js';
-import { LIVRO_DO_CAIXA } from './caixa.js';
+import { BAIXAS, LIVRO_DO_CAIXA, MEXE_NO_CAIXA } from './caixa.js';
 
 const num = (v) => Number(v ?? 0);
 const cent = (v) => Math.round(Number(v ?? 0) * 100) / 100;
@@ -473,11 +473,11 @@ export async function analitico(casaId, hoje, semanas = 13) {
     // Saída por semana completa, últimas 12. Semana e não dia: dia tem zero
     // demais e a mediana de zeros não diz nada.
     consulta(
-      `SELECT date_trunc('week', baixado_em)::date AS semana, SUM(valor) AS total
-         FROM movimento
-        WHERE casa_id = $1 AND bolso = 'negocio' AND tipo = 'saida' AND cancelado_em IS NULL
-          AND baixado_em >= date_trunc('week', $2::date) - interval '12 weeks'
-          AND baixado_em <  date_trunc('week', $2::date)
+      `SELECT date_trunc('week', b.data)::date AS semana, SUM(b.valor) AS total
+         FROM ${BAIXAS}
+        WHERE ${MEXE_NO_CAIXA} AND m.tipo = 'saida'
+          AND b.data >= date_trunc('week', $2::date) - interval '12 weeks'
+          AND b.data <  date_trunc('week', $2::date)
         GROUP BY 1`,
       [casaId, hoje]),
 

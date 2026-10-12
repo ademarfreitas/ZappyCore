@@ -92,10 +92,11 @@ export async function despesasDoPeriodo(casaId, de, ate) {
 /** O que entrou e saiu DE VERDADE no período (caixa), com o tipo do cliente — base do carnê-leão. */
 export async function caixaDoPeriodo(casaId, de, ate) {
   const r = await consulta(
-    `SELECT m.tipo, m.categoria, m.valor_baixado::float AS pago, m.baixado_em::text AS dia, m.venda_id IS NOT NULL AS de_venda, cl.documento
-       FROM movimento m LEFT JOIN cliente cl ON cl.id = m.cliente_id
-      WHERE m.casa_id = $1 AND m.bolso = 'negocio' AND m.cancelado_em IS NULL AND m.tipo IN ('entrada', 'saida')
-        AND m.baixado_em BETWEEN $2::date AND $3::date AND m.valor_baixado > 0`, [casaId, de, ate]);
+    // pelo livro de pagamentos: cada pagamento no mês em que aconteceu (parcial incluído)
+    `SELECT m.tipo, m.categoria, b.valor::float AS pago, b.data::text AS dia, m.venda_id IS NOT NULL AS de_venda, cl.documento
+       FROM movimento_baixa b JOIN movimento m ON m.id = b.movimento_id LEFT JOIN cliente cl ON cl.id = m.cliente_id
+      WHERE b.casa_id = $1 AND m.bolso = 'negocio' AND m.cancelado_em IS NULL AND m.tipo IN ('entrada', 'saida')
+        AND b.data BETWEEN $2::date AND $3::date`, [casaId, de, ate]);
   const ent = r.rows.filter((x) => x.tipo === 'entrada');
   const sai = r.rows.filter((x) => x.tipo === 'saida');
   const porCategoria = {};

@@ -9,6 +9,7 @@
  */
 import { consulta, transacao } from './banco.js';
 import { audita } from './auditoria.js';
+import { registraBaixa } from './baixas.js';
 import { sugestoesDoExtrato, confirmaRepasse } from './pdv/repasse.js';
 
 const cent = (v) => Math.round(Number(v ?? 0) * 100) / 100;
@@ -90,7 +91,8 @@ export async function concilia(casaId, extratoId, { movimentoId = null, categori
         return { erro: 'Este lançamento já foi conciliado com outra linha do extrato.' };
       }
       if (m.situacao === 'pendente') {
-        await c.query(`UPDATE movimento SET situacao = 'baixado', valor_baixado = valor, baixado_em = $3 WHERE id = $1 AND casa_id = $2`, [movId, casaId, e.data]);
+        // o que faltava entra no livro de pagamentos na data do extrato (baixas.js)
+        await registraBaixa(c, { casaId, movimentoId: movId, valor: cent(m.valor - m.baixado), data: e.data, meio: 'extrato' });
       }
     } else {
       if (!categoria) return { erro: 'Escolha a categoria para criar o lançamento.' };

@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { consulta, transacao } from './banco.js';
 import { cifra, decifra } from './cifra.js';
 import { estornaDaVenda } from './crm/cashback.js';
+import { desfazBaixasDaOperacao } from './baixas.js';
 
 export const novaOperacao = () => randomUUID();
 
@@ -172,7 +173,10 @@ export async function desfazOperacao(casaId, id, { doPdv = false } = {}) {
       await c.query('DELETE FROM venda WHERE casa_id = $1 AND id = ANY($2::uuid[])', [casaId, vendas]);
     }
 
-    // o que a operação alterou volta ao que era
+    // os pagamentos que ela fez saem do livro (baixas.js); o 1º de dois pagamentos fica
+    await desfazBaixasDaOperacao(c, casaId, id);
+    // o que a operação alterou volta ao que era (operação de antes do livro: o
+    // gatilho da 058 tira do livro o que o valor_baixado perdeu)
     for (const a of op.efeitos?.antes ?? []) {
       await c.query(
         'UPDATE movimento SET valor_baixado = $3, situacao = $4, baixado_em = $5 WHERE id = $1 AND casa_id = $2',

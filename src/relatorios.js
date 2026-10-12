@@ -301,7 +301,9 @@ export async function relFornecedores(casaId, hoje, codigo = 'mes') {
             COUNT(m.id) FILTER (WHERE ${aberta}) AS contas,
             MIN(m.data_caixa) FILTER (WHERE ${aberta})::text AS primeiro,
             COALESCE(SUM(m.valor) FILTER (WHERE m.data_fato BETWEEN $3::date AND $4::date), 0) AS comprado,
-            COALESCE(SUM(m.valor_baixado) FILTER (WHERE m.baixado_em BETWEEN $3::date AND $4::date), 0) AS pago,
+            -- pago no período: cada pagamento na data dele (livro movimento_baixa)
+            COALESCE(SUM((SELECT SUM(b.valor) FROM movimento_baixa b
+                           WHERE b.movimento_id = m.id AND b.data BETWEEN $3::date AND $4::date)), 0) AS pago,
             MAX(m.data_fato)::text AS ultimo
        FROM fornecedor f
        LEFT JOIN movimento m ON m.fornecedor_id = f.id AND m.casa_id = f.casa_id
