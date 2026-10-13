@@ -87,3 +87,177 @@ export function paginaRegua({ dono, plano, nonce, form, r, aviso = null, erro = 
 </main>`;
   return moldura(`Cobrança automática · ${dono.negocio ?? dono.nome}`, corpo, nonce, SCRIPT);
 }
+
+// =================================================================== boletos
+
+const STATUS_BOLETO = {
+  gerado: 'gerado · falta mandar ao banco', remessa: 'na remessa · esperando o banco', registrado: 'registrado no banco',
+  pago: 'pago', baixado: 'baixado pelo banco', recusado: 'recusado pelo banco',
+};
+const dataBr = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '');
+
+/** Lê o arquivo de retorno no navegador e põe o texto no campo (sem multipart — como em html-importar.js). */
+const SCRIPT_RETORNO = `
+(function(){
+  var f=document.getElementById('f-retorno');if(!f)return;
+  var arq=f.querySelector('input[type=file]'),txt=f.querySelector('textarea');
+  arq.addEventListener('change',function(){var a=arq.files[0];if(!a)return;
+    if(a.size>900000){alert('Arquivo grande demais.');arq.value='';return;}
+    var r=new FileReader();r.onload=function(){txt.value=String(r.result).replace(/^\\uFEFF/,'');f.submit();};r.readAsText(a,'latin1');});
+})();`;
+
+/**
+ * Cobrança → Boletos. `r` = { cfg, valores, erros, contas, boletos, arquivos,
+ * retorno (o resumo do último importado), podeConfigurar, bancos }
+ */
+export function paginaBoletos({ dono, plano, nonce, form, r, aviso = null, erro = null }) {
+  const hid = `<input type="hidden" name="form" value="${esc(form)}">`;
+  const v = r.valores ?? {};
+  const cfg = r.cfg;
+  const campo = (k, rot, val, extra = '') => `<label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600">${esc(rot)}
+    <input name="${k}" value="${esc(v[k] ?? val ?? '')}" ${extra} style="font:inherit;font-size:14px;padding:8px 10px;border:1px solid var(--borda);border-radius:8px">
+    ${r.erros?.[k] ? `<span style="color:var(--barro);font-weight:500">${esc(r.erros[k])}</span>` : ''}</label>`;
+  const config = r.podeConfigurar ? `<form method="post" action="/cobranca/boletos" style="margin-top:12px">${hid}<input type="hidden" name="acao" value="config">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px">
+      <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600">Banco
+        <select name="banco" style="font:inherit;font-size:14px;padding:8px 10px;border:1px solid var(--borda);border-radius:8px">${Object.entries(r.bancos).map(([k, n]) => `<option value="${k}"${(v.banco ?? cfg?.banco) === k ? ' selected' : ''}>${k} · ${esc(n)}</option>`).join('')}</select>
+        ${r.erros?.banco ? `<span style="color:var(--barro)">${esc(r.erros.banco)}</span>` : ''}</label>
+      ${campo('agencia', 'Agência', cfg?.agencia, 'inputmode="numeric"')}${campo('agencia_dv', 'DV da agência', cfg?.agenciaDv, 'maxlength="1"')}
+      ${campo('conta', 'Conta', cfg?.conta, 'inputmode="numeric"')}${campo('conta_dv', 'DV da conta', cfg?.contaDv, 'maxlength="1"')}
+      ${campo('carteira', 'Carteira', cfg?.carteira, 'inputmode="numeric"')}${campo('convenio', 'Convênio / código do cedente', cfg?.convenio, 'inputmode="numeric"')}
+      ${campo('juros_mes', 'Juros ao mês (%)', cfg ? String(cfg.jurosMes).replace('.', ',') : '1', 'inputmode="decimal"')}
+      ${campo('multa', 'Multa (%) — até 2', cfg ? String(cfg.multa).replace('.', ',') : '2', 'inputmode="decimal"')}
+    </div>
+    <div style="margin-top:12px"><button class="bt" type="submit">Salvar o convênio</button></div>
+  </form>` : '';
+
+  const estadoCfg = cfg
+    ? `<div class="estado ok"><span class="ic">🏦</span><div><b>${esc(cfg.banco)} · ${esc(cfg.nomeBanco)} — agência ${esc(cfg.agencia)}, conta ${esc(cfg.conta)}${cfg.contaDv ? `-${esc(cfg.contaDv)}` : ''}, carteira ${esc(cfg.carteira)}</b>Juros de ${String(cfg.jurosMes).replace('.', ',')}% ao mês e multa de ${String(cfg.multa).replace('.', ',')}% depois do vencimento.${cfg.temCodigo ? '' : ' Para este banco, o boleto (com o código de barras) vem do próprio banco depois da remessa; aqui sai só a remessa e a baixa.'}</div></div>`
+    : '<div class="estado falta"><span class="ic">⚠️</span><div><b>Sem convênio</b>Peça ao seu gerente a carteira de cobrança registrada (CNAB 240) e preencha abaixo.</div></div>';
+
+  const contas = r.contas.length ? `<form method="post" action="/cobranca/boletos">${hid}<input type="hidden" name="acao" value="gerar">
+    <table class="hist"><tr><th></th><th>Cliente</th><th>Vence</th><th>Valor</th></tr>
+    ${r.contas.map((c) => `<tr><td><input type="checkbox" name="conta" value="${esc(c.id)}"${[11, 14].includes(String(c.documento ?? '').replace(/\D/g, '').length) ? '' : ' disabled title="Cliente sem CPF/CNPJ no cadastro"'}></td>
+      <td>${esc(c.cliente)}${[11, 14].includes(String(c.documento ?? '').replace(/\D/g, '').length) ? '' : ' <span class="dica">· sem CPF/CNPJ</span>'}${c.venda ? ` <span class="dica">· venda #${esc(c.venda)}</span>` : ''}${c.parcela_total ? ` <span class="dica">· ${esc(c.parcela_n)}/${esc(c.parcela_total)}</span>` : ''}</td>
+      <td>${esc(dataBr(c.vencimento))}</td><td>${reais(c.aberto)}</td></tr>`).join('')}</table>
+    <div style="margin-top:10px"><button class="bt" type="submit"${cfg ? '' : ' disabled'}>Gerar boletos das marcadas</button></div></form>`
+    : '<div class="dica">Nenhuma conta a receber a vencer sem boleto.</div>';
+
+  const gerados = r.boletos.filter((b) => b.status === 'gerado').length;
+  const boletos = r.boletos.length ? `<table class="hist"><tr><th>Nº</th><th>Cliente</th><th>Vence</th><th>Valor</th><th>Situação</th><th></th></tr>
+    ${r.boletos.map((b) => `<tr><td>${esc(b.sequencial)}</td><td>${esc(b.cliente ?? '')}</td><td>${esc(dataBr(b.vencimento))}</td><td>${reais(b.valor)}</td>
+      <td>${esc(STATUS_BOLETO[b.status] ?? b.status)}${b.status === 'pago' ? ` em ${esc(dataBr(b.pago_em))} · ${reais(b.valor_pago)}${b.juros_pagos ? ` (juros/multa ${reais(b.juros_pagos)})` : ''}` : ''}${b.motivo ? ` · ${esc(b.motivo)}` : ''}</td>
+      <td>${b.linha_digitavel ? `<a href="/cobranca/boletos/${esc(b.id)}" target="_blank" rel="noopener">imprimir</a>` : ''}</td></tr>`).join('')}</table>` : '<div class="dica">Nenhum boleto ainda.</div>';
+
+  const ret = r.retorno;
+  const resumo = ret ? `<div class="${ret.erros?.length ? 'aviso' : 'feito'}" style="margin-top:10px">Retorno importado: ${ret.pagos} ${ret.pagos === 1 ? 'boleto pago' : 'boletos pagos'} (${reais(ret.valorPago)}${ret.juros ? `, sendo ${reais(ret.juros)} de juros e multa` : ''}), ${ret.registrados} registrados, ${ret.recusados} recusados, ${ret.baixados} baixados${ret.jaBaixados ? `, ${ret.jaBaixados} já estavam baixados` : ''}.
+    ${ret.naoAchados?.length ? `<br>Não achei aqui: ${esc(ret.naoAchados.join(', '))}.` : ''}${ret.erros?.length ? `<br>${ret.erros.map(esc).join('<br>')}` : ''}</div>` : '';
+
+  const corpo = `${topo(dono, 'financeiro', '', plano)}
+<style>${ESTILO}</style>
+<main class="env">
+  <div class="secao" style="margin-top:0"><div><h1>Boletos</h1>
+    <div class="dica">Boleto registrado no seu banco, com baixa automática: gere os boletos, mande a remessa ao banco e importe o retorno — o que foi pago baixa sozinho, com os juros.</div></div>
+    <a class="bt2" href="/cobranca/regua">Cobrança automática</a></div>
+  ${aviso ? `<div class="feito" style="margin-bottom:12px">${esc(aviso)}</div>` : ''}${erro ? `<div class="aviso" style="margin-bottom:12px">${esc(erro)}</div>` : ''}
+
+  <section class="cx"><h2>1. Convênio com o banco</h2>${estadoCfg}${config}</section>
+
+  <section class="cx" style="margin-top:14px"><h2>2. Gerar boletos</h2>${contas}</section>
+
+  <section class="cx" style="margin-top:14px"><h2>3. Mandar ao banco (remessa)</h2>
+    <div class="dica">${gerados ? `${gerados} ${gerados === 1 ? 'boleto novo espera' : 'boletos novos esperam'} a remessa.` : 'Nenhum boleto novo.'} Baixe o arquivo e envie no site do banco (Cobrança → Remessa / Transmissão de arquivos).</div>
+    <form method="post" action="/cobranca/boletos" style="margin-top:10px">${hid}<input type="hidden" name="acao" value="remessa"><button class="bt" type="submit"${gerados ? '' : ' disabled'}>Gerar a remessa</button></form>
+    ${r.arquivos.length ? `<div class="dica" style="margin-top:10px">Arquivos: ${r.arquivos.map((a) => `<a href="/cobranca/boletos/arquivo/${esc(a.id)}">${esc(a.nome)}</a>`).join(' · ')}</div>` : ''}
+  </section>
+
+  <section class="cx" style="margin-top:14px"><h2>4. Importar o retorno do banco</h2>
+    <div class="dica">No site do banco, baixe o arquivo de retorno (CNAB 240) e escolha aqui. Pode importar o mesmo arquivo de novo: o que já foi baixado não baixa duas vezes.</div>
+    <form id="f-retorno" method="post" action="/cobranca/boletos" style="margin-top:10px">${hid}<input type="hidden" name="acao" value="retorno">
+      <input type="file" accept=".ret,.txt,.RET,.TXT">
+      <details style="margin-top:8px"><summary class="dica" style="cursor:pointer">ou cole o conteúdo do arquivo</summary>
+        <textarea name="retorno" rows="6" style="width:100%;font:12px monospace;margin-top:6px"></textarea>
+        <button class="bt2" type="submit" style="margin-top:6px">Importar</button></details>
+    </form>
+    ${resumo}
+  </section>
+
+  <section class="cx" style="margin-top:14px"><h2>Boletos</h2>${boletos}</section>
+</main>`;
+  return moldura(`Boletos · ${dono.negocio ?? dono.nome}`, corpo, nonce, SCRIPT + SCRIPT_RETORNO);
+}
+
+/** As barras de cada dígito no Intercalado 2 de 5 (n = fina, w = larga). */
+const ITF = ['nnwwn', 'wnnnw', 'nwnnw', 'wwnnn', 'nnwnw', 'wnwnn', 'nwwnn', 'nnnww', 'wnnwn', 'nwnwn'];
+
+/**
+ * O código de barras do boleto em SVG (Intercalado 2 de 5, o padrão FEBRABAN):
+ * início "fina-fina-fina-fina", pares de dígitos (o 1º nas barras, o 2º nos
+ * espaços) e fim "larga-fina-fina". Pura.
+ */
+export function barrasSvg(codigo, { fina = 1, larga = 3, altura = 50 } = {}) {
+  const c = String(codigo).replace(/\D/g, '');
+  if (c.length % 2) throw new Error('o Intercalado 2 de 5 precisa de quantidade par de dígitos');
+  const larguras = [fina, fina, fina, fina];                 // barra, espaço, barra, espaço
+  for (let i = 0; i < c.length; i += 2) {
+    const b = ITF[c[i]], e = ITF[c[i + 1]];
+    for (let k = 0; k < 5; k++) larguras.push(b[k] === 'w' ? larga : fina, e[k] === 'w' ? larga : fina);
+  }
+  larguras.push(larga, fina, fina);
+  let x = 0;
+  const rects = [];
+  larguras.forEach((w, i) => { if (i % 2 === 0) rects.push(`<rect x="${x}" y="0" width="${w}" height="${altura}"/>`); x += w; });
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${x} ${altura}" width="${x}" height="${altura}" preserveAspectRatio="none" role="img" aria-label="Código de barras">${rects.join('')}</svg>`;
+}
+
+/** O boleto para imprimir (recibo do pagador + ficha de compensação). `b` e `cfg` de boletoParaImprimir. */
+export function paginaBoletoImpresso({ b, cfg, nonce }) {
+  const pagador = [b.endereco && `${b.endereco}${b.numero ? `, ${b.numero}` : ''}`, b.bairro, b.cidade && `${b.cidade}${b.uf ? `/${b.uf}` : ''}`, b.cep && `CEP ${b.cep}`].filter(Boolean).join(' · ');
+  const instrucoes = [
+    cfg.multa > 0 ? `Após o vencimento, multa de ${String(cfg.multa).replace('.', ',')}%.` : '',
+    cfg.jurosMes > 0 ? `Juros de ${String(cfg.jurosMes).replace('.', ',')}% ao mês (${reais(Math.round(b.valor_n * cfg.jurosMes / 30) / 100)} por dia de atraso).` : '',
+    'Não receber após 60 dias do vencimento.',
+  ].filter(Boolean);
+  const ref = [b.venda ? `Venda #${b.venda}` : '', b.parcela_total ? `parcela ${b.parcela_n}/${b.parcela_total}` : ''].filter(Boolean).join(' · ');
+  const c = (rot, val, estilo = '') => `<td style="${estilo}"><div class="r">${esc(rot)}</div><div class="v">${val}</div></td>`;
+  const corpo = `<style>
+body{background:#fff}
+.bol{max-width:760px;margin:16px auto;padding:0 12px;font-family:Arial,Helvetica,sans-serif;color:#000}
+.bol table{width:100%;border-collapse:collapse;margin-bottom:6px}
+.bol td{border:1px solid #000;padding:3px 5px;vertical-align:top}
+.bol .r{font-size:9px;color:#333}.bol .v{font-size:12px;font-weight:bold;min-height:14px}
+.bol .cab{display:flex;align-items:flex-end;gap:12px;border-bottom:2px solid #000;padding-bottom:3px;margin:14px 0 4px}
+.bol .cab b{font-size:18px;border-left:2px solid #000;border-right:2px solid #000;padding:0 10px}
+.bol .linha{font-size:14px;font-weight:bold;letter-spacing:.5px;margin-left:auto}
+.bol .corte{border-top:1px dashed #000;margin:18px 0 6px;font-size:9px;text-align:right}
+.bol .barras{margin-top:6px}
+.bol .barras svg{width:103mm;height:13mm}
+.naoimprime{text-align:center;margin:12px}
+@media print{.naoimprime{display:none}.bol{margin:0}}
+</style>
+<div class="bol">
+  <div class="naoimprime"><button class="bt" id="imprimir" type="button">Imprimir</button></div>
+  <div class="cab"><span>${esc(cfg.nomeBanco)}</span><b>${esc(codBanco(cfg.banco))}</b><span class="linha">Recibo do pagador</span></div>
+  <table><tr>${c('Beneficiário', `${esc(cfg.nome)}${cfg.cnpj ? ` · CNPJ/CPF ${esc(cfg.cnpj)}` : ''}`)}${c('Vencimento', esc(dataBr(b.venc)))}</tr>
+    <tr>${c('Pagador', esc(b.cliente ?? ''))}${c('Valor', reais(b.valor_n))}</tr>
+    <tr>${c('Nosso número', esc(b.nosso_numero))}${c('Referente a', esc(ref || '—'))}</tr></table>
+  <div class="corte">corte aqui</div>
+  <div class="cab"><span>${esc(cfg.nomeBanco)}</span><b>${esc(codBanco(cfg.banco))}</b><span class="linha">${esc(b.linha_digitavel ?? '')}</span></div>
+  <table>
+    <tr>${c('Local de pagamento', 'Pagável em qualquer banco, lotérica ou app de banco até o vencimento', 'width:75%')}${c('Vencimento', esc(dataBr(b.venc)))}</tr>
+    <tr>${c('Beneficiário', `${esc(cfg.nome)}${cfg.cnpj ? ` · ${esc(cfg.cnpj)}` : ''}${cfg.enderecoEmpresa ? `<br><span style="font-weight:normal;font-size:10px">${esc(cfg.enderecoEmpresa)}</span>` : ''}`)}${c('Agência / código do beneficiário', `${esc(cfg.agencia)}${cfg.agenciaDv ? `-${esc(cfg.agenciaDv)}` : ''} / ${esc(cfg.conta)}${cfg.contaDv ? `-${esc(cfg.contaDv)}` : ''}`)}</tr>
+    <tr><td style="padding:0"><table style="margin:0"><tr>${c('Data do documento', esc(dataBr(b.emissao)))}${c('Nº do documento', esc(b.sequencial))}${c('Espécie doc.', 'DM')}${c('Aceite', 'N')}${c('Carteira', esc(cfg.carteira))}${c('Espécie', 'R$')}</tr></table></td>${c('Nosso número', esc(b.nosso_numero))}</tr>
+    <tr>${c('Instruções (texto de responsabilidade do beneficiário)', instrucoes.map(esc).join('<br>'))}${c('(=) Valor do documento', reais(b.valor_n))}</tr>
+    <tr>${c('Pagador', `${esc(b.cliente ?? '')}${b.documento ? ` · CPF/CNPJ ${esc(b.documento)}` : ''}${pagador ? `<br><span style="font-weight:normal;font-size:10px">${esc(pagador)}</span>` : ''}`)}${c('(+) Mora / multa', '')}</tr>
+  </table>
+  <div class="barras">${b.codigo_barras ? barrasSvg(b.codigo_barras) : ''}</div>
+  <div class="corte">Ficha de compensação · autenticação mecânica</div>
+</div>`;
+  return moldura(`Boleto ${b.sequencial}`, corpo, nonce, "document.getElementById('imprimir').addEventListener('click',function(){window.print();});");
+}
+
+/** O dígito do banco no cabeçalho do boleto (módulo 11 do código, como a FEBRABAN publica: 001-9, 237-2, 341-7). */
+function codBanco(banco) {
+  const dv = { '001': '9', '033': '7', '104': '0', '237': '2', '341': '7', '748': 'X', '756': '0', '077': '9', '041': '8', '422': '7' }[banco];
+  return dv ? `${banco}-${dv}` : banco;
+}

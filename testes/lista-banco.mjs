@@ -48,4 +48,5 @@ export const ARQUIVOS_COM_BANCO = [
   'resultado-banco.test.mjs',
   'fechamento-banco.test.mjs',
   'regua-banco.test.mjs',
+  'boleto-banco.test.mjs',
 ];
