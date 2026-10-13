@@ -160,7 +160,12 @@ try {
     && autorizadas.has(x.chave) && /<tpEmis>1<\/tpEmis>/.test(xml4), JSON.stringify({ s: x.status, c: x.chave, m: x.mensagem }));
 
   console.log('\ncancelamento e volta à Focus');
+  // o prazo de 30 min conta do protocolo da SEFAZ (dhRecbto 05/10 10:00:01 na SEFAZ falsa), não do nosso relógio
+  const autorizou = await N.autorizadaNaSefazEm(casa, n1);
+  confere('a hora da autorização vem do protocolo da SEFAZ', autorizou?.toISOString() === '2026-10-05T13:00:01.000Z', String(autorizou));
   r = await N.cancela(casa, n1, 'Venda cancelada a pedido do cliente');
+  confere('dias depois da autorização na SEFAZ: passou do prazo, mesmo com o servidor sabendo agora', /30 minutos/.test(r.erro ?? ''), JSON.stringify(r));
+  r = await N.cancela(casa, n1, 'Venda cancelada a pedido do cliente', { agora: new Date(autorizou.getTime() + 10 * 60000) });
   x = await nota(n1);
   confere('cancelada na SEFAZ (evento 110111)', r.ok && x.status === 'cancelada', JSON.stringify(r));
   r = await N.defineEmissorNfce(casa, { direto: false });

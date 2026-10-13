@@ -1014,6 +1014,18 @@ export async function marcaAvisado(casaId, id) {
 
 // ------------------------------------------------------------ depois de autorizada
 
+/** A hora da autorização no protocolo da SEFAZ (dhRecbto do nfeProc guardado), ou null. */
+export async function autorizadaNaSefazEm(casaId, id) {
+  const x = (await consulta('SELECT xml FROM nota_fiscal WHERE id = $1 AND casa_id = $2', [id, casaId])).rows[0]?.xml;
+  if (!x) return null;
+  let xml;
+  try { xml = gunzipSync(x).toString('utf8'); } catch { return null; }
+  const prot = xml.slice(xml.indexOf('<protNFe'));
+  const m = prot.match(/<dhRecbto>([^<]+)<\/dhRecbto>/);
+  const t = m ? Date.parse(m[1]) : NaN;
+  return Number.isFinite(t) ? new Date(t) : null;
+}
+
 export async function cancela(casaId, id, justificativa, { pessoaId = null, agora = new Date() } = {}) {
   const j = validaJustificativa(justificativa);
   if (j.erro) return { erro: j.erro };
@@ -1021,7 +1033,10 @@ export async function cancela(casaId, id, justificativa, { pessoaId = null, agor
     const n = await notaDaCasa(casaId, id);
     if (!n) return { erro: 'Nota não encontrada.' };
     if (n.em_contingencia) return { erro: 'Esta NFC-e saiu em contingência e ainda não foi transmitida. Assim que a SEFAZ autorizar (em minutos), dá para cancelar.' };
-    const prazo = prazoDeCancelamento(n, agora);
+    // o prazo conta da hora da AUTORIZAÇÃO na SEFAZ (dhRecbto do protocolo), não
+    // de quando o nosso servidor ficou sabendo — o aviso do provedor ou a
+    // contingência transmitida depois chegam minutos (ou horas) mais tarde
+    const prazo = prazoDeCancelamento({ ...n, emitida_em: (await autorizadaNaSefazEm(casaId, n.id)) ?? n.emitida_em }, agora);
     if (!prazo.pode) return { erro: prazo.texto };
     const p = await emissorDaNota(casaId, n).catch(() => null);
     if (!p) return { erro: 'Empresa sem conexão com o emissor.' };
