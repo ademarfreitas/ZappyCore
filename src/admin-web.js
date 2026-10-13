@@ -24,10 +24,11 @@ import { paginaEntrarAdmin, paginaSenhaAdmin, paginaVisaoGeral, paginaClientes, 
 import { PLANOS } from './planos.js';
 import { listaDepoimentos, salvaDepoimento, removeDepoimento } from './depoimentos.js';
 import { paginaDepoimentos } from './html-admin.js';
+import { consoleDosParceiros } from './parceiros-web.js';
 
 const UUID = /^\/admin\/clientes\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
-export function rotasAdmin({ corpoCru, cabecalhosSeguros, hojeISO, cookie, mesmaOrigem, ipAcimaDoLimite }) {
+export function rotasAdmin({ corpoCru, cabecalhosSeguros, hojeISO, cookie, mesmaOrigem, ipAcimaDoLimite, appUrl = '' }) {
   const ipDe = (req) => String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
   const cabecalhos = (nonce, extra = {}) => ({
     'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store, private', 'referrer-policy': 'same-origin',
@@ -261,6 +262,8 @@ export function rotasAdmin({ corpoCru, cabecalhosSeguros, hojeISO, cookie, mesma
   }
 
   const ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+  // o programa de parceiros (parceiros-web.js): lista, cadastro, ficha, pagar
+  const parceiros = consoleDosParceiros({ adminOuEntrar, formulario, html, vai, hojeISO, appUrl });
 
   /** true se a rota é do console (e já respondeu). */
   return async function trata(req, res, url) {
@@ -270,6 +273,7 @@ export function rotasAdmin({ corpoCru, cabecalhosSeguros, hojeISO, cookie, mesma
     if (c === '/admin/entrar' && (get || post)) { await entrar(req, res); return true; }
     if (c === '/admin/senha' && (get || post)) { await senha(req, res, url); return true; }
     if (c === '/admin/sair' && post) { await sair(req, res); return true; }
+    if (await parceiros(req, res, url)) return true;
     if (post && new RegExp(`^/admin/clientes/${ID}/assinatura$`, 'i').test(c)) { await assinatura(req, res, url); return true; }
     if (post && (c === '/admin/custos/premissas' || c === '/admin/custos/fixos' || new RegExp(`^/admin/custos/fixos/${ID}$`, 'i').test(c))) {
       await postCustos(req, res, new URL(c, 'http://x')); return true;

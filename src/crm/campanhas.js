@@ -92,19 +92,21 @@ export async function filaDaCampanha(casaId, campanha, medidas, { empresa = '' }
   const compradores = await compradoresDoProduto(casaId, filtro.produto);
   const enviados = new Map((await consulta('SELECT cliente_id, enviado_em FROM campanha_envio WHERE campanha_id = $1', [campanha.id])).rows
     .map((x) => [x.cliente_id, x.enviado_em]));
-  const todos = filtraClientes(medidas.clientes, filtro, { compradores });
+  // quem pediu para sair (respondeu SAIR) não recebe — nem oferta, nem relacionamento
+  const todos = filtraClientes(medidas.clientes, filtro, { compradores }).filter((c) => !c.descadastrado);
   // quem já recebeu continua na lista (mesmo que tenha mudado de segmento)
   const ids = new Set(todos.map((c) => c.id));
-  for (const id of enviados.keys()) if (!ids.has(id)) { const c = medidas.clientes.find((x) => x.id === id); if (c) todos.push(c); }
+  for (const id of enviados.keys()) if (!ids.has(id)) { const c = medidas.clientes.find((x) => x.id === id); if (c && !c.descadastrado) todos.push(c); }
   const fila = todos.map((c) => {
     const msg = preenche(campanha.mensagem, { nome: c.nome, empresa });
     return { id: c.id, nome: c.nome, telefone: c.telefone, segmento: c.segmento, total: c.total, msg, zap: linkZap(c.telefone, msg), enviado: enviados.get(c.id) ?? null };
   });
   // sem telefone não entra na fila, mas a tela diz quantos ficaram de fora
   const semTelefone = fila.filter((x) => !x.zap).length;
+  const saiu = filtraClientes(medidas.clientes, filtro, { compradores }).filter((c) => c.descadastrado).length;
   const semAceite = campanha.tipo === 'oferta'
     ? filtraClientes(medidas.clientes, { ...campanha.filtro, ofertas: false }, { compradores }).filter((c) => !c.ofertas).length : 0;
-  return { fila: fila.filter((x) => x.zap).sort((a, b) => (!!a.enviado - !!b.enviado) || b.total - a.total), semTelefone, semAceite };
+  return { fila: fila.filter((x) => x.zap).sort((a, b) => (!!a.enviado - !!b.enviado) || b.total - a.total), semTelefone, semAceite, saiu };
 }
 
 export async function registraEnvio(casaId, campanhaId, clienteId) {

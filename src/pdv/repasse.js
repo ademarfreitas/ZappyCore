@@ -18,6 +18,8 @@
 import { consulta, transacao } from '../banco.js';
 import { contasPdv } from './config.js';
 import { audita } from '../auditoria.js';
+import { taxaContratadaDoRepasse, MARGEM_ALERTA } from './recebiveis.js';
+import { registraBaixa, sincronizaComLivro } from '../baixas.js';
 
 const cent = (v) => Math.round((Number(v) || 0) * 100) / 100;
 const somaDias = (iso, n) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
@@ -136,20 +138,30 @@ export async function confirmaRepasse(casaId, { dia, depositado, chaves, extrato
     const liquido = cent(bruto - taxa), diferenca = cent(depositado - liquido);
     if (diferenca > taxa + 0.005) return { erro: `O depósito (R$ ${depositado.toFixed(2).replace('.', ',')}) é maior que o bruto dessas vendas: falta venda nessa conta.` };
     const contas = await contasPdv(c, casaId);
+    // a taxa que a operadora cobrou de verdade, contra a contratada (por bandeira, modalidade e parcelas)
+    const cobrada = cent(bruto - depositado);
+    const contratada = await taxaContratadaDoRepasse(c, casaId, us);
     const rep = (await c.query(
-      `INSERT INTO repasse_cartao (casa_id, data, depositado, bruto, taxa_prevista, diferenca, vendas, extrato_id, pessoa_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`, [casaId, dia, depositado, bruto, taxa, diferenca, us.length, extratoId, pessoaId])).rows[0];
-    // o que ainda estava "a cair" fica pago no dia do depósito
-    const baixados = (await c.query(
-      `UPDATE movimento SET situacao = 'baixado', valor_baixado = valor, baixado_em = $2 WHERE id = ANY($1::uuid[]) AND situacao = 'pendente' RETURNING id`, [ids, dia])).rows.map((x) => x.id);
+      `INSERT INTO repasse_cartao (casa_id, data, depositado, bruto, taxa_prevista, diferenca, vendas, extrato_id, pessoa_id, taxa_contratada, taxa_cobrada)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`, [casaId, dia, depositado, bruto, taxa, diferenca, us.length, extratoId, pessoaId, contratada, cobrada])).rows[0];
+    // o que ainda estava "a cair" fica pago no dia do depósito, pelo livro de pagamentos (baixas.js)
+    const abertos = (await c.query(
+      `SELECT id, (valor - COALESCE(valor_baixado, 0))::float AS falta FROM movimento WHERE id = ANY($1::uuid[]) AND situacao = 'pendente' ORDER BY id`, [ids])).rows;
+    const baixados = [];
+    for (const m of abertos) {
+      if (m.falta > 0.004) await registraBaixa(c, { casaId, movimentoId: m.id, valor: cent(m.falta), data: dia, meio: 'cartão' });
+      baixados.push(m.id);
+    }
     await c.query('UPDATE movimento SET repasse_id = $2 WHERE id = ANY($1::uuid[])', [ids, rep.id]);
     const efeitos = { baixados, taxas: [], ajuste: null, transferencia: null };
     if (diferenca < -0.004) {
       // a operadora cobrou mais que o contratado: a diferença é taxa também
+      // (nasce em aberto e é paga pelo livro, no dia do depósito)
       efeitos.ajuste = (await c.query(
-        `INSERT INTO movimento (casa_id, tipo, valor, data_fato, data_caixa, situacao, bolso, categoria, carteira_id, valor_baixado, baixado_em, repasse_id)
-         VALUES ($1, 'saida', $2, $3, $3, 'baixado', 'negocio', 'taxas_cartao', $4, $2, $3, $5) RETURNING id`,
+        `INSERT INTO movimento (casa_id, tipo, valor, data_fato, data_caixa, situacao, bolso, categoria, carteira_id, valor_baixado, repasse_id)
+         VALUES ($1, 'saida', $2, $3, $3, 'pendente', 'negocio', 'taxas_cartao', $4, 0, $5) RETURNING id`,
         [casaId, -diferenca, dia, contas.maquininha, rep.id])).rows[0].id;
+      await registraBaixa(c, { casaId, movimentoId: efeitos.ajuste, valor: -diferenca, data: dia, meio: 'cartão' });
     } else if (diferenca > 0.004) {
       // cobrou menos: a taxa prevista diminui (da maior para a menor)
       let resta = diferenca;
@@ -170,7 +182,8 @@ export async function confirmaRepasse(casaId, { dia, depositado, chaves, extrato
       [casaId, depositado, dia, contas.maquininha, contas.banco, rep.id])).rows[0].id;
     await c.query('UPDATE repasse_cartao SET efeitos = $2 WHERE id = $1', [rep.id, JSON.stringify(efeitos)]);
     if (extratoId) await c.query(`UPDATE extrato_bancario SET situacao = 'conciliado', movimento_id = $2 WHERE id = $1`, [extratoId, efeitos.transferencia]);
-    return { ok: true, id: rep.id, vendas: us.length, bruto, taxa, liquido, diferenca, depositado };
+    const acima = cobrada > contratada + MARGEM_ALERTA ? cent(cobrada - contratada) : 0;
+    return { ok: true, id: rep.id, vendas: us.length, bruto, taxa, liquido, diferenca, depositado, contratada, cobrada, acima };
   });
   if (r.ok) await audita(casaId, { pessoaId, entidade: 'repasse_cartao', entidadeId: r.id, acao: 'conciliou', depois: { depositado, vendas: r.vendas, diferenca: r.diferenca, extrato: extratoId } });
   return r;
@@ -187,7 +200,12 @@ export async function desfazRepasse(casaId, id, { pessoaId = null } = {}) {
     for (const t of ef.taxas ?? []) {
       await c.query(`UPDATE movimento SET valor = $2, cancelado_em = NULL, valor_baixado = CASE WHEN situacao = 'baixado' THEN $2 ELSE valor_baixado END WHERE id = $1 AND casa_id = $3`, [t.id, t.valor, casaId]);
     }
-    if (ef.baixados?.length) await c.query(`UPDATE movimento SET situacao = 'pendente', valor_baixado = 0, baixado_em = NULL WHERE id = ANY($1::uuid[]) AND casa_id = $2`, [ef.baixados, casaId]);
+    if (ef.baixados?.length) {
+      // tira do livro os pagamentos que o repasse fez (no dia do depósito, meio 'cartão') e o movimento volta ao que o livro diz;
+      // outro pagamento da mesma conta no mesmo dia (feito à mão) fica onde está
+      await c.query(`DELETE FROM movimento_baixa WHERE casa_id = $2 AND movimento_id = ANY($1::uuid[]) AND data = $3::date AND meio = 'cartão'`, [ef.baixados, casaId, rep.data]);
+      await sincronizaComLivro(c, ef.baixados);
+    }
     await c.query('UPDATE movimento SET repasse_id = NULL WHERE repasse_id = $1 AND casa_id = $2', [id, casaId]);
     if (rep.extrato_id) await c.query(`UPDATE extrato_bancario SET situacao = 'pendente', movimento_id = NULL WHERE id = $1 AND casa_id = $2`, [rep.extrato_id, casaId]);
     await c.query('DELETE FROM repasse_cartao WHERE id = $1', [id]);
@@ -201,10 +219,14 @@ export async function desfazRepasse(casaId, id, { pessoaId = null } = {}) {
 export async function repassesRecentes(casaId, limite = 30) {
   return (await consulta(
     `SELECT id, data::text AS data, depositado::float AS depositado, bruto::float AS bruto, taxa_prevista::float AS taxa_prevista,
-            diferenca::float AS diferenca, vendas, extrato_id IS NOT NULL AS do_extrato, criado_em
+            diferenca::float AS diferenca, vendas, extrato_id IS NOT NULL AS do_extrato, criado_em,
+            taxa_contratada::float AS taxa_contratada, taxa_cobrada::float AS taxa_cobrada
        FROM repasse_cartao WHERE casa_id = $1 ORDER BY data DESC, criado_em DESC LIMIT $2`, [casaId, limite])).rows
     .map((x) => ({ ...x, taxaReal: cent(x.taxa_prevista - x.diferenca), pctReal: x.bruto > 0 ? Math.round(((x.taxa_prevista - x.diferenca) / x.bruto) * 10000) / 100 : null,
-      pctPrevisto: x.bruto > 0 ? Math.round((x.taxa_prevista / x.bruto) * 10000) / 100 : null }));
+      pctPrevisto: x.bruto > 0 ? Math.round((x.taxa_prevista / x.bruto) * 10000) / 100 : null,
+      // acima do contrato (null: repasse de antes da tabela de taxas contratadas)
+      acima: x.taxa_contratada === null ? null : (x.taxa_cobrada > x.taxa_contratada + MARGEM_ALERTA ? cent(x.taxa_cobrada - x.taxa_contratada) : 0),
+      pctContratado: x.taxa_contratada !== null && x.bruto > 0 ? Math.round((x.taxa_contratada / x.bruto) * 10000) / 100 : null }));
 }
 
 /**

@@ -8,6 +8,7 @@
  * Regras simples e auditáveis, calculadas no banco: nada de IA aqui.
  */
 import { consulta, transacao } from './banco.js';
+import { alertasDeValidade } from './lote.js';
 
 const reais = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const somaDias = (iso, n) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
@@ -31,7 +32,7 @@ export async function abreTarefa(casaId, t) {
 }
 
 /** As regras: devolve as tarefas que deveriam existir hoje (pura sobre os dados). */
-export function regras({ hoje, acoes = [], estoque = [], estouradas = [], contratos = [], aprovacoes = 0 }) {
+export function regras({ hoje, acoes = [], estoque = [], estouradas = [], contratos = [], aprovacoes = 0, validade = null }) {
   const mes = hoje.slice(0, 7);
   const t = [];
   for (const a of acoes) {
@@ -50,6 +51,15 @@ export function regras({ hoje, acoes = [], estoque = [], estouradas = [], contra
   for (const c of contratos) {
     t.push({ origem: 'contrato', chave: `contrato:${c.id}:${c.evento}:${c.data}`, titulo: c.evento === 'fim' ? `Contrato "${c.rotulo}" termina em ${c.data.split('-').reverse().join('/')}` : `Reajuste do contrato "${c.rotulo}" em ${c.data.split('-').reverse().join('/')}`,
       detalhe: c.evento === 'fim' ? 'Renovar, renegociar ou encerrar.' : `Índice: ${String(c.indice ?? '').toUpperCase()}. Confira e avise o cliente.`, nivel: 'azul', prazo: c.data, link: '/contratos' });
+  }
+  // lote e validade (lote.js): vencido com saldo é dinheiro parado; vencendo em 30 dias, dá para promover ou devolver
+  if (validade?.total?.vencidos) {
+    t.push({ origem: 'validade', chave: `validade:vencido:${hoje}`, titulo: `${validade.total.vencidos} lote${validade.total.vencidos === 1 ? '' : 's'} vencido${validade.total.vencidos === 1 ? '' : 's'} com saldo (${reais(validade.total.valorVencido)})`,
+      detalhe: `Tire da prateleira: descarte (contagem) ou devolva ao fornecedor. ${validade.vencidos.slice(0, 5).map((l) => `${l.produto} lote ${l.lote}`).join('; ')}`, nivel: 'vermelho', prazo: hoje, link: '/estoque/lotes' });
+  }
+  if (validade?.total?.vencendo) {
+    t.push({ origem: 'validade', chave: `validade:vencendo:${hoje.slice(0, 7)}`, titulo: `${validade.total.vencendo} lote${validade.total.vencendo === 1 ? '' : 's'} vence${validade.total.vencendo === 1 ? '' : 'm'} em até 30 dias (${reais(validade.total.valorVencendo)})`,
+      detalhe: `Faça promoção ou combine a troca com o fornecedor. ${validade.vencendo.slice(0, 5).map((l) => `${l.produto} lote ${l.lote} (${l.validade.split('-').reverse().join('/')})`).join('; ')}`, nivel: 'ambar', prazo: validade.vencendo[0]?.validade ?? hoje, link: '/estoque/lotes' });
   }
   if (aprovacoes > 0) {
     t.push({ origem: 'aprovacao', chave: `aprovacao:${hoje}`, titulo: `${aprovacoes} aprovaç${aprovacoes === 1 ? 'ão pendente' : 'ões pendentes'}`,
@@ -89,13 +99,14 @@ async function contratosProximos(casaId, hoje) {
 
 /** Roda as regras e abre o que faltar. Devolve quantas abriu. */
 export async function atualizaTarefas(casaId, hoje, { acoes = [], estouradas = [] } = {}) {
-  const [estoque, contratos, aprov] = await Promise.all([
+  const [estoque, contratos, aprov, validade] = await Promise.all([
     estoqueAcabando(casaId, hoje).catch(() => []),
     contratosProximos(casaId, hoje).catch(() => []),
     consulta(`SELECT count(*)::int n FROM aprovacao WHERE casa_id = $1 AND situacao = 'pendente'`, [casaId]).then((r) => r.rows[0].n).catch(() => 0),
+    alertasDeValidade(casaId, hoje).catch(() => null),
   ]);
   let novas = 0;
-  for (const t of regras({ hoje, acoes, estoque, estouradas, contratos, aprovacoes: aprov })) {
+  for (const t of regras({ hoje, acoes, estoque, estouradas, contratos, aprovacoes: aprov, validade })) {
     const r = await abreTarefa(casaId, t);
     if (r.nova) novas++;
   }

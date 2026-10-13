@@ -470,6 +470,7 @@ export function paginaCampanha({ dono, plano, nonce, campanha, fila, retorno, po
     ${kpi('Vendeu', reaisCurto(retorno.vendido), 'compras de quem recebeu, até 7 dias depois')}
   </div>
   ${fila.semAceite ? `<div class="aviso" style="margin-top:12px">${fila.semAceite} ${fila.semAceite === 1 ? 'cliente do grupo ficou' : 'clientes do grupo ficaram'} de fora por não ter aceitado ofertas.</div>` : ''}
+  ${fila.saiu ? `<div class="dica" style="margin-top:8px">${fila.saiu} ${fila.saiu === 1 ? 'cliente pediu' : 'clientes pediram'} para não receber mensagens (respondeu SAIR) e ${fila.saiu === 1 ? 'ficou' : 'ficaram'} de fora.</div>` : ''}
   <section class="cx" style="margin-top:16px"><h2 style="margin:0">Enviar</h2><div class="dica" style="margin-bottom:6px">Toque em "Enviar": abre o seu WhatsApp com a mensagem do cliente. Quem já foi fica marcado.</div>
     <details style="margin-bottom:8px"><summary class="dica" style="cursor:pointer">Ver a mensagem</summary><div style="white-space:pre-wrap;font-size:13.5px;background:#F7F9FC;border-radius:9px;padding:10px 12px;margin-top:6px">${esc(campanha.mensagem)}</div></details>
     ${fila.fila.map((x) => `<div class="acao-l"><div class="q"><div class="nm"><a href="/clientes/${esc(x.id)}">${esc(x.nome)}</a> ${seloSegmento(x.segmento)}</div><div class="ds">${x.enviado ? `✓ enviada ${quando(x.enviado)}` : 'ainda não'}</div></div>

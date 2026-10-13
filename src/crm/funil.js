@@ -8,6 +8,7 @@
  */
 import { consulta, transacao } from '../banco.js';
 import { ORIGENS } from './metricas.js';
+import { casaCadastro } from '../casar.js';
 
 export const ETAPAS = {
   contato: { rotulo: 'Contato', prob: 10, dica: 'Chegou: alguém pediu informação.' },
@@ -109,10 +110,17 @@ export async function moveEtapa(casaId, id, para, { motivo = null, motivoTexto =
     if (o.etapa === para) return { ok: true };
     let clienteId = o.cliente_id;
     if (para === 'ganho' && !clienteId) {
-      clienteId = (await c.query(
-        `INSERT INTO cliente (casa_id, nome, telefone) VALUES ($1, $2, $3)
-         ON CONFLICT (casa_id, nome) DO UPDATE SET telefone = COALESCE(cliente.telefone, EXCLUDED.telefone) RETURNING id`,
-        [casaId, o.contato_nome, o.contato_tel])).rows[0].id;
+      // o lead vira cliente: casa pelo telefone e só então pelo nome — um
+      // cliente antigo com o mesmo nome e OUTRO telefone é outra pessoa, e
+      // fundir os dois punha a conta de um na carteira do outro (auditoria 07/10)
+      const achou = await casaCadastro(c, 'cliente', casaId, { nome: o.contato_nome, telefone: o.contato_tel });
+      if (achou.achado) {
+        clienteId = achou.achado.id;
+        if (o.contato_tel && !achou.achado.telefone) await c.query('UPDATE cliente SET telefone = $2 WHERE id = $1', [clienteId, o.contato_tel]);
+      } else {
+        clienteId = (await c.query('INSERT INTO cliente (casa_id, nome, telefone) VALUES ($1, $2, $3) RETURNING id',
+          [casaId, achou.nomeLivre, o.contato_tel])).rows[0].id;
+      }
     }
     const fecha = para === 'ganho' || para === 'perdido';
     await c.query(

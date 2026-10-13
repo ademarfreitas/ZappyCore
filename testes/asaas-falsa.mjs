@@ -159,6 +159,13 @@ ${checkout.voltar ? `<p style="text-align:center;margin-top:18px"><a href="${che
       cobrancas.set(id, c);
       return json(res, 200, c);
     }
+    // o Pix da cobrança (copia e cola): só para a que ainda está em aberto, como o provedor
+    if ((m = p.match(/^\/payments\/([^/]+)\/pixQrCode$/)) && req.method === 'GET') {
+      const c = cobrancas.get(m[1]);
+      if (!c || c.deleted) return erro(res, 404, 'Cobrança não encontrada.');
+      if (!['PENDING', 'OVERDUE'].includes(c.status)) return erro(res, 400, 'Cobrança já paga.');
+      return json(res, 200, { encodedImage: 'iVBORw0KGgo=', payload: `00020126580014br.gov.bcb.pix0136falsa-${c.id}5204000053039865406${c.value.toFixed(2)}6304ABCD`, expirationDate: `${c.dueDate} 23:59:59` });
+    }
     if ((m = p.match(/^\/payments\/([^/]+)$/)) && req.method === 'GET') {
       const c = cobrancas.get(m[1]);
       return c ? json(res, 200, c) : erro(res, 404, 'Cobrança não encontrada.');

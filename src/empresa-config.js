@@ -59,7 +59,7 @@ export function rotasDaEmpresaConfig(d) {
       if (!temPdv && acao !== 'testar') erro = `A maquininha integrada é do PDV (${planoQueTem('pdv')?.nome ?? '+Empresa Plus'}).`;
       else if (acao === 'maquininha') {
         const provedor = f.get('provedor');
-        const r = await salvaMaquininha(dono.casaId, { provedor, deviceId: f.get('device'), token: f.get('token'), pixEmail: f.get('pix_email') });
+        const r = await salvaMaquininha(dono.casaId, { provedor, deviceId: f.get(provedor === 'stone' ? 'stone_serial' : 'device'), token: f.get('token'), pixEmail: f.get('pix_email'), extra: Object.fromEntries(f) });
         if (r.erro) erro = r.erro;
         else {
           aviso = provedor === 'nenhum' ? 'Integração desligada: o operador digita a bandeira e a autorização no PDV.' : 'Maquininha salva.';

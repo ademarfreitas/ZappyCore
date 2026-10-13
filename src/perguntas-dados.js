@@ -13,7 +13,7 @@ import { competencia } from './consultas.js';
 import { decifra } from './cifra.js';
 import { emDias } from './perguntas.js';
 import { relFornecedores, contasDoFornecedor } from './relatorios.js';
-import { LIVRO_DO_CAIXA } from './caixa.js';
+import { BAIXAS, LIVRO_DO_CAIXA, MEXE_NO_CAIXA } from './caixa.js';
 import { RESPOSTAS_GESTAO, perfilPode } from './respostas-gestao.js';
 import { acessoDoPerfil } from './perfis.js';
 
@@ -272,13 +272,13 @@ R.a_pagar = async (casaId, p, hoje) => {
 
 async function totais(casaId, de, ate) {
   const r = (await consulta(
-    `SELECT COALESCE(SUM(valor) FILTER (WHERE tipo = 'entrada'), 0) AS entrou,
-            COALESCE(SUM(valor) FILTER (WHERE tipo = 'saida'), 0) AS saiu,
-            COUNT(*) FILTER (WHERE tipo = 'entrada') AS n_entradas,
-            COUNT(*) FILTER (WHERE tipo = 'saida') AS n_saidas
-       FROM movimento
-      WHERE casa_id = $1 AND ${NEG} AND tipo <> 'transferencia' AND situacao = 'baixado'
-        AND baixado_em BETWEEN $2 AND $3`, [casaId, de, ate])).rows[0];
+    // pelo livro de pagamentos: cada pagamento na data dele, parcial incluído
+    `SELECT COALESCE(SUM(b.valor) FILTER (WHERE m.tipo = 'entrada'), 0) AS entrou,
+            COALESCE(SUM(b.valor) FILTER (WHERE m.tipo = 'saida'), 0) AS saiu,
+            COUNT(*) FILTER (WHERE m.tipo = 'entrada') AS n_entradas,
+            COUNT(*) FILTER (WHERE m.tipo = 'saida') AS n_saidas
+       FROM ${BAIXAS}
+      WHERE ${MEXE_NO_CAIXA} AND b.data BETWEEN $2 AND $3`, [casaId, de, ate])).rows[0];
   return { entrou: Number(r.entrou), saiu: Number(r.saiu), nEntradas: Number(r.n_entradas), nSaidas: Number(r.n_saidas) };
 }
 
@@ -291,9 +291,8 @@ R.entrou = async (casaId, p) => {
 R.saiu = async (casaId, p) => {
   const { de, ate, rotulo } = p.periodo;
   const cats = (await consulta(
-    `SELECT c.rotulo, SUM(m.valor) AS total FROM movimento m JOIN categoria c ON c.id = m.categoria
-      WHERE m.casa_id = $1 AND m.bolso = 'negocio' AND m.cancelado_em IS NULL AND m.tipo = 'saida' AND m.situacao = 'baixado'
-        AND m.baixado_em BETWEEN $2 AND $3
+    `SELECT c.rotulo, SUM(b.valor) AS total FROM ${BAIXAS} JOIN categoria c ON c.id = m.categoria
+      WHERE ${MEXE_NO_CAIXA} AND m.tipo = 'saida' AND b.data BETWEEN $2 AND $3
       GROUP BY c.rotulo ORDER BY 2 DESC`, [casaId, de, ate])).rows.map((x) => ({ rotulo: x.rotulo, total: Number(x.total) }));
   if (!cats.length) return `Não saiu nada ${rotulo} — pelo menos nada lançado como pago.`;
   if (p.com) {
@@ -304,10 +303,9 @@ R.saiu = async (casaId, p) => {
     // não é categoria: procura no que foi escrito ("gasolina", "aluguel") e
     // no fornecedor. A descrição é cifrada — a busca decifra aqui, no servidor.
     const itens = (await consulta(
-      `SELECT m.valor, m.descricao_cifrada, m.descricao_chave, f.nome AS fornecedor
-         FROM movimento m LEFT JOIN fornecedor f ON f.id = m.fornecedor_id
-        WHERE m.casa_id = $1 AND m.bolso = 'negocio' AND m.cancelado_em IS NULL AND m.tipo = 'saida' AND m.situacao = 'baixado'
-          AND m.baixado_em BETWEEN $2 AND $3`, [casaId, de, ate])).rows
+      `SELECT b.valor, m.descricao_cifrada, m.descricao_chave, f.nome AS fornecedor
+         FROM ${BAIXAS} LEFT JOIN fornecedor f ON f.id = m.fornecedor_id
+        WHERE ${MEXE_NO_CAIXA} AND m.tipo = 'saida' AND b.data BETWEEN $2 AND $3`, [casaId, de, ate])).rows
       .filter((x) => tira(x.descricao_cifrada ? decifra(x.descricao_cifrada, x.descricao_chave) : '').includes(alvo) || tira(x.fornecedor).includes(alvo));
     if (itens.length) return `*Com ${p.com} ${rotulo}: ${reais(soma(itens, 'valor'))}* (${plural(itens.length, 'lançamento pago', 'lançamentos pagos')})`;
     return `Não achei gasto pago com "${p.com}" ${rotulo}. No total saiu ${reais(soma(cats, 'total'))}.`;

@@ -8,6 +8,8 @@
  */
 import { consulta, semAcentoSql } from './banco.js';
 import { periodo as periodoDe, competencia, resultadoPorMes } from './consultas.js';
+import { resultadoDoPeriodo } from './resultado.js';
+import { ajustesDoPeriodo } from './cmv.js';
 import { riscoDoCliente } from './analise.js';
 import { decifra } from './cifra.js';
 
@@ -34,6 +36,7 @@ export const CATEGORIA = {
   estrutura: 'Aluguel, luz e contas', impostos: 'Impostos e taxas', transporte_neg: 'Transporte e frete',
   marketing: 'Divulgação', prolabore: 'Pró-labore', outros_neg: 'Outros',
   taxas_cartao: 'Taxas de cartão', devolucao: 'Devolução de venda', quebra_caixa: 'Diferença de caixa', sobra_caixa: 'Sobra de caixa',
+  reembolso: 'Reembolso de devolução',
 };
 
 // --------------------------------------------------------------- clientes
@@ -301,7 +304,9 @@ export async function relFornecedores(casaId, hoje, codigo = 'mes') {
             COUNT(m.id) FILTER (WHERE ${aberta}) AS contas,
             MIN(m.data_caixa) FILTER (WHERE ${aberta})::text AS primeiro,
             COALESCE(SUM(m.valor) FILTER (WHERE m.data_fato BETWEEN $3::date AND $4::date), 0) AS comprado,
-            COALESCE(SUM(m.valor_baixado) FILTER (WHERE m.baixado_em BETWEEN $3::date AND $4::date), 0) AS pago,
+            -- pago no período: cada pagamento na data dele (livro movimento_baixa)
+            COALESCE(SUM((SELECT SUM(b.valor) FROM movimento_baixa b
+                           WHERE b.movimento_id = m.id AND b.data BETWEEN $3::date AND $4::date)), 0) AS pago,
             MAX(m.data_fato)::text AS ultimo
        FROM fornecedor f
        LEFT JOIN movimento m ON m.fornecedor_id = f.id AND m.casa_id = f.casa_id
@@ -398,12 +403,12 @@ export async function relInadimplentes(casaId, hoje) {
 
 export async function relEstoque(casaId, hoje) {
   const r = await consulta(
-    `SELECT p.nome, p.estoque, p.estoque_minimo, p.custo, p.preco,
+    `SELECT p.nome, p.estoque, p.estoque_minimo, p.custo, p.preco, p.grade_id, g.nome AS grade,
             COALESCE((SELECT -SUM(e.quantidade) FROM estoque_movimento e
                        WHERE e.produto_id = p.id AND e.tipo = 'saida'
                          AND e.criado_em >= ($2::date - 30)), 0) AS saiu30,
             (SELECT max(e.criado_em)::date::text FROM estoque_movimento e WHERE e.produto_id = p.id) AS mexido
-       FROM produto p
+       FROM produto p LEFT JOIN produto_grade g ON g.id = p.grade_id
       WHERE p.casa_id = $1 AND p.ativo AND p.tipo = 'produto'
       ORDER BY p.nome`,
     [casaId, hoje]);
@@ -422,12 +427,22 @@ export async function relEstoque(casaId, hoje) {
       diasDeEstoque: saiu30 > 0 && estoque > 0 ? Math.floor(estoque / (saiu30 / 30)) : null,
       mexido: x.mexido,
       situacao,
+      gradeId: x.grade_id ?? null,
+      grade: x.grade ?? null,
     };
   });
   const ordem = { negativo: 0, zerado: 1, baixo: 2, ok: 3 };
   linhas.sort((a, b) => ordem[a.situacao] - ordem[b.situacao] || a.nome.localeCompare(b.nome, 'pt-BR'));
+  // produto com grade: a soma do modelo (e a tela abre por variação)
+  const grades = new Map();
+  for (const l of linhas.filter((x) => x.gradeId)) {
+    const g = grades.get(l.gradeId) ?? grades.set(l.gradeId, { id: l.gradeId, nome: l.grade, variacoes: 0, estoque: 0, valorEmEstoque: 0, saiu30: 0, repor: 0 }).get(l.gradeId);
+    g.variacoes++; g.estoque = Math.round((g.estoque + l.estoque) * 1000) / 1000; g.valorEmEstoque = cent(g.valorEmEstoque + l.valorEmEstoque);
+    g.saiu30 = Math.round((g.saiu30 + l.saiu30) * 1000) / 1000; if (l.situacao !== 'ok') g.repor++;
+  }
   return {
     linhas,
+    grades: [...grades.values()],
     total: {
       produtos: linhas.length,
       valor: cent(linhas.reduce((s, l) => s + l.valorEmEstoque, 0)),
@@ -446,44 +461,29 @@ export async function relEstoque(casaId, hoje) {
  */
 export async function relDre(casaId, hoje, codigo = 'mes') {
   const p = periodoDe(codigo, hoje);
-  const [atual, anterior, porCategoria, seis] = await Promise.all([
-    resultadoDe(casaId, p.de, p.ate),
-    resultadoDe(casaId, p.anterior.de, p.anterior.ate),
-    consulta(
-      `SELECT c.id, c.rotulo, c.tipo_dre, COALESCE(SUM(m.valor), 0) AS total
-         FROM movimento m JOIN categoria c ON c.id = m.categoria
-        WHERE m.casa_id = $1 AND m.bolso = 'negocio' AND m.cancelado_em IS NULL AND m.tipo = 'saida'
-          AND ${competencia()} BETWEEN $2 AND $3
-        GROUP BY c.id, c.rotulo, c.tipo_dre ORDER BY 4 DESC`, [casaId, p.de, p.ate]),
+  // a mesma regra do painel, da tendência e da DRE gerencial (resultado.js)
+  const [atual, anterior, seis] = await Promise.all([
+    resultadoDoPeriodo(casaId, p.de, p.ate),
+    resultadoDoPeriodo(casaId, p.anterior.de, p.anterior.ate),
     resultadoPorMes(casaId, p.ate, 6),
   ]);
-  const linhas = porCategoria.rows.map((x) => ({ id: x.id, rotulo: x.rotulo, tipo: x.tipo_dre, total: cent(x.total) }));
+  // a compra de mercadoria do período, que virou estoque (cmv.js): a tela explica por que ela não é custo
+  const aj = (await ajustesDoPeriodo([casaId], p.de, p.ate)).porCasa[casaId];
+  const enxuto = (r) => ({
+    // faturamento = vendas do período (bruto); a devolução sai em seguida e dá a receita líquida
+    faturamento: cent(r.faturamento + r.devolucoes), devolucoes: r.devolucoes, receitaLiquida: r.faturamento, cmv: r.cmv,
+    custos: r.custos, despesas: r.despesas, lucroBruto: r.lucroBruto, resultado: r.resultado,
+    distribuicao: r.distribuicao, sobra: r.sobra, margemBruta: r.margemBruta, margem: r.margem,
+  });
+  const linhas = atual.categorias.filter((l) => l.total !== 0);
   return {
     periodo: p,
-    atual,
-    anterior,
+    atual: { ...enxuto(atual), compraParaEstoque: aj?.controlaEstoque ? aj.compraMercadoria : 0 },
+    anterior: enxuto(anterior),
     custos: linhas.filter((l) => l.tipo === 'custo'),
     despesas: linhas.filter((l) => l.tipo === 'despesa'),
     meses: seis,
-    total: atual,
-  };
-}
-
-async function resultadoDe(casaId, de, ate) {
-  const r = await consulta(
-    `SELECT c.tipo_dre, COALESCE(SUM(m.valor), 0) AS total
-       FROM movimento m JOIN categoria c ON c.id = m.categoria
-      WHERE m.casa_id = $1 AND m.bolso = 'negocio' AND m.cancelado_em IS NULL AND m.tipo <> 'transferencia'
-        AND ${competencia()} BETWEEN $2 AND $3
-      GROUP BY c.tipo_dre`, [casaId, de, ate]);
-  const por = Object.fromEntries(r.rows.map((x) => [x.tipo_dre, cent(x.total)]));
-  const faturamento = por.receita ?? 0, custos = por.custo ?? 0, despesas = por.despesa ?? 0;
-  const lucroBruto = cent(faturamento - custos);
-  const resultado = cent(lucroBruto - despesas);
-  return {
-    faturamento, custos, despesas, lucroBruto, resultado,
-    margemBruta: faturamento > 0 ? Math.round((lucroBruto / faturamento) * 1000) / 10 : null,
-    margem: faturamento > 0 ? Math.round((resultado / faturamento) * 1000) / 10 : null,
+    total: enxuto(atual),
   };
 }
 

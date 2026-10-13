@@ -89,6 +89,8 @@ import { expiraCobrancas } from './pdv/maquininha.js';
 import { rotasDoCrm, crmDaFicha } from './crm/web.js';
 import { respostaCrm } from './crm/zap.js';
 import { rotasDaEmpresaConfig } from './empresa-config.js';
+import { rotasDaCobranca } from './cobranca/web.js';
+import { rodaRegua, ehSair, descadastraPorTelefone, textoDoDescadastro } from './cobranca/regua.js';
 import { rotasDeCompras } from './compras/web.js';
 import { rotasDeEstoque } from './estoque-web.js';
 import { registraAviso, avisosRecentes, naoLidos, marcaLidos, preferenciaDeAvisos, salvaPreferenciaDeAvisos, PREFERENCIAS } from './avisos.js';
@@ -111,9 +113,12 @@ import { abreTarefa, atualizaTarefas, tarefasDaCasa, atribui, conclui, textoDaTa
 import { vendaPrecisaAprovar, dadosDoPedido, executaVendaAprovada } from './alcada-venda.js';
 import { alcadasDaCasa, validaAlcadas, salvaAlcadas, aprova as aprovaAlcada, precisa as precisaAprovacao, pede as pedeAprovacao, decide, aprovacoesDaCasa, textoDoPedido as textoDoPedidoAprovacao, registraExecutor } from './aprovacoes.js';
 import { trilha, audita } from './auditoria.js';
+import { ehMesFechado, mensagemMesFechado } from './fechamento.js';
 import { validaContrato, criaContrato, contratosDaCasa, receitaRecorrente, aplicaReajustes, encerraContrato } from './contratos.js';
 import { comissoesDoMes, defineRegra, defineMeta, lancaComissoes } from './comissoes.js';
-import { importaExtrato, pendentesComSugestao, concilia as conciliaExtrato, conciliaAutomatico } from './conciliacao.js';
+import { importaExtrato, importaCsv, formatoDaCasa, pendentesComSugestao, concilia as conciliaExtrato, conciliaAutomatico } from './conciliacao.js';
+import { sugestoesPontuadas, aceitaEmLote, regrasDaCasa, criaRegra, apagaRegra } from './conciliacao-regras.js';
+import { taxasContratadas, salvaTaxaContratada, apagaTaxaContratada } from './pdv/recebiveis.js';
 import { sugestoesDoExtrato, sugereRepasse, confirmaRepasse, desfazRepasse, repassesRecentes, aReceberPorDia } from './pdv/repasse.js';
 import { criaChave, chavesDaCasa, revogaChave, autentica as autenticaApi, respondeApi, criaWebhook, webhooksDaCasa, apagaWebhook, disparaEvento, entregaFila, EVENTOS as EVENTOS_API } from './api-publica.js';
 import { sugestoes, criaPedido, pedidosDaCasa, pedidoDaCasa, mudaSituacao, textoDoPedido as textoDoPedidoCompra } from './reposicao.js';
@@ -121,6 +126,9 @@ import { paginaOrcamento, paginaProjecao, paginaMes, paginaTarefas, paginaAprova
 import { pedeAjuda, achaAjuda, textoDaAjuda } from './ajuda.js';
 import { depoimentosPublicados } from './depoimentos.js';
 import { codigoDoTexto, registraIndicacao, resumoDaIndicacao, textoDaIndicacao } from './indicacao.js';
+import { codigoDeParceiroDoTexto, vinculaParceiro } from './parceiros.js';
+import { rotasDosParceiros } from './parceiros-web.js';
+import { rotasDaMigracao } from './migracao-web.js';
 import { paginaInicio, paginaSegmento, paginaComecar, robots, sitemap } from './html-site.js';
 import { configDaCasa, notasDasVendas, vendaParaNota, rascunhoDaVenda, emite as emiteNota, pendenciasDa, notaDaCasa, listaNotas, marcaAvisado, cancela as cancelaNota } from './fiscal/notas.js';
 import { MODELOS } from './fiscal/regras.js';
@@ -287,6 +295,9 @@ function entradaDe(mensagem) {
     const escolha = mensagem.interactive?.button_reply ?? mensagem.interactive?.list_reply;
     if (escolha) return { tipo: 'escolha', id: escolha.id, texto: escolha.title };
   }
+  // botão de resposta rápida de uma mensagem-modelo (o "SAIR" da cobrança
+  // automática): chega como type 'button' e vale como o texto escrito
+  if (mensagem.type === 'button' && mensagem.button?.text) return { tipo: 'texto', texto: mensagem.button.text };
   return null;
 }
 
@@ -357,6 +368,19 @@ async function responde(mensagem, valor) {
 async function conversa(de, entrada, origem = 'texto') {
   let estado = await carregaConversa(de);
 
+  // SAIR de quem recebeu cobrança automática (cobranca/regua.js): o cliente
+  // da empresa para de receber cobrança e campanha. Só quando o número já foi
+  // cobrado pelo Zappy — senão o "sair" é de outra conversa — e nunca no meio
+  // das perguntas da empresa, onde "sair" é parar de responder.
+  if (temBanco() && entrada?.tipo === 'texto' && ehSair(entrada.texto) && !estado?.empresa?.campo) {
+    const empresas = await descadastraPorTelefone(de).catch((e) => { console.error('descadastro:', e.message); return []; });
+    if (empresas.length) {
+      console.log(`descadastro da cobrança: ${mascara(de)}`);
+      await enviaTexto(de, textoDoDescadastro(empresas));
+      return;
+    }
+  }
+
   // Direitos do titular: valem em qualquer ponto, até sem aceite dos termos
   // novos — ninguém pode ficar preso sem conseguir sair.
   if (await direitos(de, entrada, estado)) return;
@@ -381,7 +405,11 @@ async function conversa(de, entrada, origem = 'texto') {
       return;
     }
     const indicacao = codigoDoTexto(entrada.texto);
-    if (await enviaSaidas(de, [saudacao(APP_URL)])) await salvaConversa(de, indicacao ? { ...inicia(), indicacao } : inicia());
+    // o código do parceiro (parceiros.js) viaja junto, como o da indicação
+    const parceiro = codigoDeParceiroDoTexto(entrada.texto);
+    if (await enviaSaidas(de, [saudacao(APP_URL)])) {
+      await salvaConversa(de, { ...inicia(), ...(indicacao ? { indicacao } : {}), ...(parceiro ? { parceiro } : {}) });
+    }
     else console.warn('saudação não saiu; conversa não iniciada');
     return;
   }
@@ -458,6 +486,7 @@ async function conversa(de, entrada, origem = 'texto') {
       if (!casaId && temBanco()) throw new Error('salvaCasa não devolveu id');
       if (casaId) await iniciaTeste(casaId, hojeISO());
       if (casaId && novo.indicacao) await registraIndicacao(casaId, novo.indicacao).catch((e) => console.error('indicação no cadastro:', e.message));
+      if (casaId && novo.parceiro) await vinculaParceiro(casaId, novo.parceiro).catch((e) => console.error('parceiro no cadastro:', e.message));
       console.log(casaId ? 'cadastro gravado' : 'sem banco: cadastro só na conversa');
     } catch (erro) {
       console.error('falha ao gravar o cadastro:', erroSemDados(erro));
@@ -937,6 +966,8 @@ async function lancamento(telefone, texto, estado, { origem = 'texto', pronto = 
     if (antes) resposta += await avisoDeLimite(quem.casa_id, plano, antes);
     await enviaTexto(telefone, resposta);
   } catch (erro) {
+    // mês fechado (059): o banco recusou; dizer por quê, não "manda de novo"
+    if (ehMesFechado(erro)) return await enviaTexto(telefone, `🔒 ${mensagemMesFechado(erro)}`);
     console.error('falha ao registrar:', erroSemDados(erro));
     await enviaTexto(telefone, 'Não consegui registrar isso. Me manda de novo com outras palavras?');
   }
@@ -1115,6 +1146,7 @@ async function gravaLeitura(de, quem, estado, oque, hoje, plano, forcar) {
       await enviaTexto(de, texto);
     }
   } catch (erro) {
+    if (ehMesFechado(erro)) return await enviaTexto(de, `🔒 ${mensagemMesFechado(erro)}`);
     console.error('falha ao registrar leitura:', erroSemDados(erro));
     await enviaTexto(de, 'Li o documento, mas não consegui registrar. Me manda de novo?');
   }
@@ -1273,7 +1305,8 @@ function textoDaEntrada(x) {
   let t = `Entrada: +${un(x.quantidade)} ${plural(nome, x.quantidade)}. Agora são *${un(x.produto.estoque)}*.`;
   if (x.criado) t += `\n\nCriei o produto *${x.produto.nome}*. Para eu usar o preço nas vendas: _cadastrar ${nome} preço 50_`;
   // o valor da sugestão sai do custo cadastrado (antes era "600" fixo)
-  const custo = Number(x.produto.custo ?? 0) * Number(x.quantidade);
+  // o custo DESTA entrada (o produto agora tem o custo médio, que mistura as compras)
+  const custo = Number(x.custoDaEntrada ?? x.produto.custo ?? 0) * Number(x.quantidade);
   t += custo > 0
     ? `\n_Se ainda não lançou o pagamento dessa mercadoria: paguei ${String(Math.round(custo * 100) / 100).replace('.', ',')} de ${plural(nome, x.quantidade)}._`
     : '\n_Se ainda não lançou o pagamento dessa mercadoria, mande quanto foi: paguei 300 de mercadoria._';
@@ -2496,7 +2529,7 @@ function recursoDaRota(c) {
   if (c === '/equipe' || c.startsWith('/equipe/')) return 'equipe';
   if (c === '/pdv' || c.startsWith('/pdv/')) return 'pdv';
   if (c === '/crm' || c.startsWith('/crm/')) return 'crm';
-  if (c === '/estoque/nota') return 'estoque';
+  if (c === '/estoque/nota' || c === '/compras/devolucao' || c === '/estoque/depositos' || c === '/estoque/lotes') return 'estoque';
   if (c === '/produtos/grades' || c.startsWith('/produtos/grades/')) return 'estoque';
   if (c === '/estoque/lojas' || c === '/estoque/transferencias' || c.startsWith('/estoque/transferencias/')) return 'multiempresa';
   if (c === '/contador' || c.startsWith('/contador/')) return 'contador';
@@ -3446,8 +3479,9 @@ async function comecarWeb(req, res, url) {
   const numero = String(process.env.WHATSAPP_NUMERO_PUBLICO ?? '').replace(/\D/g, '');
   const plano = PLANOS_DO_SITE.includes(url.searchParams.get('plano')) ? url.searchParams.get('plano') : null;
   const ref = refValido(url.searchParams.get('ref'));
+  const parceiro = refValido(url.searchParams.get('parceiro'));
   if (!numero) return html(res, paginaComecar({}), { 'cache-control': 'no-store' });
-  const msg = `Oi! Quero testar o Zappy Core.${ref ? ` Indicação: ${ref}` : ''}`;
+  const msg = `Oi! Quero testar o Zappy Core.${ref ? ` Indicação: ${ref}` : ''}${parceiro ? ` Parceiro: ${parceiro}` : ''}`;
   const link = `https://wa.me/${numero}?text=${encodeURIComponent(msg)}`;
   return html(res, paginaComecar({ link, qr: qrSvg(link), plano }), { 'cache-control': 'no-store' });
 }
@@ -3817,6 +3851,20 @@ async function gestao2Web(req, res, url) {
         const ofx = String(campos.get('ofx') ?? '');
         if (!/<STMTTRN>/i.test(ofx)) erro = 'Esse arquivo não parece um extrato OFX.';
         else { const r = await importaExtrato(dono.casaId, ofx); return volta(`/conciliacao?feito=importou&n=${r.novas}&rep=${r.repetidas}`); }
+      } else if (acao === 'csv') {
+        // o CSV do banco ou da operadora, no formato que a empresa diz (e que fica lembrado)
+        const f = Object.fromEntries(['separador', 'data', 'valor', 'descricao', 'documento', 'saida', 'formatoData', 'decimal', 'conta'].map((k) => [k, campos.get(k)]));
+        const r = await importaCsv(dono.casaId, String(campos.get('csv') ?? ''), { ...f, cabecalho: campos.get('cabecalho') === '1' });
+        if (r.erro) erro = r.erro; else return volta(`/conciliacao?feito=importou&n=${r.novas}&rep=${r.repetidas}`);
+      } else if (acao === 'lote') {
+        const r = await aceitaEmLote(dono.casaId, { pessoaId: dono.pessoaId });
+        return volta(`/conciliacao?feito=lote&n=${r.feitas}&c=${r.criadas}`);
+      } else if (acao === 'regra') {
+        const r = await criaRegra(dono.casaId, { contem: campos.get('contem'), sentido: campos.get('sentido') ?? 'qualquer', categoria: campos.get('categoria'), pessoaId: dono.pessoaId });
+        if (r.erro) erro = r.erro; else return volta('/conciliacao?feito=regra');
+      } else if (acao === 'apagar_regra') {
+        await apagaRegra(dono.casaId, campos.get('id'), { pessoaId: dono.pessoaId });
+        return volta('/conciliacao?feito=regra_apagada');
       } else if (acao === 'auto') {
         const r = await conciliaAutomatico(dono.casaId, { pessoaId: dono.pessoaId });
         return volta(`/conciliacao?feito=auto&n=${r.feitas}`);
@@ -3833,10 +3881,14 @@ async function gestao2Web(req, res, url) {
     const [p, categorias] = await Promise.all([pendentesComSugestao(dono.casaId),
       consulta(`SELECT id, rotulo FROM categoria WHERE escopo = 'negocio' AND grupo_gerencial IS NOT NULL ORDER BY rotulo`).then((r) => r.rows)]);
     const cartao = await sugestoesDoExtrato(dono.casaId, p.linhas);
+    // a nota de confiança e as regras (conciliacao-regras.js), para as linhas que não são depósito da maquininha
+    const [notas, regras, formatoCsv] = await Promise.all([sugestoesPontuadas(dono.casaId, p.linhas.filter((l) => !cartao.has(l.id))), regrasDaCasa(dono.casaId), formatoDaCasa(dono.casaId)]);
     const nonce = randomBytes(16).toString('base64');
     const aviso = feito === 'importou' ? `${url.searchParams.get('n')} linha(s) nova(s) do extrato${Number(url.searchParams.get('rep')) ? ` (${url.searchParams.get('rep')} já estavam aqui)` : ''}.` : feito === 'auto' ? `${url.searchParams.get('n')} conciliada(s) automaticamente.`
-      : feito === 'cartao' ? `Depósito da maquininha conciliado: ${url.searchParams.get('n')} venda(s) no cartão recebidas.` : null;
-    return mostra(paginaConciliacao({ dono, plano, p, cartao, categorias, form, nonce, aviso, erro }), nonce);
+      : feito === 'cartao' ? `Depósito da maquininha conciliado: ${url.searchParams.get('n')} venda(s) no cartão recebidas.`
+      : feito === 'lote' ? `${url.searchParams.get('n')} linha(s) aceita(s) em lote${Number(url.searchParams.get('c')) ? `, ${url.searchParams.get('c')} com lançamento novo pelas regras` : ''}.`
+      : feito === 'regra' ? 'Regra salva: vale para as linhas pendentes e as próximas.' : feito === 'regra_apagada' ? 'Regra apagada.' : null;
+    return mostra(paginaConciliacao({ dono, plano, p, cartao, notas, regras, formatoCsv, categorias, form, nonce, aviso, erro }), nonce);
   }
   if (c === '/conciliacao/maquininha') {
     let erro = null, sugestao = null, pedido = null;
@@ -3847,7 +3899,13 @@ async function gestao2Web(req, res, url) {
         if (r.erro) erro = r.erro; else return volta('/conciliacao/maquininha?feito=desfeito');
       } else if (acao === 'confirmar') {
         const r = await confirmaRepasse(dono.casaId, { dia: campos.get('dia'), depositado: numeroDito(campos.get('valor') ?? ''), chaves: campos.getAll('chave'), pessoaId: dono.pessoaId });
-        if (r.erro) erro = r.erro; else return volta(`/conciliacao/maquininha?feito=ok&n=${r.vendas}&d=${r.diferenca}`);
+        if (r.erro) erro = r.erro; else return volta(`/conciliacao/maquininha?feito=ok&n=${r.vendas}&d=${r.diferenca}&a=${r.acima}`);
+      } else if (acao === 'taxa') {
+        const r = await salvaTaxaContratada(dono.casaId, { bandeira: campos.get('bandeira'), modalidade: campos.get('modalidade'), de: campos.get('de'), ate: campos.get('ate'), pct: campos.get('pct') });
+        if (r.erro) erro = r.erro; else return volta('/conciliacao/maquininha?feito=taxa');
+      } else if (acao === 'apagar_taxa') {
+        await apagaTaxaContratada(dono.casaId, campos.get('id'));
+        return volta('/conciliacao/maquininha?feito=taxa');
       } else {
         // "caiu um depósito": acha as vendas que ele paga
         pedido = { valor: campos.get('valor') ?? '', dia: /^\d{4}-\d{2}-\d{2}$/.test(campos.get('dia') ?? '') ? campos.get('dia') : hoje };
@@ -3859,11 +3917,11 @@ async function gestao2Web(req, res, url) {
         }
       }
     }
-    const [aReceber, repasses] = await Promise.all([aReceberPorDia(dono.casaId, hoje), repassesRecentes(dono.casaId)]);
-    const d = Number(url.searchParams.get('d'));
-    const aviso = feito === 'desfeito' ? 'Repasse desfeito: as vendas voltaram para "a receber".'
-      : feito === 'ok' ? `Conciliado: ${url.searchParams.get('n')} venda(s) no cartão recebidas.${d < -0.004 ? ` A operadora cobrou R$ ${(-d).toFixed(2).replace('.', ',')} a mais que a taxa contratada (lançado como taxa).` : d > 0.004 ? ` A taxa saiu R$ ${d.toFixed(2).replace('.', ',')} menor que a prevista.` : ''}` : null;
-    return mostra(paginaMaquininha({ dono, plano, aReceber, repasses, sugestao, pedido, form, hoje, aviso, erro }));
+    const [aReceber, repasses, taxas] = await Promise.all([aReceberPorDia(dono.casaId, hoje), repassesRecentes(dono.casaId), taxasContratadas(dono.casaId)]);
+    const d = Number(url.searchParams.get('d')), acima = Number(url.searchParams.get('a'));
+    const aviso = feito === 'desfeito' ? 'Repasse desfeito: as vendas voltaram para "a receber".' : feito === 'taxa' ? 'Taxas contratadas salvas.'
+      : feito === 'ok' ? `Conciliado: ${url.searchParams.get('n')} venda(s) no cartão recebidas.${d < -0.004 ? ` A taxa cobrada passou R$ ${(-d).toFixed(2).replace('.', ',')} da prevista (lançado como taxa).` : d > 0.004 ? ` A taxa saiu R$ ${d.toFixed(2).replace('.', ',')} menor que a prevista.` : ''}${acima > 0 ? ` ⚠️ A operadora cobrou R$ ${acima.toFixed(2).replace('.', ',')} acima da taxa contratada.` : ''}` : null;
+    return mostra(paginaMaquininha({ dono, plano, aReceber, repasses, taxas, sugestao, pedido, form, hoje, aviso, erro }));
   }
   if (c === '/integracoes') {
     let erro = null, tokenNovo = null, segredoNovo = null;
@@ -3888,8 +3946,9 @@ async function gestao2Web(req, res, url) {
         if (r.erro) erro = r.erro; else return volta(`/compras/reposicao?feito=pedido&n=${r.numero}`);
       } else if (acao === 'whatsapp') {
         const p = await pedidoDaCasa(dono.casaId, campos.get('id'));
-        if (p?.fornecedor_tel) {
-          await mudaSituacao(dono.casaId, p.id, 'enviado');
+        if (p?.fornecedor_tel && ['rascunho', 'enviado', 'parcial'].includes(p.situacao)) {
+          // mandar de novo um pedido já enviado não muda a situação
+          if (p.situacao === 'rascunho') await mudaSituacao(dono.casaId, p.id, 'enviado');
           const tel = String(p.fornecedor_tel).replace(/\D/g, '');
           res.writeHead(303, { location: `https://wa.me/${tel.length <= 11 ? `55${tel}` : tel}?text=${encodeURIComponent(textoDoPedidoCompra(p, dono.negocio ?? ''))}`, 'cache-control': 'no-store' }).end();
           return;
@@ -3929,7 +3988,13 @@ async function apiPublicaWeb(req, res, url) {
   if (req.method === 'POST') {
     try { corpo = JSON.parse((await corpoCru(req)).toString('utf8') || '{}'); } catch { return json(400, { erro: 'JSON inválido.' }); }
   }
-  const r = await respondeApi(chave, req.method, url.pathname.replace(/\/+$/, ''), url.searchParams, corpo, { hoje: hojeISO() });
+  let r;
+  try { r = await respondeApi(chave, req.method, url.pathname.replace(/\/+$/, ''), url.searchParams, corpo, { hoje: hojeISO() }); }
+  catch (e) {
+    // mês fechado (059): 409 com a frase, para o sistema do outro lado mostrar
+    if (ehMesFechado(e)) return json(409, { erro: mensagemMesFechado(e), codigo: 'mes_fechado' });
+    throw e;
+  }
   json(r.status, r.corpo);
 }
 
@@ -3952,7 +4017,7 @@ async function sair(req, res, url) {
 /** O console do Zappy Core (/admin): acesso próprio, com e-mail e senha (admin-web.js). */
 let rotasDoAdmin = null;
 function adminWeb() {
-  rotasDoAdmin ??= rotasAdmin({ corpoCru, cabecalhosSeguros, hojeISO, cookie, mesmaOrigem, ipAcimaDoLimite });
+  rotasDoAdmin ??= rotasAdmin({ corpoCru, cabecalhosSeguros, hojeISO, cookie, mesmaOrigem, ipAcimaDoLimite, appUrl: APP_URL });
   return rotasDoAdmin;
 }
 
@@ -3961,6 +4026,13 @@ let rotasDeEmpresaConfig = null;
 function empresaConfigWeb() {
   rotasDeEmpresaConfig ??= rotasDaEmpresaConfig({ donoOuEntrar, html, tokenDoForm, corpoCru, corpoRecusado, cabecalhosSeguros });
   return rotasDeEmpresaConfig;
+}
+
+/** Cobrança automática e boletos (cobranca/web.js). */
+let rotasDeCobrancaMontadas = null;
+function cobrancaWeb() {
+  rotasDeCobrancaMontadas ??= rotasDaCobranca({ donoOuEntrar, html, tokenDoForm, corpoCru, corpoRecusado, cabecalhosSeguros, hojeISO, envia: { texto: enviaTexto, modelo: enviaModelo } });
+  return rotasDeCobrancaMontadas;
 }
 
 /** A entrada pela NF-e de compra (compras/web.js). */
@@ -3996,6 +4068,20 @@ let rotasDeContador = null;
 function contadorWeb() {
   rotasDeContador ??= rotasDoContador({ donoOuEntrar, html, tokenDoForm, corpoCru, corpoRecusado, cabecalhosSeguros, hojeISO, appUrl: APP_URL, ipAcimaDoLimite, linkInvalido });
   return rotasDeContador;
+}
+
+/** Programa de parceiros (parceiros-web.js): /p/CODIGO, o painel do parceiro e a página da empresa. */
+let rotasDeParceiros = null;
+function parceirosWeb() {
+  rotasDeParceiros ??= rotasDosParceiros({ donoOuEntrar, html, tokenDoForm, corpoCru, corpoRecusado, cabecalhosSeguros, hojeISO, appUrl: APP_URL, ipAcimaDoLimite, linkInvalido });
+  return rotasDeParceiros;
+}
+
+/** Migração de outro sistema (migracao-web.js): /migrar. */
+let rotasDeMigracao = null;
+function migracaoWeb() {
+  rotasDeMigracao ??= rotasDaMigracao({ donoOuEntrar, html, tokenDoForm, corpoCru, cabecalhosSeguros, hojeISO });
+  return rotasDeMigracao;
 }
 
 /** A assinatura paga (pagamento/web.js). Montada na primeira vez que é pedida. */
@@ -4064,6 +4150,10 @@ const servidor = http.createServer(async (req, res) => {
       }
     }
     if (temBanco() && await assinaturaWeb()(req, res, url)) return;
+    // programa de parceiros: o link /p/CODIGO, o painel do parceiro e a página da empresa
+    if (temBanco() && await parceirosWeb()(req, res, url)) return;
+    // migração de outro sistema (Bling, MarketUP, GestãoClick, planilha)
+    if (temBanco() && await migracaoWeb()(req, res, url)) return;
     // contador e impostos: a tela, o pacote, o relatório do MEI e o link do contador (/c/…)
     if (temBanco() && await contadorWeb()(req, res, url)) return;
     // PDV: frente de caixa, vendas, sangria, fechamento e recibo
@@ -4073,6 +4163,8 @@ const servidor = http.createServer(async (req, res) => {
     if (temBanco() && await estoqueWeb()(req, res, url)) return;
     // Minha Empresa: recebimentos/maquininha e código de barras/balança
     if (temBanco() && await empresaConfigWeb()(req, res, url)) return;
+    // cobrança automática (régua) e boletos
+    if (temBanco() && await cobrancaWeb()(req, res, url)) return;
     // CRM: hoje, clientes por segmento, funil e campanhas
     if (temBanco() && await crmWeb()(req, res, url)) return;
 
@@ -4142,6 +4234,14 @@ const servidor = http.createServer(async (req, res) => {
 
     res.writeHead(404).end();
   } catch (erro) {
+    // mês fechado (fechamento.js, 059): o banco recusou e nada foi gravado —
+    // a pessoa vê o porquê e o que fazer, não um erro genérico
+    if (ehMesFechado(erro) && !res.headersSent) {
+      res.writeHead(409, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(paginaSimples({ titulo: 'Mês fechado', mensagem: 'Esse mês já foi fechado', detalhe: `${mensagemMesFechado(erro)} Nada foi gravado.`,
+        extra: '<div style="margin-top:18px"><a class="bt" href="/contador">Ver os meses fechados</a></div>' }));
+      return;
+    }
     console.error('erro não tratado:', erroSemDados(erro));
     if (!res.headersSent) res.writeHead(500).end();
   }
@@ -4218,6 +4318,21 @@ servidor.listen(PORTA, () => {
       .catch((e) => console.error('lembretes falharam:', e.message));
     setTimeout(lembra, 60_000).unref();
     setInterval(lembra, 60 * 60 * 1000).unref();
+  }
+  // Régua de cobrança dos clientes das empresas (cobranca/regua.js): de hora
+  // em hora, só onde REGUA_COBRANCA=1 (produção) — pelo mesmo motivo do
+  // lembrete do teste. O horário comercial é conferido lá dentro.
+  if (temBanco() && process.env.REGUA_COBRANCA === '1') {
+    const cobra = () => rodaRegua(hojeISO(), { modelo: enviaModelo }, {
+      appUrl: APP_URL,
+      avisa: async (casaId, texto) => {
+        const t = (await consulta("SELECT telefone FROM pessoa WHERE casa_id = $1 AND papel = 'titular' AND telefone IS NOT NULL LIMIT 1", [casaId])).rows[0]?.telefone;
+        if (t) await enviaTexto(t, texto);
+      },
+    }).then((r) => { if (r.enviadas || r.aguardando || r.falharam) console.log(`régua de cobrança: ${r.enviadas} enviadas, ${r.aguardando} para aprovar, ${r.falharam} falharam`); })
+      .catch((e) => console.error('régua de cobrança falhou:', e.message));
+    setTimeout(cobra, 150_000).unref();
+    setInterval(cobra, 60 * 60 * 1000).unref();
   }
   // Zappy Diário e alertas proativos (diario.js): a cada 15 min, só onde
   // RESUMO_DIARIO=1 (produção) — pelo mesmo motivo do lembrete do teste.

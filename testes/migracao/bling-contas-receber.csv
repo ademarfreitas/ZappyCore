@@ -1,0 +1,5 @@
+ID;Cliente;Data de Emissão;Data de Vencimento;Data de Liquidação;Valor do Documento;Valor Pago;Situação;Nº Documento;Nº no Banco;Categoria;Histórico;Portador;Vencimento Original;Forma de pagamento;Competência;CNPJ
+9001;Maria Souza;01/10/2026;10/11/2026;;350,00;0;Em aberto;NF 55;;Vendas;Venda a prazo;;10/11/2026;Boleto;10/2026;52998224725
+9002;Padaria Pão Quente Ltda;05/10/2026;20/11/2026;;1.200,00;200,00;Parcial;NF 56;;Vendas;Encomenda;;20/11/2026;Boleto;10/2026;11222333000181
+9003;Maria Souza;01/09/2026;10/09/2026;10/09/2026;80,00;80,00;Liquidado;NF 40;;Vendas;;;;Pix;09/2026;52998224725
+9004;Cliente Novo Ltda;02/10/2026;05/12/2026;;99,90;0;Em aberto;;;Vendas;Serviço;;;;10/2026;

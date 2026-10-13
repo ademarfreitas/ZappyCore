@@ -8,6 +8,7 @@
 import { esc, moldura, topo, SCRIPT } from './html.js';
 import { ESTILO_CADASTRO } from './html-cadastro.js';
 import { textoParaHtml } from './html-perguntas.js';
+import { NOME_DA_SITUACAO, ABERTOS } from './reposicao.js';
 
 const reais = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const reais0 = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: 0 })}`;
@@ -20,6 +21,8 @@ const ESTILO = `
 .cor{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
 .cor.verde{background:var(--entra)}.cor.ambar{background:var(--ambar)}.cor.vermelho{background:var(--barro)}.cor.cinza{background:var(--apagado)}.cor.azul{background:var(--marinho-3)}
 .neg{color:var(--barro)}.pos{color:var(--entra)}
+.nota{display:inline-block;min-width:30px;text-align:center;font-size:12px;font-weight:700;border-radius:8px;padding:1px 6px;margin-right:4px;color:#fff;background:var(--apagado)}
+.nota.alta{background:var(--entra)}.nota.media{background:var(--ambar)}
 .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .kpis div{background:#fff;border:1px solid var(--borda);border-radius:14px;padding:12px 14px}
 .kpis small{display:block;font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--fraco)}.kpis b{font-size:20px}
@@ -197,36 +200,98 @@ const virg = (v) => String(v).replace('.', ',');
 const textoDoPeriodo = (s) => (s.de === s.ate ? `de ${data(s.de)}` : `de ${data(s.de)} a ${data(s.ate)}`);
 const textoDaDiferenca = (d) => (Math.abs(d) <= 0.004 ? 'bate certinho ✅' : d < 0 ? `a operadora cobrou ${reais(-d)} a mais que a taxa contratada` : `a taxa saiu ${reais(d)} menor que a prevista`);
 
-export function paginaConciliacao({ dono, plano, p, cartao = new Map(), categorias, form, nonce, aviso = null, erro = null }) {
-  const cats = categorias.map((c) => `<option value="${esc(c.id)}">${esc(c.rotulo)}</option>`).join('');
+/** A nota de confiança (0 a 100) com a cor: verde ≥ 90 (entra no lote), âmbar ≥ 70, cinza abaixo. */
+const nota = (s) => `<span class="nota ${s.confianca >= 90 ? 'alta' : s.confianca >= 70 ? 'media' : 'baixa'}" title="${esc(s.motivos.join(' · '))}">${s.confianca}</span>`;
+
+export function paginaConciliacao({ dono, plano, p, cartao = new Map(), notas = new Map(), regras = [], formatoCsv = null, categorias, form, nonce, aviso = null, erro = null }) {
+  const opcoes = (sel) => categorias.map((c) => `<option value="${esc(c.id)}"${c.id === sel ? ' selected' : ''}>${esc(c.rotulo)}</option>`).join('');
+  const noLote = [...notas.values()].filter((n) => n.sugestao && n.sugestao.confianca >= 90).length;
   // depósito da maquininha: várias vendas no cartão de uma vez, já sem a taxa
   const doCartao = (l, s) => `<tr><td data-r="Data">${data(l.data)}</td><td data-r="Extrato">${esc(l.memo ?? '')}<div class="dica">${esc(l.conta)}</div></td><td data-r="Valor" class="d pos">${reais(l.valor)}</td>
     <td data-r="Sugestão">💳 Depósito da maquininha: <b>${s.vendas} ${s.vendas === 1 ? 'venda' : 'vendas'} no cartão</b> ${textoDoPeriodo(s)}<div class="dica">${reais(s.bruto)} bruto − ${reais(s.taxa)} de taxa prevista = ${reais(s.liquido)} · ${textoDaDiferenca(s.diferenca)}</div></td>
     <td data-r=""><form method="post" action="/conciliacao" class="linha-form">${hid(form)}<input type="hidden" name="id" value="${esc(l.id)}">${s.chaves.map((k) => `<input type="hidden" name="chave" value="${esc(k)}">`).join('')}
       <button class="bt3 forte" name="acao" value="cartao" type="submit">Confirmar</button><button class="bt3" name="acao" value="ignorar" type="submit">Ignorar</button></form></td></tr>`;
-  const linha = (l) => cartao.has(l.id) ? doCartao(l, cartao.get(l.id)) : `<tr><td data-r="Data">${data(l.data)}</td><td data-r="Extrato">${esc(l.memo ?? '')}<div class="dica">${esc(l.conta)}</div></td><td data-r="Valor" class="d ${l.valor < 0 ? 'neg' : 'pos'}">${reais(l.valor)}</td>
-    <td data-r="Sugestão">${l.sugestao ? `${esc(l.sugestao.categoria)}${l.sugestao.quem ? ` · ${esc(l.sugestao.quem)}` : ''}<div class="dica">${data(l.sugestao.data)} · ${l.sugestao.situacao === 'pendente' ? 'em aberto (vai dar baixa)' : 'já pago'}</div>` : '<span class="dica">sem par</span>'}</td>
+  // o lançamento mais provável (com a nota e o porquê) ou, sem par, o que criar com um clique (pela regra)
+  const linha = (l) => {
+    if (cartao.has(l.id)) return doCartao(l, cartao.get(l.id));
+    const n = notas.get(l.id) ?? {};
+    const m = n.melhor ? n.sugestao : null;
+    const sug = m ? `${nota(m)} ${esc(m.categoria)}${m.quem ? ` · ${esc(m.quem)}` : ''}<div class="dica">${data(m.data)} · ${m.situacao === 'pendente' ? 'em aberto (vai dar baixa)' : 'já pago'} · ${esc(m.motivos.join(', '))}${n.alternativas > 1 ? ` · ${n.alternativas} candidatos` : ''}</div>`
+      : n.regra ? `${nota(n.sugestao)} Criar em <b>${esc(categorias.find((c) => c.id === n.regra.categoria)?.rotulo ?? n.regra.categoria)}</b><div class="dica">${esc(n.regra.motivo)}</div>`
+        : '<span class="dica">sem par</span>';
+    return `<tr><td data-r="Data">${data(l.data)}</td><td data-r="Extrato">${esc(l.memo ?? '')}<div class="dica">${esc(l.conta)}</div></td><td data-r="Valor" class="d ${l.valor < 0 ? 'neg' : 'pos'}">${reais(l.valor)}</td>
+    <td data-r="Sugestão">${sug}</td>
     <td data-r=""><form method="post" action="/conciliacao" class="linha-form">${hid(form)}<input type="hidden" name="id" value="${esc(l.id)}">
-      ${l.sugestao ? `<input type="hidden" name="movimento" value="${esc(l.sugestao.id)}"><button class="bt3 forte" name="acao" value="confirmar" type="submit">Confirmar</button>` : `<select name="categoria">${cats}</select><button class="bt3 forte" name="acao" value="criar" type="submit">Lançar</button>`}
+      ${m ? `<input type="hidden" name="movimento" value="${esc(m.id)}"><button class="bt3 forte" name="acao" value="confirmar" type="submit">Confirmar</button>`
+        : `<select name="categoria" aria-label="Categoria do lançamento">${opcoes(n.regra?.categoria ?? null)}</select><button class="bt3 forte" name="acao" value="criar" type="submit">Criar lançamento</button>`}
       <button class="bt3" name="acao" value="ignorar" type="submit">Ignorar</button></form></td></tr>`;
-  const script = `(function(){var a=document.getElementById('ofx-arq'),d=document.getElementById('ofx-dados'),f=document.getElementById('ofx-form');if(!a)return;a.addEventListener('change',function(){var x=a.files&&a.files[0];if(!x)return;if(x.size>3000000){alert('Arquivo grande demais.');return;}var r=new FileReader();r.onload=function(){var b=new Uint8Array(r.result),t;try{t=new TextDecoder('utf-8',{fatal:true}).decode(b);}catch(e){t=new TextDecoder('windows-1252').decode(b);}d.value=t;f.submit();};r.readAsArrayBuffer(x);});})();`;
+  };
+  const fc = formatoCsv ?? {};
+  const sel = (nome, valores, atual) => `<select name="${nome}">${valores.map(([v, r]) => `<option value="${esc(v)}"${String(atual ?? '') === v ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select>`;
+  const csv = `<form class="cx" method="post" action="/conciliacao" id="csv-form">${hid(form)}<input type="hidden" name="acao" value="csv"><textarea name="csv" id="csv-dados" hidden></textarea>
+      <h2 style="margin:0 0 6px">Importar CSV (banco ou operadora da maquininha)</h2><div class="dica" style="margin-bottom:10px">Diga onde está cada coluna — pelo nome do cabeçalho ou pelo número (1, 2, 3…). O formato fica guardado para a próxima vez. Linhas repetidas são ignoradas.</div>
+      <div class="linha-form">
+        <label>Nome da conta<input name="conta" value="${esc(fc.conta ?? '')}" placeholder="Banco do Brasil" size="12"></label>
+        <label>Separador${sel('separador', [[';', 'ponto e vírgula (;)'], [',', 'vírgula (,)'], ['tab', 'tabulação']], fc.separador ?? ';')}</label>
+        <label>Coluna da data<input name="data" value="${esc(fc.data ?? '')}" placeholder="Data" size="8" required></label>
+        <label>Coluna do valor<input name="valor" value="${esc(fc.valor ?? '')}" placeholder="Valor" size="8" required></label>
+        <label>Coluna da saída (se separada)<input name="saida" value="${esc(fc.saida ?? '')}" size="8"></label>
+        <label>Coluna da descrição<input name="descricao" value="${esc(fc.descricao ?? '')}" placeholder="Histórico" size="8"></label>
+        <label>Coluna do CPF/CNPJ<input name="documento" value="${esc(fc.documento ?? '')}" size="8"></label>
+        <label>Data como${sel('formatoData', [['dmy', '31/12/2026'], ['ymd', '2026-12-31']], fc.formatoData ?? 'dmy')}</label>
+        <label>Centavos com${sel('decimal', [[',', 'vírgula (1.234,56)'], ['.', 'ponto (1,234.56)']], fc.decimal ?? ',')}</label>
+        <label>1ª linha${sel('cabecalho', [['1', 'é o cabeçalho'], ['0', 'já é dado']], fc.cabecalho === false ? '0' : '1')}</label>
+      </div>
+      <input type="file" id="csv-arq" accept=".csv,.CSV,.txt,text/csv" style="margin-top:10px"></form>`;
+  const sentidos = [['qualquer', 'entrada ou saída'], ['saida', 'saída'], ['entrada', 'entrada']];
+  const blocoRegras = `<div class="cx tab"><h2 style="margin:0 0 4px">Regras</h2><div class="dica" style="margin-bottom:8px">Quando a linha do banco não tem lançamento, a regra diz em que categoria criar (um clique, ou no lote). Já vem uma: <b>tarifa bancária</b> (tarifa, pacote de serviços, manutenção de conta, anuidade, IOF) → Juros e tarifas bancárias.</div>
+    <table class="rel"><thead><tr><th>Se a descrição contém</th><th>Em</th><th>Categoria</th><th></th></tr></thead><tbody>
+    ${regras.map((r) => `<tr><td data-r="Contém"><b>${esc(r.contem)}</b></td><td data-r="Em">${esc(sentidos.find((s) => s[0] === r.sentido)?.[1] ?? r.sentido)}</td><td data-r="Categoria">${esc(r.rotulo)}</td>
+      <td><form method="post" action="/conciliacao">${hid(form)}<input type="hidden" name="acao" value="apagar_regra"><input type="hidden" name="id" value="${esc(r.id)}"><button class="bt3" type="submit">Apagar</button></form></td></tr>`).join('') || '<tr><td colspan="4">Nenhuma regra sua ainda.</td></tr>'}</tbody></table>
+    <form method="post" action="/conciliacao" class="linha-form" style="margin-top:10px">${hid(form)}<input type="hidden" name="acao" value="regra">
+      <label>Se a descrição contém<input name="contem" placeholder="aluguel" required></label><label>Em${sel('sentido', sentidos, 'qualquer')}</label>
+      <label>Categoria<select name="categoria">${opcoes(null)}</select></label><button class="bt3 forte" type="submit">Criar regra</button></form></div>`;
+  const script = `(function(){function liga(arq,dados,form){var a=document.getElementById(arq),d=document.getElementById(dados),f=document.getElementById(form);if(!a)return;a.addEventListener('change',function(){var x=a.files&&a.files[0];if(!x)return;if(x.size>3000000){alert('Arquivo grande demais.');return;}if(f.reportValidity&&!f.reportValidity())return;var r=new FileReader();r.onload=function(){var b=new Uint8Array(r.result),t;try{t=new TextDecoder('utf-8',{fatal:true}).decode(b);}catch(e){t=new TextDecoder('windows-1252').decode(b);}d.value=t;f.submit();};r.readAsArrayBuffer(x);});}liga('ofx-arq','ofx-dados','ofx-form');liga('csv-arq','csv-dados','csv-form');})();`;
   return pagina(dono, plano, 'financeiro', 'Conciliação bancária', `${avisoBox(aviso, erro)}
     <form class="cx" method="post" action="/conciliacao" id="ofx-form">${hid(form)}<input type="hidden" name="acao" value="importar"><textarea name="ofx" id="ofx-dados" hidden></textarea>
       <h2 style="margin:0 0 6px">Importar extrato (OFX)</h2><div class="dica" style="margin-bottom:10px">No app ou site do banco, exporte o extrato em <b>OFX</b> (Money/Quicken) e escolha o arquivo. Linhas repetidas são ignoradas.</div>
       <input type="file" id="ofx-arq" accept=".ofx,.OFX,application/x-ofx"></form>
+    ${csv}
     <div class="kpis"><div><small>Pendentes</small><b>${p.resumo.pendente ?? 0}</b></div><div><small>Conciliadas</small><b>${p.resumo.conciliado ?? 0}</b></div><div><small>Ignoradas</small><b>${p.resumo.ignorado ?? 0}</b></div>
-      <div><form method="post" action="/conciliacao">${hid(form)}<input type="hidden" name="acao" value="auto"><button class="bt3 forte" type="submit" style="width:100%">Conciliar as exatas</button></form><div class="dica">mesmo valor e data, e os depósitos da maquininha que batem</div></div></div>
-    <div class="dica" style="margin:-4px 0 12px">💳 Sem extrato? <a href="/conciliacao/maquininha">Concilie o depósito da maquininha digitando o valor</a> e veja o que ainda está para cair.</div>
-    <div class="cx tab"><table class="rel"><thead><tr><th>Data</th><th>No extrato</th><th class="d">Valor</th><th>No sistema</th><th></th></tr></thead><tbody>${p.linhas.map(linha).join('') || '<tr><td colspan="5">Nada pendente. Importe um extrato.</td></tr>'}</tbody></table></div>`,
+      <div><form method="post" action="/conciliacao">${hid(form)}<input type="hidden" name="acao" value="lote"><button class="bt3 forte" type="submit" style="width:100%"${noLote ? '' : ' disabled'}>Aceitar ${noLote} com confiança ≥ 90</button></form>
+        <form method="post" action="/conciliacao" style="margin-top:6px">${hid(form)}<input type="hidden" name="acao" value="auto"><button class="bt3" type="submit" style="width:100%">Conciliar as exatas</button></form><div class="dica">mesmo valor e data, e os depósitos da maquininha que batem</div></div></div>
+    <div class="dica" style="margin:-4px 0 12px">💳 Sem extrato? <a href="/conciliacao/maquininha">Concilie o depósito da maquininha digitando o valor</a> e veja o que ainda está para cair. A nota (0 a 100) soma valor exato, data perto, nome ou CPF/CNPJ de quem pagou e se é o único lançamento com esse valor.</div>
+    <div class="cx tab"><table class="rel"><thead><tr><th>Data</th><th>No extrato</th><th class="d">Valor</th><th>No sistema</th><th></th></tr></thead><tbody>${p.linhas.map(linha).join('') || '<tr><td colspan="5">Nada pendente. Importe um extrato.</td></tr>'}</tbody></table></div>
+    ${blocoRegras}`,
   { nonce, script, voltar: ['/financeiro', 'Financeiro'] });
 }
 
 // ---------------------------------------------------------------- maquininha
-export function paginaMaquininha({ dono, plano, aReceber, repasses, sugestao, pedido, form, hoje, aviso = null, erro = null }) {
+// as de pdv/venda.js (BANDEIRAS), com o "qualquer" da tabela de taxas contratadas
+const BANDEIRAS_TAXA = [['*', 'Qualquer bandeira'], ['visa', 'Visa'], ['master', 'Mastercard'], ['elo', 'Elo'], ['amex', 'American Express'], ['hiper', 'Hipercard'], ['outra', 'Outra']];
+
+/** A tabela "taxa contratada" (por bandeira, modalidade e parcelas) e o formulário para cadastrar. */
+function blocoTaxasContratadas(taxas, form) {
+  const nomeB = (b) => BANDEIRAS_TAXA.find((x) => x[0] === b)?.[1] ?? b;
+  const parc = (t) => (t.modalidade === 'debito' ? '—' : t.parcelas_de === t.parcelas_ate ? `${t.parcelas_de}x` : `${t.parcelas_de}x a ${t.parcelas_ate}x`);
+  return `<div class="cx tab"><h2 style="margin:0 0 4px">Taxa contratada</h2><div class="dica" style="margin-bottom:8px">A taxa do seu contrato com a operadora. A cada depósito conciliado, o Zappy compara a taxa cobrada com esta e avisa quando passa. A bandeira exata vale mais que "qualquer bandeira"; sem linha aqui, vale a taxa do PDV → Configurar.</div>
+    <table class="rel"><thead><tr><th>Bandeira</th><th>Modalidade</th><th>Parcelas</th><th class="d">Taxa</th><th></th></tr></thead><tbody>
+    ${taxas.map((t) => `<tr><td data-r="Bandeira">${esc(nomeB(t.bandeira))}</td><td data-r="Modalidade">${t.modalidade === 'debito' ? 'Débito' : 'Crédito'}</td><td data-r="Parcelas">${parc(t)}</td><td data-r="Taxa" class="d">${virg(t.pct)}%</td>
+      <td><form method="post" action="/conciliacao/maquininha">${hid(form)}<input type="hidden" name="acao" value="apagar_taxa"><input type="hidden" name="id" value="${esc(t.id)}"><button class="bt3" type="submit">Apagar</button></form></td></tr>`).join('') || '<tr><td colspan="5">Nenhuma taxa cadastrada: vale a do PDV.</td></tr>'}</tbody></table>
+    <form method="post" action="/conciliacao/maquininha" class="linha-form" style="margin-top:10px">${hid(form)}<input type="hidden" name="acao" value="taxa">
+      <label>Bandeira<select name="bandeira">${BANDEIRAS_TAXA.map(([v, r]) => `<option value="${v}">${esc(r)}</option>`).join('')}</select></label>
+      <label>Modalidade<select name="modalidade"><option value="debito">Débito</option><option value="credito">Crédito</option></select></label>
+      <label>De (parcelas)<input name="de" value="1" inputmode="numeric" size="3"></label><label>Até<input name="ate" value="1" inputmode="numeric" size="3"></label>
+      <label>Taxa (%)<input name="pct" inputmode="decimal" placeholder="1,99" size="6" required></label><button class="bt3 forte" type="submit">Salvar taxa</button></form></div>`;
+}
+
+export function paginaMaquininha({ dono, plano, aReceber, repasses, taxas = [], sugestao, pedido, form, hoje, aviso = null, erro = null }) {
   const limite = new Date(Date.parse(`${hoje}T12:00:00Z`) - 3 * 86400000).toISOString().slice(0, 10);
   const proximos = aReceber.dias.filter((d) => d.dia >= limite).slice(0, 15);
   const atrasados = aReceber.dias.filter((d) => d.dia < limite);
-  const dia = (d, atrasado) => `<tr><td data-r="Dia">${data(d.dia)}${atrasado ? ' <span class="neg">· já devia ter caído</span>' : ''}</td><td data-r="Vendas" class="d">${d.vendas}</td><td data-r="Bruto" class="d">${reais(d.bruto)}</td><td data-r="Taxa" class="d">${reais(d.taxa)}</td><td data-r="Líquido" class="d"><b>${reais(d.liquido)}</b></td></tr>`;
+  // atrasado: com o número das vendas que não caíram (para cobrar a operadora)
+  const vendasDoDia = (d) => (aReceber.unidades ?? []).filter((u) => u.dia === d.dia && u.numero).map((u) => `nº ${u.numero}`);
+  const dia = (d, atrasado) => `<tr><td data-r="Dia">${data(d.dia)}${atrasado ? ` <span class="neg">· já devia ter caído</span>${vendasDoDia(d).length ? `<div class="dica">vendas ${esc(vendasDoDia(d).join(', '))}</div>` : ''}` : ''}</td><td data-r="Vendas" class="d">${d.vendas}</td><td data-r="Bruto" class="d">${reais(d.bruto)}</td><td data-r="Taxa" class="d">${reais(d.taxa)}</td><td data-r="Líquido" class="d"><b>${reais(d.liquido)}</b></td></tr>`;
   const sug = sugestao ? `<form class="cx" method="post" action="/conciliacao/maquininha">${hid(form)}<input type="hidden" name="acao" value="confirmar"><input type="hidden" name="dia" value="${esc(pedido.dia)}"><input type="hidden" name="valor" value="${esc(pedido.valor)}">
       ${sugestao.chaves.map((k) => `<input type="hidden" name="chave" value="${esc(k)}">`).join('')}
       <h2 style="margin:0 0 6px">${reais(sugestao.liquido + sugestao.diferenca)} em ${data(pedido.dia)} pagam ${sugestao.vendas} ${sugestao.vendas === 1 ? 'venda' : 'vendas'} no cartão ${textoDoPeriodo(sugestao)}</h2>
@@ -244,10 +309,13 @@ export function paginaMaquininha({ dono, plano, aReceber, repasses, sugestao, pe
     ${atrasados.length ? `<div class="cx tab"><h2 style="margin:0 0 4px">Já devia ter caído</h2><div class="dica" style="margin-bottom:8px">Passou do dia previsto e não foi conciliado. Confira no extrato: se caiu, concilie acima; se não caiu, fale com a operadora.</div>
       <table class="rel"><thead><tr><th>Previsto para</th><th class="d">Vendas</th><th class="d">Bruto</th><th class="d">Taxa</th><th class="d">Líquido</th></tr></thead><tbody>${atrasados.map((d) => dia(d, true)).join('')}</tbody></table></div>` : ''}
     <div class="cx tab"><h2 style="margin:0 0 8px">Próximos depósitos</h2><table class="rel"><thead><tr><th>Previsto para</th><th class="d">Vendas</th><th class="d">Bruto</th><th class="d">Taxa</th><th class="d">Líquido</th></tr></thead><tbody>${proximos.map((d) => dia(d, false)).join('') || '<tr><td colspan="5">Nada a receber do cartão.</td></tr>'}</tbody></table></div>
-    <div class="cx tab"><h2 style="margin:0 0 8px">Repasses conciliados</h2><table class="rel"><thead><tr><th>Dia</th><th class="d">Depositado</th><th class="d">Vendas</th><th class="d">Taxa prevista</th><th class="d">Taxa cobrada</th><th></th></tr></thead><tbody>
+    <div class="cx tab"><h2 style="margin:0 0 8px">Repasses conciliados</h2><table class="rel"><thead><tr><th>Dia</th><th class="d">Depositado</th><th class="d">Vendas</th><th class="d">Taxa prevista</th><th class="d">Taxa contratada</th><th class="d">Taxa cobrada</th><th></th></tr></thead><tbody>
     ${repasses.map((r) => `<tr><td data-r="Dia">${data(r.data)}${r.do_extrato ? ' <span class="dica">· extrato</span>' : ''}</td><td data-r="Depositado" class="d">${reais(r.depositado)}</td><td data-r="Vendas" class="d">${r.vendas}</td>
-      <td data-r="Prevista" class="d">${reais(r.taxa_prevista)}${r.pctPrevisto !== null ? ` <span class="dica">(${virg(r.pctPrevisto)}%)</span>` : ''}</td><td data-r="Cobrada" class="d ${r.diferenca < -0.004 ? 'neg' : ''}">${reais(r.taxaReal)}${r.pctReal !== null ? ` <span class="dica">(${virg(r.pctReal)}%)</span>` : ''}</td>
-      <td><form method="post" action="/conciliacao/maquininha">${hid(form)}<input type="hidden" name="acao" value="desfazer"><input type="hidden" name="id" value="${esc(r.id)}"><button class="bt3" type="submit">Desfazer</button></form></td></tr>`).join('') || '<tr><td colspan="6">Nenhum ainda.</td></tr>'}</tbody></table></div>`,
+      <td data-r="Prevista" class="d">${reais(r.taxa_prevista)}${r.pctPrevisto !== null ? ` <span class="dica">(${virg(r.pctPrevisto)}%)</span>` : ''}</td>
+      <td data-r="Contratada" class="d">${r.taxa_contratada === null ? '—' : `${reais(r.taxa_contratada)}${r.pctContratado !== null ? ` <span class="dica">(${virg(r.pctContratado)}%)</span>` : ''}`}</td>
+      <td data-r="Cobrada" class="d ${r.acima > 0 || r.diferenca < -0.004 ? 'neg' : ''}">${reais(r.taxaReal)}${r.pctReal !== null ? ` <span class="dica">(${virg(r.pctReal)}%)</span>` : ''}${r.acima > 0 ? `<div class="neg">⚠️ ${reais(r.acima)} acima do contratado</div>` : ''}</td>
+      <td><form method="post" action="/conciliacao/maquininha">${hid(form)}<input type="hidden" name="acao" value="desfazer"><input type="hidden" name="id" value="${esc(r.id)}"><button class="bt3" type="submit">Desfazer</button></form></td></tr>`).join('') || '<tr><td colspan="7">Nenhum ainda.</td></tr>'}</tbody></table></div>
+    ${blocoTaxasContratadas(taxas, form)}`,
   { voltar: ['/conciliacao', 'Conciliação bancária'], sub: 'Um depósito da operadora paga várias vendas de uma vez, já sem a taxa. Aqui ele baixa as vendas certas e mostra se a taxa cobrada é a contratada.' });
 }
 
@@ -276,19 +344,20 @@ export function paginaIntegracoes({ dono, plano, chaves, webhooks, eventos, form
 export function paginaReposicao({ dono, plano, s, pedidos, form, aviso = null, erro = null }) {
   const grupo = (g) => `<form class="cx tab" method="post" action="/compras/reposicao">${hid(form)}<input type="hidden" name="acao" value="pedido"><input type="hidden" name="fornecedor" value="${esc(g.fornecedorId ?? '')}">
     <h2 style="margin:0 0 8px">${esc(g.fornecedor)} <span class="dica">· ${reais(g.total)} a custo</span></h2>
-    <table class="rel"><thead><tr><th>Produto</th><th class="d">Estoque</th><th class="d">Vende/dia</th><th class="d">Dura</th><th class="d">Pedir</th></tr></thead><tbody>
-    ${g.itens.map((i) => `<tr><td data-r="Produto">${esc(i.nome)}</td><td data-r="Estoque" class="d">${String(i.estoque).replace('.', ',')}</td><td data-r="Vende/dia" class="d">${String(i.porDia).replace('.', ',')}</td>
+    <table class="rel"><thead><tr><th>Produto</th><th class="d">Estoque</th><th class="d">A caminho</th><th class="d">Vende/dia</th><th class="d">Dura</th><th class="d">Pedir</th></tr></thead><tbody>
+    ${g.itens.map((i) => `<tr><td data-r="Produto">${esc(i.nome)}</td><td data-r="Estoque" class="d">${String(i.estoque).replace('.', ',')}</td>
+      <td data-r="A caminho" class="d">${(i.transito ?? 0) + (i.pedido ?? 0) > 0 ? `${[i.pedido ? `${String(i.pedido).replace('.', ',')} em pedido` : '', i.transito ? `${String(i.transito).replace('.', ',')} em transferência` : ''].filter(Boolean).join(' · ')}` : '—'}</td><td data-r="Vende/dia" class="d">${String(i.porDia).replace('.', ',')}</td>
       <td data-r="Dura" class="d ${i.diasDeEstoque !== null && i.diasDeEstoque <= 7 ? 'neg' : ''}">${i.diasDeEstoque === null ? '—' : `${i.diasDeEstoque} dias`}</td>
       <td data-r="Pedir" class="d"><input type="hidden" name="produto" value="${esc(i.id)}"><input type="hidden" name="nome" value="${esc(i.nome)}"><input type="hidden" name="custo" value="${i.custo ?? 0}"><input name="qtd" value="${i.quantidade}" size="5"></td></tr>`).join('')}
     </tbody></table><div class="fim" style="margin-top:10px"><button class="bt3 forte" type="submit">Criar pedido de compra</button></div></form>`;
   return pagina(dono, plano, 'estoque', 'Reposição e pedidos de compra', `${avisoBox(aviso, erro)}
     ${s.porFornecedor.map(grupo).join('') || '<div class="cx">Nada para repor agora: o estoque cobre o prazo de entrega + 30 dias de venda.</div>'}
     <div class="cx tab"><h2 style="margin:0 0 8px">Pedidos</h2><table class="rel"><thead><tr><th>Nº</th><th>Fornecedor</th><th class="d">Total</th><th>Situação</th><th></th></tr></thead><tbody>
-    ${pedidos.map((p) => `<tr><td data-r="Nº">${p.numero}</td><td data-r="Fornecedor">${esc(p.fornecedor ?? '—')}</td><td data-r="Total" class="d">${reais(p.total)}</td><td data-r="Situação">${esc(p.situacao)} · ${quando(p.criado_em)}</td>
+    ${pedidos.map((p) => `<tr><td data-r="Nº">${p.numero}</td><td data-r="Fornecedor">${esc(p.fornecedor ?? '—')}</td><td data-r="Total" class="d">${reais(p.total)}</td><td data-r="Situação">${esc(NOME_DA_SITUACAO[p.situacao] ?? p.situacao)} · ${quando(p.criado_em)}</td>
       <td><form method="post" action="/compras/reposicao" style="display:flex;gap:6px;flex-wrap:wrap">${hid(form)}<input type="hidden" name="id" value="${esc(p.id)}">
         ${p.situacao === 'rascunho' ? `${p.fornecedor_tel ? `<button class="bt3" name="acao" value="whatsapp" type="submit">Mandar no WhatsApp</button>` : ''}<button class="bt3" name="acao" value="enviado" type="submit">Marcar enviado</button>` : ''}
-        ${p.situacao === 'enviado' ? '<button class="bt3 forte" name="acao" value="recebido" type="submit">Recebido</button>' : ''}${['rascunho', 'enviado'].includes(p.situacao) ? '<button class="bt3" name="acao" value="cancelado" type="submit">Cancelar</button>' : ''}</form></td></tr>`).join('') || '<tr><td colspan="5">Nenhum pedido ainda.</td></tr>'}
-    </tbody></table></div>`, { voltar: ['/estoque', 'Estoque'], sub: 'Giro dos últimos 60 dias × (prazo de entrega do fornecedor + 30 dias) + estoque mínimo − estoque atual.' });
+        ${['enviado', 'parcial'].includes(p.situacao) ? '<button class="bt3 forte" name="acao" value="recebido" type="submit">Encerrar como recebido</button>' : ''}${ABERTOS.includes(p.situacao) ? '<button class="bt3" name="acao" value="cancelado" type="submit">Cancelar</button>' : ''}</form></td></tr>`).join('') || '<tr><td colspan="5">Nenhum pedido ainda.</td></tr>'}
+    </tbody></table><div class="dica" style="margin-top:8px">O pedido muda sozinho para "chegou parte" ou "recebido" quando você dá entrada na nota do fornecedor (Estoque → Entrada pela nota).</div></div>`, { voltar: ['/estoque', 'Estoque'], sub: 'Giro dos últimos 60 dias × (prazo de entrega do fornecedor + 30 dias) + estoque mínimo − estoque atual − o que já está a caminho (pedidos abertos e transferências).' });
 }
 
 // ---------------------------------------------------------------- grade (tamanho e cor)
@@ -338,7 +407,14 @@ export function paginaGrade({ dono, plano, g, form, podeEditar, podeCusto, aviso
         <label>Preço de todas<input name="preco" inputmode="decimal" value="${g.precoUnico !== null ? esc(String(g.precoUnico).replace('.', ',')) : ''}" required size="8"></label>${podeCusto ? `<label>Custo de todas<input name="custo" inputmode="decimal" value="${g.custoUnico !== null ? esc(String(g.custoUnico).replace('.', ',')) : ''}" size="8"></label>` : ''}<button class="bt3" type="submit">Mudar o preço</button></form>
       ${g.eixos.map((e) => `<form method="post" action="/produtos/grades/${esc(g.id)}" class="linha-form" style="margin-top:10px">${hid(form)}<input type="hidden" name="acao" value="valor"><input type="hidden" name="eixo" value="${esc(e.nome)}">
         <label>Novo valor em ${esc(e.nome)}<input name="valor" placeholder="${e === e1 ? 'GG' : 'Verde'}" required size="12"></label><button class="bt3" type="submit">Adicionar</button></form>`).join('')}
-      <form method="post" action="/produtos/grades/${esc(g.id)}" class="linha-form" style="margin-top:10px">${hid(form)}<input type="hidden" name="acao" value="codigos"><button class="bt3" type="submit">Gerar códigos de barras que faltam</button> <a class="bt3" href="/pdv/etiquetas">Imprimir etiquetas</a></form></div>` : ''}`,
+      <form method="post" action="/produtos/grades/${esc(g.id)}" class="linha-form" style="margin-top:10px">${hid(form)}<input type="hidden" name="acao" value="codigos"><button class="bt3" type="submit">Gerar códigos de barras e SKUs que faltam</button> <a class="bt3" href="/pdv/etiquetas">Imprimir etiquetas</a></form></div>` : ''}
+    <div class="cx tab"><h2 style="margin:0 0 6px">Cada variação</h2><div class="dica" style="margin-bottom:8px">SKU, código de barras e preço próprio de cada uma (o PDV lê o código da variação e vende ela). Campo vazio fica como está.</div>
+      <table class="rel"><thead><tr><th>Variação</th><th>SKU</th><th>Código de barras</th><th class="d">Preço</th><th class="d">Estoque</th>${podeEditar ? '<th></th>' : ''}</tr></thead><tbody>
+      ${[...g.variacoes].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).map((v) => podeEditar
+    ? `<tr><td data-r="Variação">${esc(v.nome)}</td><td colspan="3"><form method="post" action="/produtos/grades/${esc(g.id)}" class="linha-form" style="margin:0">${hid(form)}<input type="hidden" name="acao" value="variacao"><input type="hidden" name="produto" value="${esc(v.id)}">
+        <input name="sku" value="${esc(v.sku ?? '')}" size="16" aria-label="SKU de ${esc(v.nome)}"><input name="codigo" value="${esc(v.codigo ?? '')}" inputmode="numeric" size="14" aria-label="Código de barras de ${esc(v.nome)}"><input name="preco" value="${esc(String(v.preco).replace('.', ','))}" inputmode="decimal" size="7" aria-label="Preço de ${esc(v.nome)}"><button class="bt3" type="submit">Salvar</button></form></td>
+        <td data-r="Estoque" class="d">${qtd(v.estoque)}</td><td></td></tr>`
+    : `<tr><td data-r="Variação">${esc(v.nome)}</td><td data-r="SKU">${esc(v.sku ?? '—')}</td><td data-r="Código">${esc(v.codigo ?? '—')}</td><td data-r="Preço" class="d">${reais(v.preco)}</td><td data-r="Estoque" class="d">${qtd(v.estoque)}</td></tr>`).join('')}</tbody></table></div>`,
   { voltar: ['/produtos/grades', 'Produtos com grade'], sub: g.categoria ? esc(g.categoria) : '' });
 }
 
@@ -365,8 +441,9 @@ export function paginaLojas({ dono, plano, casaId, e, transferencias, form, pode
       <div class="dica" style="margin-bottom:8px">Sai do estoque desta loja agora e entra na outra quando ela confirmar que recebeu. Entre CNPJs diferentes, emita a nota de transferência no módulo fiscal ou com o contador.</div>
       <div class="linha-form"><label>Para<select name="destino" required>${e.lojas.filter((l) => l.id !== casaId).map((l) => `<option value="${esc(l.id)}">${esc(l.nome)}</option>`).join('')}</select></label><label style="flex:1;min-width:220px">Observação<input name="observacao" maxlength="300"></label></div>
       ${[0, 1, 2, 3, 4].map(linhaForm).join('')}<div style="margin-top:10px"><button class="bt3 forte" type="submit">Enviar</button></div></form>` : ''}
-    <div class="cx tab"><h2 style="margin:0 0 8px">Estoque de cada loja</h2><table class="rel"><thead><tr><th>Produto</th>${e.lojas.map((l) => `<th class="d">${esc(l.nome)}</th>`).join('')}<th class="d">Total</th></tr></thead><tbody>
-      ${e.produtos.slice(0, 500).map((p) => `<tr><td data-r="Produto">${esc(p.nome)}</td>${e.lojas.map((l) => { const x = p.lojas[l.id]; return `<td data-r="${esc(l.nome)}" class="d ${x && x.minimo !== null && x.estoque < x.minimo ? 'neg' : ''}">${x ? qtd(x.estoque) : '<span class="dica">—</span>'}</td>`; }).join('')}<td class="d"><b>${qtd(p.total)}</b></td></tr>`).join('') || `<tr><td colspan="${e.lojas.length + 2}">Nenhum produto com estoque.</td></tr>`}</tbody></table></div>
+    <div class="cx tab"><h2 style="margin:0 0 8px">Estoque de cada loja</h2><table class="rel"><thead><tr><th>Produto</th>${e.lojas.map((l) => `<th class="d">${esc(l.nome)}</th>`).join('')}<th class="d">Em trânsito</th><th class="d">Total do grupo</th></tr></thead><tbody>
+      ${e.produtos.slice(0, 500).map((p) => `<tr><td data-r="Produto">${esc(p.nome)}</td>${e.lojas.map((l) => { const x = p.lojas[l.id]; return `<td data-r="${esc(l.nome)}" class="d ${x && x.minimo !== null && x.estoque < x.minimo ? 'neg' : ''}">${x ? `${qtd(x.estoque)}${x.chegando ? ` <span class="dica">+${qtd(x.chegando)} chegando</span>` : ''}` : '<span class="dica">—</span>'}</td>`; }).join('')}<td data-r="Em trânsito" class="d">${p.transito ? qtd(p.transito) : '<span class="dica">—</span>'}</td><td class="d"><b>${qtd(p.total)}</b></td></tr>`).join('') || `<tr><td colspan="${e.lojas.length + 3}">Nenhum produto com estoque.</td></tr>`}</tbody></table>
+      <div class="dica" style="margin-top:8px">O que foi enviado e a loja ainda não confirmou conta no total do grupo (está na estrada, mas é seu).</div></div>
     <div class="cx tab"><h2 style="margin:0 0 8px">Transferências</h2><table class="rel"><thead><tr><th>Nº</th><th>De → para</th><th class="d">Peças</th><th class="d">Valor (custo)</th><th>Situação</th></tr></thead><tbody>
       ${transferencias.map((t) => `<tr><td data-r="Nº"><a href="/estoque/transferencias/${esc(t.id)}">${t.numero}</a></td><td data-r="Lojas">${esc(t.origem)} → ${esc(t.destino)}</td><td data-r="Peças" class="d">${qtd(t.pecas)}</td><td data-r="Valor" class="d">${reais(t.valor)}</td><td data-r="Situação">${{ enviada: 'em trânsito', recebida: 'recebida', cancelada: 'cancelada' }[t.situacao]} · ${quando(t.fechada_em ?? t.criada_em)}</td></tr>`).join('') || '<tr><td colspan="5">Nenhuma ainda.</td></tr>'}</tbody></table></div>`,
   { voltar: ['/estoque', 'Estoque'], sub: 'O estoque de cada filial lado a lado, o que mandar de uma para outra, e as transferências.' });
@@ -378,4 +455,61 @@ export function paginaTransferencia({ dono, plano, t, nonce }) {
     <div class="dica" style="margin-top:10px">Conferido por: ______________________ &nbsp; Data: ____/____/______</div></div>
     <div><button class="bt3" type="button" data-imprimir>Imprimir a guia</button></div>`,
   { voltar: ['/estoque/lojas', 'Estoque nas lojas'], nonce, script: `document.querySelector('[data-imprimir]').addEventListener('click',function(){window.print();});` });
+}
+
+// ---------------------------------------------------------------- depósitos da empresa
+/** `e` = estoquePorDeposito (deposito.js). */
+export function paginaDepositos({ dono, plano, e, form, podeMover, aviso = null, erro = null }) {
+  const extras = e.depositos.filter((d) => !d.principal);
+  const ativos = e.depositos.filter((d) => d.ativo);
+  const opcoes = ativos.map((d) => `<option value="${esc(d.id ?? '')}">${esc(d.nome)}</option>`).join('');
+  const comSaldo = e.linhas.filter((l) => Object.values(l.em).some((x) => x !== 0));
+  return pagina(dono, plano, 'estoque', 'Depósitos', `${avisoBox(aviso, erro)}
+    ${podeMover ? `<form class="cx linha-form" method="post" action="/estoque/depositos">${hid(form)}<input type="hidden" name="acao" value="criar">
+      <label>Novo depósito<input name="nome" placeholder="Depósito dos fundos" maxlength="60" required></label>
+      ${extras.length ? '' : `<label>Nome do principal (onde está o estoque hoje)<input name="principal" value="Loja" maxlength="60"></label>`}
+      <button class="bt3 forte" type="submit">Criar</button></form>` : ''}
+    ${extras.length ? `${podeMover ? `<form class="cx linha-form" method="post" action="/estoque/depositos">${hid(form)}<input type="hidden" name="acao" value="transferir">
+      <label>Produto<select name="produto">${e.linhas.map((l) => `<option value="${esc(l.id)}">${esc(l.nome)}</option>`).join('')}</select></label>
+      <label>De<select name="de">${opcoes}</select></label><label>Para<select name="para">${opcoes}</select></label>
+      <label>Quantidade<input name="quantidade" inputmode="decimal" size="6" required></label>
+      <button class="bt3 forte" type="submit">Transferir</button><span class="dica">Entre depósitos da mesma empresa a mercadoria chega na hora (o lote vai junto).</span></form>` : ''}
+    <div class="cx tab"><table class="rel"><thead><tr><th>Produto</th>${e.depositos.map((d) => `<th class="d">${esc(d.nome)}${d.ativo ? '' : ' (desativado)'}</th>`).join('')}<th class="d">Total</th></tr></thead><tbody>
+      ${comSaldo.map((l) => `<tr><td data-r="Produto">${esc(l.nome)}</td>${e.depositos.map((d) => `<td data-r="${esc(d.nome)}" class="d${(l.em[d.chave] ?? 0) < 0 ? ' neg' : ''}">${qtd(l.em[d.chave] ?? 0)}</td>`).join('')}<td data-r="Total" class="d"><b>${qtd(l.estoque)}</b></td></tr>`).join('') || `<tr><td colspan="${e.depositos.length + 2}">Nenhum produto com estoque.</td></tr>`}
+    </tbody></table></div>
+    ${podeMover ? `<div class="cx"><h2 style="margin:0 0 8px">Desativar um depósito</h2><div class="dica" style="margin-bottom:8px">Só depósito vazio, sem caixa aberto vendendo dele.</div>
+      ${extras.filter((d) => d.ativo).map((d) => `<form method="post" action="/estoque/depositos" style="display:inline-block;margin:0 6px 6px 0">${hid(form)}<input type="hidden" name="acao" value="desativar"><input type="hidden" name="id" value="${esc(d.id)}"><button class="bt3" type="submit">Desativar ${esc(d.nome)}</button></form>`).join('')}</div>` : ''}`
+    : '<div class="cx">Tudo está num lugar só. Crie um depósito quando guardar mercadoria fora da loja (os fundos, um galpão): o caixa do PDV escolhe de qual depósito vende.</div>'}`,
+  { voltar: ['/estoque', 'Estoque'], sub: 'O estoque de cada produto em cada lugar. O total da empresa é a soma.' });
+}
+
+// ---------------------------------------------------------------- lote e validade
+/** `a` = alertasDeValidade, `l` = lotesDaCasa (lote.js). */
+export function paginaLotes({ dono, plano, a, l, depositos = [], form, podeMover, podeCusto, aviso = null, erro = null }) {
+  const dia = (iso) => (iso ? iso.split('-').reverse().join('/') : '—');
+  const linhaAlerta = (x) => `<tr><td data-r="Produto">${esc(x.produto)}</td><td data-r="Lote">${esc(x.lote)}</td><td data-r="Depósito">${esc(x.deposito)}</td>
+    <td data-r="Validade" class="${x.dias < 0 ? 'neg' : ''}">${dia(x.validade)} <span class="dica">(${x.dias < 0 ? `venceu há ${-x.dias} dia${x.dias === -1 ? '' : 's'}` : x.dias === 0 ? 'vence hoje' : `faltam ${x.dias} dia${x.dias === 1 ? '' : 's'}`})</span></td>
+    <td data-r="Saldo" class="d">${qtd(x.quantidade)}</td><td data-r="Valor" class="d">${reais(x.valor)}</td></tr>`;
+  const tabela = (titulo, lista, vazio) => `<div class="cx tab"><h2 style="margin:0 0 8px">${titulo}</h2><table class="rel"><thead><tr><th>Produto</th><th>Lote</th><th>Depósito</th><th>Validade</th><th class="d">Saldo</th><th class="d">Valor (custo)</th></tr></thead><tbody>
+    ${lista.map(linhaAlerta).join('') || `<tr><td colspan="6">${vazio}</td></tr>`}</tbody></table></div>`;
+  const controlam = l.produtos.filter((p) => p.controla_lote);
+  return pagina(dono, plano, 'estoque', 'Lote e validade', `${avisoBox(aviso, erro)}
+    <div class="kpis"><div class="kpi"><small>Vencidos com saldo</small><b class="${a.total.vencidos ? 'neg' : ''}">${a.total.vencidos}</b><span class="dica">${reais(a.total.valorVencido)} parados</span></div>
+      <div class="kpi"><small>Vencem em 30 dias</small><b>${a.total.vencendo}</b><span class="dica">${reais(a.total.valorVencendo)} até ${dia(a.ate)}</span></div>
+      <div class="kpi"><small>Produtos com lote</small><b>${controlam.length}</b><span class="dica">a venda tira o que vence primeiro</span></div></div>
+    ${tabela('Vencidos com saldo', a.vencidos, 'Nenhum lote vencido com saldo.')}
+    ${tabela('Vencem nos próximos 30 dias', a.vencendo, 'Nada vence nos próximos 30 dias.')}
+    ${podeMover ? `<form class="cx linha-form" method="post" action="/estoque/lotes">${hid(form)}<input type="hidden" name="acao" value="entrada">
+      <h2 style="margin:0 0 6px;width:100%">Entrada com lote</h2>
+      <label>Produto<select name="produto">${l.produtos.map((p) => `<option value="${esc(p.id)}">${esc(p.nome)}</option>`).join('')}</select></label>
+      <label>Quantidade<input name="quantidade" inputmode="decimal" size="6" required></label><label>Lote<input name="lote" maxlength="40" required size="10"></label>
+      <label>Validade<input name="validade" placeholder="dd/mm/aaaa" size="10"></label>${podeCusto ? '<label>Custo (un.)<input name="custo" inputmode="decimal" size="7"></label>' : ''}
+      ${depositos.length ? `<label>Depósito<select name="deposito">${depositos.map((d) => `<option value="${esc(d.id ?? '')}">${esc(d.nome)}</option>`).join('')}</select></label>` : ''}
+      <button class="bt3 forte" type="submit">Dar entrada</button></form>` : ''}
+    <div class="cx tab"><h2 style="margin:0 0 8px">Lotes com saldo</h2><table class="rel"><thead><tr><th>Produto</th><th>Lote</th><th>Depósito</th><th>Validade</th><th class="d">Saldo</th><th class="d">Entrou</th></tr></thead><tbody>
+      ${l.lotes.map((x) => `<tr><td data-r="Produto">${esc(x.produto)}</td><td data-r="Lote">${esc(x.lote)}</td><td data-r="Depósito">${esc(x.deposito)}</td><td data-r="Validade">${dia(x.validade)}</td><td data-r="Saldo" class="d">${qtd(x.quantidade)}</td><td data-r="Entrou" class="d">${qtd(x.entrou)}</td></tr>`).join('') || '<tr><td colspan="6">Nenhum lote ainda. A entrada pela nota do fornecedor traz o lote quando a nota informa.</td></tr>'}
+    </tbody></table></div>
+    ${podeMover && controlam.length ? `<div class="cx"><h2 style="margin:0 0 8px">Controla lote</h2><div class="dica" style="margin-bottom:8px">Desligar faz a venda parar de tirar dos lotes deste produto.</div>
+      ${controlam.map((p) => `<form method="post" action="/estoque/lotes" style="display:inline-block;margin:0 6px 6px 0">${hid(form)}<input type="hidden" name="acao" value="desligar"><input type="hidden" name="produto" value="${esc(p.id)}"><button class="bt3" type="submit">${esc(p.nome)}: desligar</button></form>`).join('')}</div>` : ''}`,
+  { voltar: ['/estoque', 'Estoque'], sub: 'A entrada registra o lote e a validade; a venda tira o que vence primeiro. Vencido com saldo: descarte ou devolva ao fornecedor.' });
 }

@@ -16,6 +16,7 @@ export class CreditoRecusado extends Error {
 import { cifra, decifra } from './cifra.js';
 import { marcaOperacao } from './operacoes.js';
 import { creditaExcedente } from './credito-cliente.js';
+import { registraBaixa } from './baixas.js';
 import { paraWhats, bonito, nacional, variacoes } from './telefone.js';
 import { proximoNumeroDeVenda } from './numero-venda.js';
 
@@ -367,11 +368,7 @@ export async function pagaContaAberta(casaId, r, hoje, { soValorExato = false } 
       const falta = cent(Number(conta.valor) - Number(conta.valor_baixado));
       const paga = Math.min(falta, sobra);
       const total = cent(Number(conta.valor_baixado) + paga);
-      await c.query(
-        `UPDATE movimento SET valor_baixado = $2,
-            situacao = CASE WHEN $2 >= valor THEN 'baixado' ELSE 'pendente' END,
-            baixado_em = $3::date
-          WHERE id = $1`, [conta.id, total, hoje]);
+      await registraBaixa(c, { casaId, movimentoId: conta.id, valor: paga, data: hoje, operacaoId: r.operacaoId ?? null, meio: r.meio ?? null });
       if (total >= Number(conta.valor)) quitadas++;
       sobra = cent(sobra - paga);
     }
@@ -508,15 +505,9 @@ export async function registraRecebimento(casaId, r, hoje = null) {
       const falta = cent(Number(conta.valor) - Number(conta.valor_baixado));
       const paga = Math.min(falta, sobra);
       const total = cent(Number(conta.valor_baixado) + paga);
-      // baixado_em é a data do ÚLTIMO pagamento, mesmo quando é parcial:
-      // sem isso, dinheiro que entrou em partes sumia do extrato e do livro caixa
-      await c.query(
-        `UPDATE movimento SET valor_baixado = $2,
-            situacao = CASE WHEN $2 >= valor THEN 'baixado' ELSE 'pendente' END,
-            baixado_em = COALESCE($3::date, current_date)
-          WHERE id = $1`,
-        [conta.id, total, hoje],
-      );
+      // cada pagamento é uma linha do livro, na data dele (baixas.js): o
+      // parcial de setembro fica em setembro mesmo quando o resto entra em outubro
+      await registraBaixa(c, { casaId, movimentoId: conta.id, valor: paga, data: hoje, operacaoId: r.operacaoId ?? null, meio: r.meio ?? null });
       if (total >= Number(conta.valor)) quitadas++;
       sobra = cent(sobra - paga);
     }
@@ -564,7 +555,7 @@ export async function registraRecebimento(casaId, r, hoje = null) {
  * explica. `antes` tem o mesmo formato do registraRecebimento — é o que faz o
  * "desfazer" do Histórico funcionar igual para o que veio do site.
  */
-export async function recebeTitulo(casaId, movimentoId, valor, dia, operacaoId = null) {
+export async function recebeTitulo(casaId, movimentoId, valor, dia, operacaoId = null, { meio = null } = {}) {
   return transacao(async (c) => {
     const t = (await c.query(
       `SELECT m.id, m.valor, m.valor_baixado, m.situacao, m.baixado_em::text, m.cliente_id, cl.nome AS cliente
@@ -580,11 +571,7 @@ export async function recebeTitulo(casaId, movimentoId, valor, dia, operacaoId =
 
     const antes = [{ id: t.id, valor_baixado: Number(t.valor_baixado), situacao: t.situacao, baixado_em: t.baixado_em }];
     const total = cent(Number(t.valor_baixado) + v);
-    await c.query(
-      `UPDATE movimento SET valor_baixado = $2,
-          situacao = CASE WHEN $2 >= valor THEN 'baixado' ELSE 'pendente' END,
-          baixado_em = $3::date
-        WHERE id = $1`, [t.id, total, dia]);
+    await registraBaixa(c, { casaId, movimentoId: t.id, valor: v, data: dia, operacaoId, meio });
     const falta = t.cliente_id ? Number((await c.query(
       `SELECT COALESCE(SUM(valor - valor_baixado), 0) AS f FROM movimento
         WHERE casa_id = $1 AND cliente_id = $2 AND tipo = 'entrada' AND situacao = 'pendente' AND cancelado_em IS NULL`,
@@ -604,7 +591,7 @@ export async function recebeTitulo(casaId, movimentoId, valor, dia, operacaoId =
  * mesmo vencimento; pagar mais que o saldo é recusado. Devolve `antes` no
  * mesmo formato, e o Histórico desfaz do mesmo jeito.
  */
-export async function pagaTitulo(casaId, movimentoId, valor, dia, operacaoId = null) {
+export async function pagaTitulo(casaId, movimentoId, valor, dia, operacaoId = null, { meio = null } = {}) {
   return transacao(async (c) => {
     const t = (await c.query(
       `SELECT m.id, m.valor, m.valor_baixado, m.situacao, m.baixado_em::text, m.fornecedor_id, f.nome AS fornecedor
@@ -620,11 +607,7 @@ export async function pagaTitulo(casaId, movimentoId, valor, dia, operacaoId = n
 
     const antes = [{ id: t.id, valor_baixado: Number(t.valor_baixado), situacao: t.situacao, baixado_em: t.baixado_em }];
     const total = cent(Number(t.valor_baixado) + v);
-    await c.query(
-      `UPDATE movimento SET valor_baixado = $2,
-          situacao = CASE WHEN $2 >= valor THEN 'baixado' ELSE 'pendente' END,
-          baixado_em = $3::date
-        WHERE id = $1`, [t.id, total, dia]);
+    await registraBaixa(c, { casaId, movimentoId: t.id, valor: v, data: dia, operacaoId, meio });
     return {
       pago: v, quitou: total >= Number(t.valor), restaNoTitulo: cent(Number(t.valor) - total),
       fornecedor: t.fornecedor, antes, operacaoId,

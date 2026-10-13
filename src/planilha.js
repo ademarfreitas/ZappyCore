@@ -433,7 +433,7 @@ function textoDaCelula(v) {
  * Acha a aba e a linha dos títulos sozinho (o modelo tem o cabeçalho da
  * empresa em cima), e diz de que tipo é o modelo, quando for o nosso.
  */
-export async function csvDoXlsx(bytes) {
+export async function csvDoXlsx(bytes, { ehCabecalho = null } = {}) {
   const wb = new ExcelJS.Workbook();
   try { await wb.xlsx.load(Buffer.from(bytes)); }
   catch { return { erro: 'não consegui abrir a planilha. Salve como .xlsx (Excel) ou CSV e mande de novo.' }; }
@@ -444,7 +444,9 @@ export async function csvDoXlsx(bytes) {
     let linhaCab = null;
     for (let r = 1; r <= Math.min(ws.rowCount, 40); r++) {
       const t = textos(r).map(chaveCab);
-      if (t.includes('nome') && t.filter((x) => x && TITULOS_CONHECIDOS.has(x)).length >= 2) { linhaCab = r; break; }
+      // a migração (migracao.js) traz o próprio detector: a planilha do Bling
+      // não tem "Nome" nos produtos ("Descrição"), e a de contas nem nome tem
+      if (ehCabecalho ? ehCabecalho(t) : t.includes('nome') && t.filter((x) => x && TITULOS_CONHECIDOS.has(x)).length >= 2) { linhaCab = r; break; }
     }
     if (!linhaCab) continue;
     let qual = null;
@@ -467,9 +469,9 @@ export async function csvDoXlsx(bytes) {
 }
 
 /** Bytes que chegaram (site ou WhatsApp) → texto para o importador. Aceita .xlsx e CSV. */
-export async function textoDaPlanilha(bytes) {
+export async function textoDaPlanilha(bytes, opcoes = {}) {
   const b = Buffer.from(bytes);
-  if (b[0] === 0x50 && b[1] === 0x4B) return csvDoXlsx(b);        // .xlsx é um zip
+  if (b[0] === 0x50 && b[1] === 0x4B) return csvDoXlsx(b, opcoes);        // .xlsx é um zip
   if (b[0] === 0xD0 && b[1] === 0xCF) {
     return { erro: 'essa planilha é do Excel antigo (.xls). No Excel, use "Salvar como" → Pasta de Trabalho do Excel (.xlsx) e mande de novo.' };
   }

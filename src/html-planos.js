@@ -94,6 +94,17 @@ export function cartaoDaAssinatura(plano) {
     </div>`;
   }
   const d = plano.restam;
+  // atrasado dentro da tolerância: ainda vale, e o cartão diz até quando
+  if (plano.emAtraso) {
+    return `<div class="assin venceu">
+    <div>
+      <div class="rot">Seu plano</div>
+      <div class="nome">${esc(PLANOS[plano.contratado]?.nome ?? plano.nome)}${plano.cicloNome ? ` <span class="ciclo">${esc(plano.cicloNome)}</span>` : ''}</div>
+      <div class="linha2"><b>Venceu em ${dataBR(plano.ate)}.</b> A conta segue funcionando até <b>${dataBR(plano.toleranciaAte)}</b>; depois fica somente leitura (nada é apagado). Pague com Pix e libera na hora.</div>
+    </div>
+    <div><div class="dias">${plano.toleranciaRestam}<small>${plano.toleranciaRestam === 0 ? 'último dia' : plano.toleranciaRestam === 1 ? 'dia de tolerância' : 'dias de tolerância'}</small></div></div>
+  </div>`;
+  }
   const venceu = plano.venceu || d < 0;
   const total = plano.totalDoPeriodo;
   const passou = plano.passouDoPeriodo;

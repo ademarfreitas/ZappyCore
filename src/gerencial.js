@@ -5,72 +5,47 @@
  *   − Deduções (impostos sobre a venda, devoluções)      = Receita líquida
  *   − Custos variáveis (mercadoria, terceiros, taxas de
  *     cartão, frete, comissões)                           = Margem de contribuição
- *   − Despesas fixas (pessoal, pró-labore, estrutura…)    = EBITDA
+ *   − Despesas fixas (pessoal, estrutura…)                = EBITDA
  *   − Resultado financeiro (juros e tarifas)              = Resultado
+ *   − Pró-labore (distribuição ao sócio)                  = Sobra
  *
- * A mesma base do DRE simples (relatorios.js): movimentos do negócio, pela
- * competência (consultas.js). Muda só a abertura. Por UNIDADE (cada empresa
+ * A mesma regra e a mesma base do painel e do DRE simples (resultado.js):
+ * movimentos do negócio, pela competência. Muda só a abertura. Por UNIDADE (cada empresa
  * do grupo, multiempresa) e CONSOLIDADA; e por CENTRO DE CUSTO (o do
  * lançamento ou, sem ele, o padrão da categoria).
  */
 import { consulta } from './banco.js';
-import { competencia, periodo as periodoDe } from './consultas.js';
+import { periodo as periodoDe } from './consultas.js';
+import { GRUPOS, montaResultado, linhasComCmv } from './resultado.js';
 
 const cent = (v) => Math.round(Number(v ?? 0) * 100) / 100;
 const pct = (v, base) => (base > 0 ? Math.round((v / base) * 1000) / 10 : null);
 
-export const GRUPOS = [
-  ['receita', 'Receita bruta'],
-  ['deducao', 'Deduções (impostos e devoluções)'],
-  ['custo_variavel', 'Custos variáveis'],
-  ['despesa_fixa', 'Despesas fixas'],
-  ['financeiro', 'Resultado financeiro'],
-];
+export { GRUPOS };
 
 /**
  * A DRE gerencial a partir das linhas (grupo, categoria, rótulo, tipo, total). Pura.
- * Receita de entrada soma; saída nos grupos de custo subtrai. Entrada fora de
- * "receita" (ex.: juro recebido) entra no grupo dela com sinal trocado.
+ * É o corte gerencial de resultado.js — a mesma regra do painel e do DRE
+ * simples: entrada soma e saída subtrai em qualquer grupo (estorno de
+ * fornecedor reduz o custo), transferência fora, e pró-labore abaixo do
+ * resultado, como distribuição ao sócio (não é mais despesa fixa).
  */
 export function montaDre(linhas) {
-  const g = Object.fromEntries(GRUPOS.map(([k]) => [k, { total: 0, categorias: [] }]));
-  for (const l of linhas) {
-    if (!g[l.grupo]) continue;
-    // valor positivo = aumenta o resultado
-    const v = l.grupo === 'receita' ? (l.tipo === 'entrada' ? l.total : -l.total) : (l.tipo === 'saida' ? l.total : -l.total);
-    g[l.grupo].total = cent(g[l.grupo].total + v);
-    const c = g[l.grupo].categorias.find((x) => x.id === l.categoria);
-    if (c) c.total = cent(c.total + v); else g[l.grupo].categorias.push({ id: l.categoria, rotulo: l.rotulo, total: cent(v) });
-  }
-  for (const k of Object.keys(g)) g[k].categorias.sort((a, b) => b.total - a.total);
-  const receitaBruta = g.receita.total;
-  const receitaLiquida = cent(receitaBruta - g.deducao.total);
-  const margemContribuicao = cent(receitaLiquida - g.custo_variavel.total);
-  const ebitda = cent(margemContribuicao - g.despesa_fixa.total);
-  const resultado = cent(ebitda - g.financeiro.total);
+  const r = montaResultado(linhas);
   return {
-    grupos: g,
-    receitaBruta, deducoes: g.deducao.total, receitaLiquida,
-    custosVariaveis: g.custo_variavel.total, margemContribuicao, margemContribuicaoPct: pct(margemContribuicao, receitaLiquida),
-    despesasFixas: g.despesa_fixa.total, ebitda, ebitdaPct: pct(ebitda, receitaLiquida),
-    financeiro: g.financeiro.total, resultado, resultadoPct: pct(resultado, receitaLiquida),
-    // quanto precisa vender para empatar: fixas ÷ margem de contribuição %
-    pontoEquilibrio: margemContribuicao > 0 && receitaLiquida > 0 ? cent(g.despesa_fixa.total / (margemContribuicao / receitaLiquida)) : null,
+    grupos: r.grupos,
+    receitaBruta: r.receitaBruta, deducoes: r.deducoes, receitaLiquida: r.receitaLiquida,
+    custosVariaveis: r.custosVariaveis, margemContribuicao: r.margemContribuicao, margemContribuicaoPct: r.margemContribuicaoPct,
+    despesasFixas: r.despesasFixas, ebitda: r.ebitda, ebitdaPct: r.ebitdaPct,
+    financeiro: r.financeiro, resultado: r.resultado, resultadoPct: r.resultadoPct,
+    distribuicao: r.distribuicao, sobra: r.sobra,
+    pontoEquilibrio: r.pontoEquilibrio,
   };
 }
 
-/** Linhas da DRE por empresa e centro de custo, num período. */
+/** Linhas da DRE por empresa e centro de custo, num período (com o CMV, quando houver). */
 async function linhasDe(casaIds, de, ate) {
-  return (await consulta(
-    `SELECT m.casa_id, COALESCE(m.centro_custo_id, cc.centro_id) AS centro_id, c.grupo_gerencial AS grupo, c.id AS categoria, c.rotulo, m.tipo,
-            SUM(m.valor)::float AS total
-       FROM movimento m
-       JOIN categoria c ON c.id = m.categoria
-       LEFT JOIN centro_custo_categoria cc ON cc.casa_id = m.casa_id AND cc.categoria = m.categoria
-      WHERE m.casa_id = ANY($1) AND m.bolso = 'negocio' AND m.cancelado_em IS NULL AND m.tipo IN ('entrada', 'saida')
-        AND c.grupo_gerencial IS NOT NULL AND c.grupo_gerencial <> 'fora'
-        AND ${competencia()} BETWEEN $2 AND $3
-      GROUP BY 1, 2, 3, 4, 5, 6`, [casaIds, de, ate])).rows;
+  return linhasComCmv(casaIds, de, ate);
 }
 
 /** As empresas do grupo desta (a matriz e as filiais), com o nome. */

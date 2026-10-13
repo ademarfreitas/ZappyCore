@@ -97,11 +97,13 @@ export async function linhaDoTempo(casaId, clienteId, limite = 40) {
               NULL::text AS link, NULL::uuid AS id
          FROM venda v WHERE v.casa_id = $1 AND v.cliente_id = $2 AND v.status = 'confirmada'
        UNION ALL
-       SELECT 'pagamento', (m.baixado_em::timestamp + interval '12 hours') AT TIME ZONE 'America/Sao_Paulo', 'Pagou', m.valor_baixado::float,
+       -- um item por pagamento (livro movimento_baixa), parcial incluído, na data dele
+       SELECT 'pagamento', (b.data::timestamp + interval '12 hours') AT TIME ZONE 'America/Sao_Paulo', 'Pagou', b.valor::float,
               CASE WHEN m.parcela_total > 1 THEN 'parcela ' || m.parcela_n || '/' || m.parcela_total END, NULL, NULL
-         FROM movimento m WHERE m.casa_id = $1 AND m.cliente_id = $2 AND m.tipo = 'entrada' AND m.situacao = 'baixado'
-          AND m.cancelado_em IS NULL AND m.baixado_em IS NOT NULL AND m.venda_id IS NOT NULL
-          AND m.baixado_em > (SELECT v2.data FROM venda v2 WHERE v2.id = m.venda_id)
+         FROM movimento_baixa b JOIN movimento m ON m.id = b.movimento_id
+        WHERE m.casa_id = $1 AND m.cliente_id = $2 AND m.tipo = 'entrada'
+          AND m.cancelado_em IS NULL AND m.venda_id IS NOT NULL
+          AND b.data > (SELECT v2.data FROM venda v2 WHERE v2.id = m.venda_id)
        UNION ALL
        SELECT 'orcamento', COALESCE(p.respondido_em, p.enviado_em, p.criado_em),
               'Orçamento nº ' || p.numero || ' · ' || CASE p.status WHEN 'rascunho' THEN 'rascunho' WHEN 'enviado' THEN 'enviado'
