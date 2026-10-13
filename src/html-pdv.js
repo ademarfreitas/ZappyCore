@@ -724,11 +724,13 @@ grade(filtra(''));desenha();busca.focus();
 })();
 `;
 
+const NOME_MAQ = { simulada: 'maquininha simulada', mercadopago: 'Mercado Pago Point', stone: 'maquininha Stone', cielo: 'Cielo LIO' };
+
 export function paginaPdv({ dono, sessao, produtos, clientes, vendedores = [], operadorId = null, promocoes = [], form, nonce, pix, nfce, nfceAuto = false, cfg, maq = null, supervisor = false, podeCadastrar = false, podeConfigurar = false, podeRelatorio = false, podeEtiquetas = false }) {
   const m = maq ?? { provedor: 'nenhum', integrada: false, pixIntegrado: false };
   const dados = { sessao: sessao.id, casa: dono.casaId, form, pix, nfce, nfceAuto, formas: FORMAS, bandeiras: BANDEIRAS, supervisor, podeCadastrar,
     impressao: cfg.impressao, agente: PORTA_AGENTE, empresa: dono.negocio ?? '',
-    maq: { provedor: m.provedor, cartao: !!m.integrada, pix: !!m.pixIntegrado, nome: { simulada: 'maquininha simulada', mercadopago: 'Mercado Pago Point' }[m.provedor] ?? null },
+    maq: { provedor: m.provedor, cartao: !!m.integrada, pix: !!m.pixIntegrado, nome: NOME_MAQ[m.provedor] ?? null },
     cfg: { taxas: cfg.taxas, descontoMax: cfg.descontoMax, exigeDesconto: !!cfg.exigeGerente.desconto, balanca: { prefixo: cfg.balanca.prefixo, digitos: cfg.balanca.digitosCodigo, tipo: cfg.balanca.tipo } },
     produtos: produtos.map((p) => ({ id: p.id, nome: p.nome, tipo: p.tipo, preco: p.preco, estoque: p.estoque, cb: p.cb, sku: p.sku, cat: p.categoria ?? null })),
     promos: promocoes,
@@ -804,7 +806,7 @@ export function paginaPdv({ dono, sessao, produtos, clientes, vendedores = [], o
     ${m.pixIntegrado ? '<button class="bp" type="button" id="p-pix-manual" style="margin-top:8px">Recebi pelo app do banco (concluir sem esperar a confirmação)</button>' : ''}</div>
   <div class="tef" id="p-tef" aria-live="polite"><div class="tef-ic" id="tef-ic">💳</div><div class="tef-q"><b id="tef-tit"></b><div id="tef-sub"></div></div><button class="bp" type="button" id="tef-cancela">Cancelar <span class="atalho">Esc</span></button></div>
   <div id="p-cartao">
-    ${m.integrada ? `<div class="info-m" style="margin-top:10px">💳 Integrada à <b>${esc({ simulada: 'maquininha simulada', mercadopago: 'Mercado Pago Point' }[m.provedor] ?? 'maquininha')}</b>: o valor vai para a maquininha e a aprovação volta sozinha, com bandeira e autorização.
+    ${m.integrada ? `<div class="info-m" style="margin-top:10px">💳 Integrada à <b>${esc(NOME_MAQ[m.provedor] ?? 'maquininha')}</b>: o valor vai para a maquininha e a aprovação volta sozinha, com bandeira e autorização.
       <label style="display:inline-flex;gap:5px;align-items:center;margin-left:6px"><input type="checkbox" id="p-manual"> cobrar em outra maquininha (digitar à mão)</label></div>` : ''}
     <div id="p-manual-box"><div class="dupla">
       <label class="campo-m">Bandeira<select id="p-band"><option value="">—</option>${Object.entries(BANDEIRAS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
@@ -1060,10 +1062,12 @@ sonda();})();</script>`;
 
 export function paginaConfigPdv({ dono, plano, form, nonce, cfg, aviso = null, erro = null, maq = null, dispositivos = null, erroDispositivos = null }) {
   const mq = maq ?? { provedor: 'nenhum', temToken: false, deviceId: null };
-  const provedores = [['nenhum', 'Sem integração — o operador digita a bandeira e a autorização'], ['mercadopago', 'Mercado Pago Point (cartão) + Pix com confirmação'], ['simulada', 'Maquininha simulada (para treinar a equipe)']];
+  const provedores = [['nenhum', 'Sem integração — o operador digita a bandeira e a autorização'], ['mercadopago', 'Mercado Pago Point (cartão) + Pix com confirmação'],
+    ['stone', 'Stone (Smart POS) — cartão'], ['cielo', 'Cielo LIO — cartão'], ['simulada', 'Maquininha simulada (para treinar a equipe)']];
+  const guardado = (sim) => (sim ? ' <span style="color:#0B5C42">(guardado, cifrado — deixe em branco para manter)</span>' : '');
   const secaoMaquininha = `<section class="cx cx-abrir" style="max-width:none;grid-column:1/-1"><h2>Maquininha e Pix integrados</h2>
     <div class="dica">Integrada, o PDV manda o valor para a maquininha e a aprovação volta sozinha — com bandeira, autorização e parcelas, sem digitar. No Pix, o QR é do Mercado Pago e a venda conclui quando o pagamento cai.
-      Stone, PagBank, Cielo e Getnet integram por app no próprio terminal e ainda não estão disponíveis: com elas, use "Sem integração".</div>
+      PagBank e Getnet integram só por app no próprio terminal e ainda não estão disponíveis: com elas, use "Sem integração".</div>
     <form method="post" action="/pdv/config"><input type="hidden" name="form" value="${esc(form)}"><input type="hidden" name="acao" value="maquininha">
       <label>Provedor<select name="provedor">${provedores.map(([k, r]) => `<option value="${k}"${mq.provedor === k ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select></label>
       <div class="lin"><label>Access token do Mercado Pago ${mq.temToken ? '<span style="color:#0B5C42">(guardado, cifrado — deixe em branco para manter)</span>' : ''}<input name="token" type="password" autocomplete="off" placeholder="APP_USR-…" style="font-size:14px"></label>
@@ -1072,6 +1076,17 @@ export function paginaConfigPdv({ dono, plano, form, nonce, cfg, aviso = null, e
         : `<input name="device" value="${esc(mq.deviceId ?? '')}" placeholder="salve o token e as maquininhas da conta aparecem aqui" style="font-size:14px">`}</label>
       ${erroDispositivos ? `<div class="aviso">${esc(erroDispositivos)}</div>` : ''}
       <div class="dica">Onde achar o token: Mercado Pago → Seu negócio → Configurações → Credenciais de produção. Ao salvar com a maquininha escolhida, ela é posta no <b>modo PDV</b> (passa a receber as cobranças do Zappy).</div>
+      <h3 style="margin:14px 0 4px">Stone</h3>
+      <div class="lin"><label>Secret Key (Pagar.me)${guardado(mq.provedor === 'stone' && mq.temToken)}<input name="stone_chave" type="password" autocomplete="off" placeholder="sk_…" style="font-size:14px"></label>
+        <label>Código de parceiro (ServiceRefererName)<input name="stone_parceiro" value="${esc(mq.parceiro ?? '')}" autocomplete="off" style="font-size:14px"></label></div>
+      <label>Número de série da maquininha<input name="stone_serial" value="${esc(mq.provedor === 'stone' ? mq.deviceId ?? '' : '')}" placeholder="6C582505" style="font-size:14px"></label>
+      <div class="dica">A chave fica no Partner Hub da Stone (Integração → Setup → Connect Stone) ou no Dash da Pagar.me (Desenvolvimento → Chaves). Para a aprovação chegar na hora, cadastre o webhook <b>charge.paid</b> apontando para <code>/pdv/maquininha/aviso/stone</code> no endereço do seu Zappy; sem ele, o PDV confere o pedido a cada 10 segundos. Estorno na Stone é só na maquininha ou no Portal Stone.</div>
+      <h3 style="margin:14px 0 4px">Cielo LIO</h3>
+      <div class="lin"><label>Client-Id${guardado(mq.provedor === 'cielo' && mq.temToken)}<input name="cielo_client" type="password" autocomplete="off" style="font-size:14px"></label>
+        <label>Access-Token<input name="cielo_token" type="password" autocomplete="off" style="font-size:14px"></label></div>
+      <div class="lin"><label>Merchant-Id<input name="cielo_merchant" value="${esc(mq.merchantId ?? '')}" autocomplete="off" style="font-size:14px"></label>
+        <label>Ambiente<select name="cielo_ambiente"><option value="producao">Produção</option><option value="sandbox"${mq.ambiente === 'sandbox' ? ' selected' : ''}>Sandbox (teste)</option></select></label></div>
+      <div class="dica">As credenciais vêm do cadastro de desenvolvedor da Cielo (integração remota da LIO). O pedido aparece na LIO da loja: o operador abre o pedido, escolhe débito ou crédito e o cliente passa o cartão. Estorno na Cielo é só na própria LIO.</div>
       <button class="bt" type="submit">Salvar a maquininha</button></form></section>`;
   const t = (k, rot) => `<div class="lin"><label>${rot} — taxa (%)<input name="${k}_pct" inputmode="decimal" value="${String(cfg.taxas[k].pct).replace('.', ',')}" style="font-size:16px"></label>
     <label>cai na conta em (dias)<input name="${k}_dias" inputmode="numeric" value="${cfg.taxas[k].dias}" style="font-size:16px"></label></div>`;
