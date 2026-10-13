@@ -184,7 +184,8 @@ try {
   let r = await posta('/estoque/nota', { acao: 'importar', previa: previaDe(t), pedido: ped.id, a_1: 'ligar', p_1: 'Camiseta Básica Preta', f_1: '12', rc_1: '1', a_2: 'novo', nm_2: 'Fita adesiva', pr_2: '7,90', f_2: '1', contas: 'nao' });
   t = await r.text();
   const n1 = await um(`SELECT id, divergencias, pedido_compra_id, xml_sha256 FROM nota_compra WHERE casa_id = $1 AND numero = '12345'`, [A.casa]);
-  confere('chegou 1 das 2 caixas: entram só 12 camisetas, custo 21,92', await estoque(cam) === 12 && (await um('SELECT custo::float AS c FROM produto WHERE id = $1', [cam])).c === 21.92);
+  // estoque zerado: o custo médio passa a ser o da entrada, 526 ÷ 24 = 21,91666… → 21,9167 (4 casas, custo.js)
+  confere('chegou 1 das 2 caixas: entram só 12 camisetas, custo 21,9167', await estoque(cam) === 12 && (await um('SELECT custo::float AS c FROM produto WHERE id = $1', [cam])).c === 21.9167);
   const pe1 = await pedidoDaCasa(A.casa, ped.id);
   confere('o pedido fica "parcial" com 12 recebidos de 30', pe1.situacao === 'parcial' && pe1.itens[0].recebido === 12 && n1.pedido_compra_id === ped.id, JSON.stringify(pe1.itens));
   const it1 = await um(`SELECT quantidade_nota::float AS qn, quantidade_pedida::float AS qp, recebido::float AS rc, divergencia FROM nota_compra_item WHERE nota_compra_id = $1 AND produto_id = $2`, [n1.id, cam]);
@@ -214,8 +215,9 @@ try {
   confere('o escritório vê o rateio, mas não o campo de corrigir custo nem o de frete à parte', /R\$ 20,00 de frete\/seguro\/despesas só no total/.test(t) && !/name="cu_1"/.test(t) && !/name="despesas"/.test(t) && /Pedido nº 1 · chegou parte/.test(t));
   r = await posta('/estoque/nota', { acao: 'importar', previa: previaDe(t), pedido: ped.id, a_1: 'ligar', p_1: 'Camiseta Básica Preta', f_1: '12', cu_1: '1,00', despesas: '100', a_2: 'pular', contas: 'duplicatas' }, E);
   t = await r.text();
-  // (480 − 10 + 24 IPI + 12 ST + 18,61 de frete rateado) ÷ 24 = 21,86 — o "1,00" e os 100 de frete à parte foram ignorados
-  confere('custo forçado sem permissão é ignorado: vale o da nota com o frete rateado (21,86)', /Nota lançada/.test(t) && (await um('SELECT custo::float AS c FROM produto WHERE id = $1', [cam])).c === 21.86 && await estoque(cam) === 36, t.slice(t.indexOf('<main'), t.indexOf('<main') + 400));
+  // (480 − 10 + 24 IPI + 12 ST + 18,61 de frete rateado) ÷ 24 = 21,85875 — o "1,00" e os 100 de frete à parte foram ignorados.
+  // Custo médio com as 12 que já estavam: (12 × 21,9167 + 24 × 21,85875) ÷ 36 = 21,87807… → 21,8781
+  confere('custo forçado sem permissão é ignorado: médio com o da nota e o frete rateado (21,8781)', /Nota lançada/.test(t) && (await um('SELECT custo::float AS c FROM produto WHERE id = $1', [cam])).c === 21.8781 && await estoque(cam) === 36, t.slice(t.indexOf('<main'), t.indexOf('<main') + 400));
   confere('sem financeiro.lancar, nenhuma conta a pagar (mesmo pedindo as duplicatas)', !(await um(`SELECT count(*)::int n FROM movimento WHERE casa_id = $1 AND tipo = 'saida'`, [A.casa])).n);
   const pe2 = await pedidoDaCasa(A.casa, ped.id);
   confere('chegou o resto: o pedido vira "recebido" (12 + 24 ≥ 30)', pe2.situacao === 'recebido' && pe2.itens[0].recebido === 36, JSON.stringify(pe2));
@@ -228,8 +230,10 @@ try {
   confere('sem pedido aberto do fornecedor; o lote e a validade da nota já vêm preenchidos', /Nenhum pedido de compra aberto/.test(t) && /name="lt_1" value="LT-77"/.test(t) && /name="vl_1" value="31\/03\/2027"/.test(t));
   r = await posta('/estoque/nota', { acao: 'importar', previa: previaDe(t), a_1: 'ligar', p_1: 'Camiseta Básica Preta', f_1: '12', lt_1: 'LT-77', vl_1: '31/03/2027', despesas: '50,50', a_2: 'pular', contas: 'nao' });
   t = await r.text();
-  // os 50,50 do frete à parte: 47,00 na camiseta (470/505) → (526 + 47) ÷ 24 = 23,875 → 23,88
-  confere('o frete pago à parte (dono) entra no custo, proporcional: 23,88', (await um('SELECT custo::float AS c FROM produto WHERE id = $1', [cam])).c === 23.88, (await um('SELECT custo FROM produto WHERE id = $1', [cam])).custo);
+  // os 50,50 do frete à parte: 47,00 na camiseta (470/505) → (526 + 47) ÷ 24 = 23,875 na entrada;
+  // médio com as 36: (36 × 21,8781 + 24 × 23,875) ÷ 60 = 22,67686 → 22,6769
+  confere('o frete pago à parte (dono) entra no custo, proporcional: entrada 23,875, médio 22,6769', (await um('SELECT custo::float AS c FROM produto WHERE id = $1', [cam])).c === 22.6769
+    && (await um(`SELECT custo_unitario::float AS c FROM estoque_movimento WHERE produto_id = $1 ORDER BY criado_em DESC, id DESC LIMIT 1`, [cam])).c === 23.875, (await um('SELECT custo FROM produto WHERE id = $1', [cam])).custo);
   confere('o lote LT-77 (vence 31/03/2027) entrou com 24', await lote(cam, 'LT-77') === 24 && (await um(`SELECT validade::text AS v FROM estoque_lote WHERE produto_id = $1 AND lote = 'LT-77'`, [cam])).v === '2027-03-31');
   const n4 = await um(`SELECT id FROM nota_compra WHERE casa_id = $1 AND numero = '12350'`, [A.casa]);
 
@@ -241,6 +245,10 @@ try {
   confere('devolução pela tela: 2 camisetas do lote LT-77 viram crédito', r.status === 303 && /cr%C3%A9dito/.test(r.headers.get('location') ?? ''), `${r.status} ${r.headers.get('location')}`);
   const cred = await um('SELECT sum(valor)::float AS s FROM fornecedor_credito WHERE casa_id = $1 AND fornecedor_id = $2', [A.casa, forn]);
   confere('crédito = 2 × 23,875 (o custo da nota) = R$ 47,75; o lote e o estoque baixam', cred.s === 47.75 && await lote(cam, 'LT-77') === 22 && await estoque(cam) === 58, JSON.stringify(cred));
+  // a saída pelo custo da nota tira essa parte do médio: (60 × 22,6769 − 2 × 23,875) ÷ 58 = 22,63559 → 22,6356
+  const kd = await um(`SELECT custo_unitario::float AS u, custo_anterior::float AS a, custo_medio::float AS m FROM estoque_movimento WHERE produto_id = $1 AND tipo = 'saida' ORDER BY criado_em DESC, id DESC LIMIT 1`, [cam]);
+  confere('devolução ao fornecedor recalcula o custo médio do que fica: 22,6356 (kardex 23,875 · 22,6769 → 22,6356)',
+    (await um('SELECT custo::float AS c FROM produto WHERE id = $1', [cam])).c === 22.6356 && kd.u === 23.875 && kd.a === 22.6769 && kd.m === 22.6356, JSON.stringify(kd));
   const fita = (await um(`SELECT id FROM produto WHERE casa_id = $1 AND nome ILIKE 'fita%'`, [A.casa])).id;
   const dr = await criaDevolucao(A.casa, validaDevolucao({ fornecedor: forn, destino: 'receber', vencimento: dias(30), produto: [fita], quantidade: ['3'], motivo: 'veio a mais' }), { hoje });
   const mr = await um(`SELECT tipo, valor::float AS v, situacao, categoria, fornecedor_id, data_caixa::text AS d FROM movimento WHERE casa_id = $1 AND categoria = 'devolucao_compra'`, [A.casa]);
