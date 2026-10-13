@@ -177,6 +177,76 @@ try {
     const r3 = await registraRecebimento(casa, { valor: 0.01, cliente: 'Ana' }, HOJE);
     confere('sem conta em aberto: não vira crédito sozinho (o servidor pergunta)', r3.semConta === true && !r3.credito, J(r3));
   }
+
+  console.log('\n(1) alçada de desconto na venda pelo WhatsApp');
+  {
+    const { vendaPrecisaAprovar, descontoDaVendaZap, dadosDoPedido, executaVendaAprovada } = await import('../src/alcada-venda.js');
+    const { salvaAlcadas, pede, decide, registraExecutor } = await import('../src/aprovacoes.js');
+    const { planoDaCasa } = await import('../src/assinatura.js');
+    const { criaProduto } = await import('../src/cadastro.js');
+    const casa = await novaCasa('Controles Alçada', { plano: 'crm' });
+    await criaProduto(casa, { nome: 'Camiseta', preco: 50, custo: 20, estoque: 20, estoque_minimo: 0 });
+    await criaProduto(casa, { nome: 'Boné', preco: 30, custo: 10, estoque: 20, estoque_minimo: 0 });
+    const plano = await planoDaCasa(casa, HOJE);
+    const vendedor = { perfil: 'vendedor' }, dono = { perfil: 'proprietario' };
+    const d1 = await descontoDaVendaZap(casa, interpreta('vendi 2 camisetas a 30', HOJE));
+    confere('"2 camisetas a 30" (cadastro 50): tabela 100, cobrado 60, 40%', d1?.tabela === 100 && d1.cobrado === 60 && d1.pct === 40, J(d1));
+    // os itens do catálogo, como o servidor monta a partir da frase (itens-da-venda.js)
+    const doisItens = { ...interpreta('vendi 1 camiseta e 1 boné por 72', HOJE), itens: [{ produto: 'Camiseta', quantidade: 1, preco: 50 }, { produto: 'Boné', quantidade: 1, preco: 30 }] };
+    const d2 = await descontoDaVendaZap(casa, doisItens);
+    confere('"camiseta e boné por 72" (cadastro 80): 10%', d2?.tabela === 80 && d2.pct === 10, J(d2));
+    const d3 = await descontoDaVendaZap(casa, interpreta('vendi 100 menos 30 de desconto', HOJE));
+    confere('sem item do catálogo: só o desconto dito (30 de 100 = 30%)', d3?.pct === 30, J(d3));
+    confere('preço cheio: 0%', (await descontoDaVendaZap(casa, interpreta('vendi 2 camisetas a 50', HOJE)))?.pct === 0);
+    confere('sem alçada configurada: não pede aprovação', (await vendaPrecisaAprovar(casa, interpreta('vendi 2 camisetas a 30', HOJE), vendedor, plano)) === null);
+    await salvaAlcadas(casa, { desconto: 15, pagamento: null, cancelamento_nota: false, gerenteAprova: true });
+    const r = interpreta('vendi 2 camisetas a 30', HOJE);
+    const p = await vendaPrecisaAprovar(casa, r, vendedor, plano);
+    confere('vendedor, 40% com alçada de 15%: precisa aprovar', p?.pct === 40 && p.limite === 15 && /40%/.test(p.descricao), J(p));
+    confere('o proprietário vende direto', (await vendaPrecisaAprovar(casa, r, dono, plano)) === null);
+    confere('10% (dentro da alçada): vende direto', (await vendaPrecisaAprovar(casa, doisItens, vendedor, plano)) === null);
+    const essencial = await planoDaCasa(await novaCasa('Controles Alçada Ess', { plano: 'essencial' }), HOJE);
+    confere('plano sem alçadas: não pede', (await vendaPrecisaAprovar(casa, r, vendedor, essencial)) === null);
+
+    registraExecutor('desconto', executaVendaAprovada);
+    const antes = (await umaLinha('SELECT count(*)::int AS n FROM venda WHERE casa_id = $1', [casa])).n;
+    const a = await pede(casa, { tipo: 'desconto', valor: p.cobrado, descricao: p.descricao, dados: dadosDoPedido(r, HOJE, null) });
+    confere('pedido criado, nada gravado ainda', a.ok && (await umaLinha('SELECT count(*)::int AS n FROM venda WHERE casa_id = $1', [casa])).n === antes);
+    const negado = await decide(casa, { numero: a.numero }, true, { acesso: vendedor });
+    confere('vendedor não aprova', !!negado.erro, J(negado));
+    const ok = await decide(casa, { numero: a.numero }, true, { acesso: dono });
+    const v = await umaLinha(`SELECT total::float AS total, data::text AS data, (SELECT sum(quantidade)::float FROM venda_item i WHERE i.venda_id = v.id) AS q FROM venda v WHERE casa_id = $1 ORDER BY numero DESC LIMIT 1`, [casa]);
+    confere('aprovada: a venda é gravada (2 camisetas, R$ 60, na data do pedido)', ok.ok && v.total === 60 && v.q === 2 && v.data === HOJE, J({ ok, v }));
+    const est = await umaLinha(`SELECT estoque::float AS e FROM produto WHERE casa_id = $1 AND nome = 'Camiseta'`, [casa]);
+    confere('e baixa o estoque (20 → 18)', est.e === 18, J(est));
+
+    console.log('\n(1) limite de crédito no orçamento pelo link e na caderneta com nome digitado');
+    const { validaProposta, criaProposta, aprovaProposta } = await import('../src/propostas.js');
+    const { defineLimite } = await import('../src/credito.js');
+    const { vendePdv } = await import('../src/pdv/venda.js');
+    const { abreCaixa } = await import('../src/pdv/caixa.js');
+    await registraVenda(casa, interpreta('vendi 80 fiado pro Caio', HOJE), HOJE);
+    const caio = (await umaLinha(`SELECT id FROM cliente WHERE casa_id = $1 AND nome = 'Caio'`, [casa])).id;
+    await defineLimite(casa, caio, '100');
+    const form = (o) => { const q = new URLSearchParams(); for (const [k, x] of Object.entries(o)) for (const y of [].concat(x)) q.append(k, y); return q; };
+    const orc = await criaProposta(casa, validaProposta(form({ cliente: 'Caio', item_descricao: 'Instalação', item_qtd: '1', item_preco: '50', validade: '2026-12-31' }), HOJE).dados);
+    const pelo = await aprovaProposta(casa, orc.id, HOJE, { nome: 'Caio', ip: '1.1.1.1' });
+    confere('pelo link: 80 + 50 passa do limite de 100 — recusa, sem detalhe para o cliente', pelo.semCredito && !/limite/.test(pelo.erro), J(pelo));
+    const st = await umaLinha('SELECT status, venda_id FROM proposta WHERE id = $1', [orc.id]);
+    confere('o orçamento continua esperando, sem venda', st.status !== 'aprovado' && !st.venda_id, J(st));
+    const peloDono = await aprovaProposta(casa, orc.id, HOJE, { peloDono: true });
+    confere('pelo dono: recusa dizendo o limite', peloDono.semCredito && /limite/.test(peloDono.erro), J(peloDono));
+    const orc2 = await criaProposta(casa, validaProposta(form({ cliente: 'Caio', item_descricao: 'Visita', item_qtd: '1', item_preco: '20', validade: '2026-12-31' }), HOJE).dados);
+    confere('dentro do limite (80 + 20): aprova', (await aprovaProposta(casa, orc2.id, HOJE, { nome: 'Caio' })).ok === true);
+
+    const cx = await abreCaixa(casa, { operador: 'Ana', fundo: 0 });
+    const cad = await vendePdv(casa, { envio: crypto.randomUUID(), itens: [{ descricao: 'Pão', quantidade: 1, preco: 10 }], cliente: { nome: 'caio' },
+      pagamentos: [{ forma: 'caderneta', valor: 10 }] }, { sessaoId: cx.id, pessoaId: null, hoje: HOJE });
+    confere('PDV, caderneta com o nome DIGITADO: o limite vale (deve 100, limite 100)', /Caderneta recusada/.test(cad.erro ?? ''), J(cad));
+    const nova = await vendePdv(casa, { envio: crypto.randomUUID(), itens: [{ descricao: 'Pão', quantidade: 1, preco: 10 }], cliente: { nome: 'Dora Nova' },
+      pagamentos: [{ forma: 'caderneta', valor: 10 }] }, { sessaoId: cx.id, pessoaId: null, hoje: HOJE });
+    confere('cliente novo digitado (sem limite): vende na caderneta', nova.ok === true, J(nova));
+  }
 } catch (e) {
   falhou++;
   console.log('  FALHOU a suíte quebrou', e.stack ?? e.message);

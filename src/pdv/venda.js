@@ -233,6 +233,12 @@ export async function vendePdv(casaId, p, ctx) {
         const cands = await candidatosDeCliente(casaId, v.clienteNome, c);
         if (cands.length > 1) return { erro: `Há mais de um cliente com esse nome: ${cands.map((x) => x.nome).join(', ')}. Escolha na lista.` };
         clienteId = await achaOuCria(c, 'cliente', casaId, v.clienteNome, novos);
+        // nome DIGITADO que é de um cliente que já existe: o limite de crédito vale
+        // igual (antes só era conferido quando o cliente era escolhido na lista)
+        if (naCaderneta > 0 && clienteId) {
+          const ok = podeVenderAPrazo(await creditoDoCliente(casaId, clienteId, ctx.hoje ?? new Date().toISOString().slice(0, 10)), naCaderneta);
+          if (!ok.ok) return { erro: `Caderneta recusada: este cliente ${ok.motivo}` };
+        }
       }
 
       // maquininha/Pix integrados: a cobrança tem de estar aprovada, com o mesmo valor, e livre.

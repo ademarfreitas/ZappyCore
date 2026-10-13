@@ -45,7 +45,8 @@ export function trechoDosItens(texto) {
   if (!VERBO.test(t)) return null;
   t = t.replace(VERBO, '');
   const fim = t.search(FIM);
-  if (fim >= 0) t = t.slice(0, fim);
+  // o valor solto antes do pagamento ("corte masculino 20 no pix") também é valor, não parte do nome
+  if (fim >= 0) t = t.slice(0, fim).replace(/\s+\d+(?:[.,]\d+)?$/, '');
   t = t.replace(/[.!?]+$/, '').trim();
   // "vendi 500 pro João": só o valor, sem item nenhum
   if (!t || /^(?:r\$\s*)?[\d.,]+(?:\s*(?:reais|real|mil|k))?$/i.test(t)) return null;

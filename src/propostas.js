@@ -20,6 +20,7 @@ import { achaProduto, baixaNaVenda, EstoqueInsuficiente } from './estoque.js';
 import { marcaOperacao } from './operacoes.js';
 import { cadastraNome, carteiraPadrao } from './registro.js';
 import { MAX_PARCELAS_VENDA } from './numero.js';
+import { creditoDoCliente, podeVenderAPrazo } from './credito.js';
 
 export const FORMAS_ORCAMENTO = [
   ['vista', 'À vista'],
@@ -311,6 +312,16 @@ export async function aprovaProposta(casaId, id, hoje, { nome = null, ip = null,
            FROM proposta_item i LEFT JOIN produto pr ON pr.id = i.produto_id
           WHERE i.proposta_id = $1 AND i.casa_id = $2 ORDER BY i.ordem`, [id, casaId])).rows;
       if (!itens.length) return { erro: 'Orçamento sem itens.' };
+      // a aprovação vira conta a receber: o limite de crédito e os atrasos do
+      // cliente valem aqui como na venda a prazo (antes, o link pulava a trava)
+      if (p.cliente_id) {
+        const ok = podeVenderAPrazo(await creditoDoCliente(casaId, p.cliente_id, hoje), n(p.total));
+        if (!ok.ok) {
+          return peloDono
+            ? { erro: `Não aprovei: o cliente ${ok.motivo} Aumente o limite na ficha do cliente ou receba antes.`, semCredito: true }
+            : { erro: 'Não foi possível aprovar este orçamento pelo link. Fale com quem enviou.', semCredito: true };
+        }
+      }
 
       // a mesma trava e a mesma numeração da venda do chat
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [casaId]);
