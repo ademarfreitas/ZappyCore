@@ -211,10 +211,12 @@ async function produtoPorBusca(ctx, busca) {
       ORDER BY p.ativo DESC, COALESCE(x.f90, 0) DESC, p.nome LIMIT 8`, [ctx.casaId, busca, ctx.hoje])).rows;
   if (!r.length) return { achados: 0 };
   const custo = ctx.acesso.pode('produtos.custo');
+  // o vendedor "só as próprias" vê preço e estoque, não quanto a loja inteira vendeu
+  const vendas = !ctx.acesso.soProprias;
   return { achados: r.length, produtos: r.map((x) => {
     const o = { nome: x.nome, categoria: x.categoria, tipo: x.tipo, ativo: x.ativo, preco: cent(x.preco),
-      vendido_30_dias: { quantidade: cent(x.q30), faturamento: cent(x.f30) }, vendido_90_dias: { quantidade: cent(x.q90), faturamento: cent(x.f90) },
-      ultima_venda: x.ultima, dias_sem_vender: x.ultima ? diasEntre(x.ultima, ctx.hoje) : null };
+      ...(vendas ? { vendido_30_dias: { quantidade: cent(x.q30), faturamento: cent(x.f30) }, vendido_90_dias: { quantidade: cent(x.q90), faturamento: cent(x.f90) },
+        ultima_venda: x.ultima, dias_sem_vender: x.ultima ? diasEntre(x.ultima, ctx.hoje) : null } : {}) };
     if (x.tipo === 'produto') {
       o.estoque = cent(x.estoque); o.estoque_minimo = x.minimo;
       o.dias_de_estoque_no_ritmo_atual = x.q30 > 0 && x.estoque > 0 ? Math.floor(x.estoque / (x.q30 / 30)) : null;
@@ -677,10 +679,16 @@ export const FERRAMENTAS = [
     roda: async (ctx, a) => calcula(a.expressao) },
 ];
 
+// O que mostra as compras e o funil da empresa inteira (de todos os vendedores).
+// O vendedor "só as próprias vendas" não vê isso pela IA, como não vê no site:
+// antes, "quem mais compra?" ou "como está o funil?" passava pela ferramenta.
+export const DA_EMPRESA_TODA = new Set(['cliente', 'clientes', 'funil', 'frequencia_clientes', 'campanhas', 'clientes_a_vista']);
+
 /** As ferramentas que esta pessoa, neste plano, pode usar. */
 export function ferramentasPara({ plano, acesso }) {
   // perm: todas da lista; um item que é lista vale qualquer um dela (acesso.pode aceita lista)
-  return FERRAMENTAS.filter((f) => (f.exige.perm ?? []).every((p) => acesso.pode(p)) && (f.exige.recurso ?? []).every((r) => planoPode(plano, r)));
+  return FERRAMENTAS.filter((f) => (f.exige.perm ?? []).every((p) => acesso.pode(p)) && (f.exige.recurso ?? []).every((r) => planoPode(plano, r))
+    && !(acesso.soProprias && DA_EMPRESA_TODA.has(f.nome)));
 }
 
 /** Tira ids e corta listas: menos tokens, nada que não sirva para a resposta. */

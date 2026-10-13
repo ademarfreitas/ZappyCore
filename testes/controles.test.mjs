@@ -63,5 +63,27 @@ console.log('\nPDV: total com quantidade fracionada fecha com a soma das linhas'
   confere('0,002 × 7,45 + 0,335 × 10,90 = 3,66', v.ok && v.total === 3.66, J(v));
 }
 
+console.log('\n(14) permissões: relatórios sem financeiro; vendedor "só as próprias" pela IA');
+{
+  const { acessoDoPerfil } = await import('../src/perfis.js');
+  const { respondePergunta, EXIGE_BASICA } = await import('../src/perguntas-dados.js');
+  const { ferramentasPara, DA_EMPRESA_TODA } = await import('../src/analista/ferramentas.js');
+  const { PLANOS } = await import('../src/planos.js');
+  // cargo configurado pelo dono: relatórios e clientes, sem financeiro
+  const so = acessoDoPerfil({ cargo: 'escritorio', permissoes: ['relatorios', 'clientes.ver', 'vendas.ver'] });
+  confere('o cargo tem relatórios e não tem financeiro', so.pode('relatorios') && !so.pode('financeiro.ver'));
+  for (const tipo of ['saldo', 'a_receber', 'a_pagar', 'vencido_total', 'caixa_futuro']) {
+    const t = await respondePergunta('00000000-0000-0000-0000-000000000000', { tipo }, HOJE, { acesso: so });
+    confere(`"${tipo}" pelo WhatsApp: recusa sem tocar no banco`, /não dá acesso/.test(t ?? ''), t);
+  }
+  confere('toda pergunta de dinheiro pede financeiro', ['saldo', 'entrou', 'saiu', 'lucro', 'a_receber', 'a_pagar', 'inadimplentes'].every((k) => EXIGE_BASICA[k]?.includes('financeiro.ver')));
+  const plano = { recursos: PLANOS.crm.recursos };
+  const vendedor = acessoDoPerfil({ cargo: 'vendedor' });
+  const nomes = ferramentasPara({ plano, acesso: vendedor }).map((f) => f.nome);
+  confere('vendedor "só as próprias": sem as ferramentas de clientes e funil da empresa toda', vendedor.soProprias && ![...DA_EMPRESA_TODA].some((n) => nomes.includes(n)) && nomes.includes('produto'), J(nomes));
+  const gerente = ferramentasPara({ plano, acesso: acessoDoPerfil({ cargo: 'gerente' }) }).map((f) => f.nome);
+  confere('o gerente continua com elas', gerente.includes('cliente') && gerente.includes('funil'), J(gerente));
+}
+
 console.log(`\n${passou} ok, ${falhou} falharam`);
 if (falhou) process.exit(1);

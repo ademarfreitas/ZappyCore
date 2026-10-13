@@ -572,7 +572,8 @@ async function lancamento(telefone, texto, estado, { origem = 'texto', pronto = 
   }
   if (/^como (foi|esta|ta|anda|vai) (o |meu )?mes( ate agora)?$/.test(cmd) || /^resumo do mes$/.test(cmd)) {
     await guardaRascunho(telefone, estado, null);
-    if (!acesso.pode('relatorios')) return await enviaTexto(telefone, textoSemPermissao(acesso));
+    // traz os gastos fora do padrão: é do Financeiro também (relatórios sozinho não basta)
+    if (!acesso.pode('relatorios') || !acesso.pode('financeiro.ver')) return await enviaTexto(telefone, textoSemPermissao(acesso));
     if (await trancado('comparativo')) return;
     const pan = await dadosDoPainel(quem.casa_id, hojeISO()).catch(() => null);
     const res0 = await comoFoiOMes(quem.casa_id, hojeISO(), { acoes: pan?.analise?.acoes ?? [] });
@@ -581,7 +582,8 @@ async function lancamento(telefone, texto, estado, { origem = 'texto', pronto = 
   }
   if (/^(resumo do dia|resumo diario|resumo de hoje|resumo de ontem|como foi ontem)$/.test(cmd)) {
     await guardaRascunho(telefone, estado, null);
-    if (!acesso.pode('relatorios')) return await enviaTexto(telefone, textoSemPermissao(acesso));
+    // o resumo do dia mostra caixa, a receber e a pagar: pede o Financeiro também
+    if (!acesso.pode('relatorios') || !acesso.pode('financeiro.ver')) return await enviaTexto(telefone, textoSemPermissao(acesso));
     const casaNome = (await consulta('SELECT negocio_nome FROM casa WHERE id = $1', [quem.casa_id])).rows[0]?.negocio_nome ?? '';
     const nome = String(quem.nome ?? '').split(' ')[0];
     return await enviaTexto(telefone, textoDoDia(await dadosDoDia(quem.casa_id, hojeISO()), { nome, empresa: casaNome }));
@@ -1304,6 +1306,10 @@ async function linkPara(telefone, quem, caminho) {
 }
 
 async function mandaRelatorioPedido(telefone, quem, qual, periodo = 'mes', plano = null, acesso = null) {
+  // contas, inadimplência, DRE e gastos são do Financeiro: "relatórios" sozinho não basta
+  if (acesso && ['receber', 'pagar', 'inadimplentes', 'fornecedores', 'dre', 'categorias'].includes(qual) && !acesso.pode('financeiro.ver')) {
+    return await enviaTexto(telefone, textoSemPermissao(acesso));
+  }
   // vendedor pedindo "vendas da semana": as dele
   const filtro = qual === 'vendas' && acesso?.soProprias ? { vendedorId: acesso.funcionarioId ?? SEM_NINGUEM } : {};
   const dados = await dadosDoRelatorio(qual, quem.casa_id, hojeISO(), periodo, filtro);
