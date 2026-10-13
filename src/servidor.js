@@ -1290,7 +1290,8 @@ function textoDaEntrada(x) {
   let t = `Entrada: +${un(x.quantidade)} ${plural(nome, x.quantidade)}. Agora são *${un(x.produto.estoque)}*.`;
   if (x.criado) t += `\n\nCriei o produto *${x.produto.nome}*. Para eu usar o preço nas vendas: _cadastrar ${nome} preço 50_`;
   // o valor da sugestão sai do custo cadastrado (antes era "600" fixo)
-  const custo = Number(x.produto.custo ?? 0) * Number(x.quantidade);
+  // o custo DESTA entrada (o produto agora tem o custo médio, que mistura as compras)
+  const custo = Number(x.custoDaEntrada ?? x.produto.custo ?? 0) * Number(x.quantidade);
   t += custo > 0
     ? `\n_Se ainda não lançou o pagamento dessa mercadoria: paguei ${String(Math.round(custo * 100) / 100).replace('.', ',')} de ${plural(nome, x.quantidade)}._`
     : '\n_Se ainda não lançou o pagamento dessa mercadoria, mande quanto foi: paguei 300 de mercadoria._';

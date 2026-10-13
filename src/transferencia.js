@@ -17,7 +17,7 @@
 import { consulta, transacao } from './banco.js';
 import { chaveDoProduto } from './estoque.js';
 import { abreTarefa, conclui } from './tarefas.js';
-import { aplicaEntradaDeCusto } from './custo.js';
+import { aplicaEntradaDeCusto, custoDoMovimento, custo4 } from './custo.js';
 import { saldoNoDeposito } from './deposito.js';
 import { consomeLotes, entraNoLote } from './lote.js';
 
@@ -152,7 +152,8 @@ export async function enviaTransferencia(origemId, { destino, itens, observacao 
       // o lote vai junto (sai o que vence primeiro) e entra lá com a mesma validade
       const lotes = p.controla_lote ? (await consomeLotes(c, { casaId: origemId, produtoId: p.id, quantidade: it.quantidade, movimentoId: mov.id })).usados : null;
       await c.query(`INSERT INTO estoque_transferencia_item (transferencia_id, produto_id, nome, codigo_barras, quantidade, custo, lotes) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [t.id, p.id, p.nome, p.codigo_barras, it.quantidade, cent(p.custo), lotes?.length ? JSON.stringify(lotes) : null]);
+        // sai pelo custo médio da origem (4 casas), e é com ele que entra no custo médio do destino
+        [t.id, p.id, p.nome, p.codigo_barras, it.quantidade, custo4(p.custo), lotes?.length ? JSON.stringify(lotes) : null]);
       pecas = q3(pecas + it.quantidade);
     }
     return { ok: true, id: t.id, numero, pecas };
@@ -214,8 +215,9 @@ export async function recebeTransferencia(destinoId, id, { pessoaId = null } = {
       }
       // a entrada leva o custo da origem para o custo do destino (custo.js: um lugar só)
       const e = await aplicaEntradaDeCusto(c, { casaId: destinoId, produtoId: p.id, quantidade: Number(it.quantidade), custoUnitario: Number(it.custo) > 0 ? Number(it.custo) : null });
-      const mov = (await c.query(`INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, motivo) VALUES ($1, $2, 'entrada', $3, $4, $5) RETURNING id`,
-        [destinoId, p.id, it.quantidade, e.estoque, `transferência nº ${t.numero} de ${t.origem}`.slice(0, 80)])).rows[0];
+      const mov = (await c.query(`INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, motivo, custo_unitario, custo_anterior, custo_medio)
+        VALUES ($1, $2, 'entrada', $3, $4, $5, $6, $7, $8) RETURNING id`,
+        [destinoId, p.id, it.quantidade, e.estoque, `transferência nº ${t.numero} de ${t.origem}`.slice(0, 80), ...custoDoMovimento(e)])).rows[0];
       if (Array.isArray(it.lotes) && it.lotes.length) {
         await c.query('UPDATE produto SET controla_lote = true WHERE id = $1 AND NOT controla_lote', [p.id]);
         for (const l of it.lotes) await entraNoLote(c, { casaId: destinoId, produtoId: p.id, lote: l.lote, validade: l.validade, quantidade: l.quantidade, movimentoId: mov.id });

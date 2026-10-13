@@ -19,7 +19,7 @@
 import { consulta, transacao } from '../banco.js';
 import { chaveDoProduto, exibicao } from '../estoque.js';
 import { cifra } from '../cifra.js';
-import { aplicaEntradaDeCusto } from '../custo.js';
+import { aplicaEntradaDeCusto, custoDoMovimento } from '../custo.js';
 import { normalizaDeposito, mexeNoDeposito } from '../deposito.js';
 import { entraNoLote, limpaLote, dataDeValidade } from '../lote.js';
 import { pedidosAbertosDoFornecedor, situacaoDepoisDaEntrada, transicaoValida } from '../reposicao.js';
@@ -212,8 +212,9 @@ export async function importaNota(casaId, nota, escolhas, opcoes) {
       if (recebido > 0) {
         const up = await aplicaEntradaDeCusto(c, { casaId, produtoId: p.id, quantidade: recebido, custoUnitario: custoUnit });
         const mov = (await c.query(
-          `INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, motivo, nota_compra_id, deposito_id) VALUES ($1, $2, 'entrada', $3, $4, $5, $6, $7) RETURNING id`,
-          [casaId, p.id, recebido, up.estoque, motivo, reg.id, dep.id])).rows[0];
+          `INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, motivo, nota_compra_id, deposito_id, custo_unitario, custo_anterior, custo_medio)
+           VALUES ($1, $2, 'entrada', $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+          [casaId, p.id, recebido, up.estoque, motivo, reg.id, dep.id, ...custoDoMovimento(up)])).rows[0];
         await mexeNoDeposito(c, casaId, p.id, dep.id, recebido);
         // lote e validade: o rastro da nota, ou o que a pessoa digitou; produto que controla lote sem lote fica "sem lote"
         lotes = lotesDoItem({ rastro: i.rastro ?? [], lote: e.lote, validade: e.validade, recebido, fator: e.fator });

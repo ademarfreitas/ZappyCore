@@ -328,15 +328,17 @@ export async function aprovaProposta(casaId, id, hoje, { nome = null, ip = null,
       for (const [k, i] of itens.entries()) {
         const d = k === itens.length - 1 ? cent(resta) : cent(bruto ? n(p.desconto) * (n(i.total) / bruto) : 0);
         resta = cent(resta - d);
-        const custo = i.produto_id ? n(i.produto_custo) : 0;
+        // o custo do item é o custo médio no momento da aprovação (o da baixa do estoque): é o CMV
+        let custo = i.produto_id ? n(i.produto_custo) : 0;
+        if (i.produto_id && i.produto_tipo === 'produto') {
+          const e = await baixaNaVenda(c, casaId, { produtoId: i.produto_id, quantidade: n(i.quantidade), vendaId: venda.id });
+          if (e && !e.servico) custo = n(e.produto.custo);
+        }
         custoTotal += custo * n(i.quantidade);
         await c.query(
           `INSERT INTO venda_item (venda_id, casa_id, produto_id, descricao, quantidade, preco_unitario, custo_unitario, desconto)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
           [venda.id, casaId, i.produto_id, i.descricao, i.quantidade, i.preco_unitario, custo, d]);
-        if (i.produto_id && i.produto_tipo === 'produto') {
-          await baixaNaVenda(c, casaId, { produtoId: i.produto_id, quantidade: n(i.quantidade), vendaId: venda.id });
-        }
       }
       await c.query('UPDATE venda SET custo_total = $2 WHERE id = $1', [venda.id, cent(custoTotal)]);
 

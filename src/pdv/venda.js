@@ -254,17 +254,19 @@ export async function vendePdv(casaId, p, ctx) {
         const dTotal = k === v.itens.length - 1 ? cent(resta) : cent(liquidoSemTotal ? v.descontoTotal * (liquidoItem / liquidoSemTotal) : 0);
         resta = cent(resta - dTotal);
         const prod = it.produtoId ? (await c.query('SELECT id, nome, tipo, custo::float AS custo FROM produto WHERE id = $1 AND casa_id = $2', [it.produtoId, casaId])).rows[0] : null;
-        const custo = prod ? Number(prod.custo) || 0 : 0;
+        // o custo do item é o custo médio NO MOMENTO da venda (o da baixa, com a linha travada): é o CMV
+        let custo = prod ? Number(prod.custo) || 0 : 0;
+        if (prod?.tipo === 'produto') {
+          // pelo id (não pelo nome) e do depósito do caixa
+          const e = await baixaNaVenda(c, casaId, { produtoId: prod.id, quantidade: it.quantidade, vendaId: venda.id, depositoId: sessao.deposito_id ?? null, hoje: ctx.hoje });
+          if (e && !e.servico) custo = Number(e.produto.custo) || 0;
+          if (e && (e.baixo || e.negativo)) avisos.push({ produto: prod.nome, restante: e.restante });
+        }
         custoTotal += custo * it.quantidade;
         await c.query(
           `INSERT INTO venda_item (venda_id, casa_id, produto_id, descricao, quantidade, preco_unitario, custo_unitario, desconto, promocao_id, desconto_promocao)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
           [venda.id, casaId, prod?.id ?? null, prod?.nome ?? it.descricao, it.quantidade, it.preco, custo, cent(it.desconto + it.promo + dTotal), it.promocaoId, it.promo]);
-        if (prod?.tipo === 'produto') {
-          // pelo id (não pelo nome) e do depósito do caixa
-          const e = await baixaNaVenda(c, casaId, { produtoId: prod.id, quantidade: it.quantidade, vendaId: venda.id, depositoId: sessao.deposito_id ?? null, hoje: ctx.hoje });
-          if (e && (e.baixo || e.negativo)) avisos.push({ produto: prod.nome, restante: e.restante });
-        }
       }
       await c.query('UPDATE venda SET custo_total = $2 WHERE id = $1', [venda.id, cent(custoTotal)]);
 

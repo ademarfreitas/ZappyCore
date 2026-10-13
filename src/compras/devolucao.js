@@ -18,6 +18,7 @@ import { cifra } from '../cifra.js';
 import { chaveDoProduto } from '../estoque.js';
 import { normalizaDeposito, saldoNoDeposito, mexeNoDeposito, temDepositos } from '../deposito.js';
 import { consomeLotes, limpaLote } from '../lote.js';
+import { aplicaSaidaDeCusto, custoDoMovimento } from '../custo.js';
 
 const cent = (v) => Math.round((Number(v) || 0) * 100) / 100;
 const q3 = (v) => Math.round((Number(v) || 0) * 1000) / 1000;
@@ -91,9 +92,11 @@ export async function criaDevolucao(casaId, d, { pessoaId = null, hoje } = {}) {
         if (ja + doItem > ni.recebido + 0.0005) throw amigavel(`${p.nome}: a nota nº ${nota.numero ?? '?'} deu entrada em ${String(ni.recebido).replace('.', ',')}${ja ? ` e já voltaram ${String(ja).replace('.', ',')}` : ''}.`);
         custo = ni.custo;
       }
-      const saldo = (await c.query('UPDATE produto SET estoque = estoque - $2, atualizado_em = now() WHERE id = $1 RETURNING estoque::float AS e', [p.id, it.quantidade])).rows[0].e;
-      const mov = (await c.query(`INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, motivo, nota_compra_id, deposito_id) VALUES ($1, $2, 'saida', $3, $4, $5, $6, $7) RETURNING id`,
-        [casaId, p.id, -it.quantidade, saldo, motivo, nota?.id ?? null, dep.id])).rows[0];
+      // sai pelo custo da nota, e o custo médio do que fica tira essa parte (custo.js)
+      const sc = await aplicaSaidaDeCusto(c, { casaId, produtoId: p.id, quantidade: it.quantidade, custoUnitario: custo });
+      const saldo = sc.estoque;
+      const mov = (await c.query(`INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, motivo, nota_compra_id, deposito_id, custo_unitario, custo_anterior, custo_medio) VALUES ($1, $2, 'saida', $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+        [casaId, p.id, -it.quantidade, saldo, motivo, nota?.id ?? null, dep.id, ...custoDoMovimento(sc)])).rows[0];
       await mexeNoDeposito(c, casaId, p.id, dep.id, -it.quantidade);
       let lote = null;
       if (p.controla_lote) {

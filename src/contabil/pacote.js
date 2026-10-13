@@ -44,7 +44,9 @@ async function tabelas(casaId, chave, hoje) {
     titulo: `Resumo de ${chave}`,
     colunas: [col('Item'), col('Valor', 'r')],
     linhas: [
-      ['Receita bruta do mês (vendas, pela data da venda)', f.receitas.total],
+      ['Vendas do mês (pela data da venda)', f.receitas.bruta ?? f.receitas.total],
+      ['(−) Devoluções de venda (pela data da devolução)', f.receitas.devolucoes ?? 0],
+      ['Receita bruta do mês (vendas − devoluções)', f.receitas.total],
       ...Object.entries(f.receitas.porNatureza).map(([k, v]) => [`   ${NATUREZAS[k] ?? k}`, v]),
       ['   com nota fiscal emitida', f.receitas.comNotaTotal],
       ['   vendas para empresas (CNPJ)', f.receitas.porCliente.pj],

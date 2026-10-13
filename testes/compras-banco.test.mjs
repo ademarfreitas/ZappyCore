@@ -73,7 +73,8 @@ try {
   t = await r.text();
   confere('lançada: 2 novos, fornecedor cadastrado, 2 contas', /Nota lançada/.test(t) && /2 produtos novos/.test(t) && /cadastrado agora/.test(t) && /2 contas lançadas/.test(t), t.slice(t.indexOf('<main'), t.indexOf('<main') + 600));
   const cam = (await consulta(`SELECT estoque::float AS e, custo::float AS c, preco::float AS p, codigo_barras, ncm, unidade FROM produto WHERE casa_id = $1 AND nome ILIKE 'camiseta%'`, [loja.casa])).rows[0];
-  confere('camiseta: 2 caixas × 12 = 24 no estoque, custo 526/24 = 21,92, EAN e NCM da nota', cam?.e === 24 && cam.c === 21.92 && cam.p === 39.9 && cam.codigo_barras === '7891000315507' && cam.ncm === '61091000', JSON.stringify(cam));
+  // custo com 4 casas (custo médio, migração 060): 526 ÷ 24 = 21,9167
+  confere('camiseta: 2 caixas × 12 = 24 no estoque, custo 526/24 = 21,9167, EAN e NCM da nota', cam?.e === 24 && cam.c === 21.9167 && cam.p === 39.9 && cam.codigo_barras === '7891000315507' && cam.ncm === '61091000', JSON.stringify(cam));
   const fita = (await consulta(`SELECT estoque::float AS e, custo::float AS c, codigo_barras FROM produto WHERE casa_id = $1 AND nome ILIKE 'fita%'`, [loja.casa])).rows[0];
   confere('fita: 10 un a 3,50, sem código (a nota não tinha)', fita?.e === 10 && fita.c === 3.5 && fita.codigo_barras === null);
   const forn = (await consulta(`SELECT id, nome, documento, uf FROM fornecedor WHERE casa_id = $1`, [loja.casa])).rows;

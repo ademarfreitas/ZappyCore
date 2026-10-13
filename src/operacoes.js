@@ -140,7 +140,9 @@ export async function desfazOperacao(casaId, id, { doPdv = false } = {}) {
       if (depois.rowCount) return { ok: false, motivo: 'depende', op };
     }
 
-    const estoque = (await c.query('SELECT id, produto_id, tipo, quantidade, deposito_id FROM estoque_movimento WHERE casa_id = $1 AND operacao_id = $2', [casaId, id])).rows;
+    const estoque = (await c.query(
+      `SELECT id, produto_id, tipo, quantidade, deposito_id, criado_em, custo_anterior::float AS custo_anterior, custo_medio::float AS custo_medio
+         FROM estoque_movimento WHERE casa_id = $1 AND operacao_id = $2`, [casaId, id])).rows;
     if (estoque.some((e) => e.tipo === 'contagem')) return { ok: false, motivo: 'contagem', op };
     // Desfazer uma entrada ("chegaram 20") depois de já ter vendido parte dela
     // deixaria o estoque negativo. Confere TODOS antes de mexer em qualquer um.
@@ -151,6 +153,20 @@ export async function desfazOperacao(casaId, id, { doPdv = false } = {}) {
     for (const e of estoque) {
       await c.query('UPDATE produto SET estoque = estoque - $3::numeric, atualizado_em = now() WHERE id = $1 AND casa_id = $2',
         [e.produto_id, casaId, e.quantidade]);
+      // a entrada desfeita leva junto o custo médio que ela criou: volta o de antes —
+      // se nenhuma entrada DEPOIS dela mexeu no custo (aí o custo de hoje já não é o dela)
+      if (e.custo_anterior !== null && e.custo_medio !== null && Math.abs(e.custo_medio - e.custo_anterior) > 0.00005) {
+        const depois = (await c.query(
+          // a data vem do próprio banco (a do JavaScript perde os microssegundos e a linha se acharia "depois" dela mesma)
+          `SELECT 1 FROM estoque_movimento WHERE produto_id = $1 AND id <> $2
+              AND (criado_em, id) > (SELECT criado_em, id FROM estoque_movimento WHERE id = $2)
+              AND custo_medio IS DISTINCT FROM custo_anterior LIMIT 1`,
+          [e.produto_id, e.id])).rowCount;
+        if (!depois) {
+          await c.query('UPDATE produto SET custo = $3 WHERE id = $1 AND casa_id = $2 AND abs(custo - $4) < 0.00005',
+            [e.produto_id, casaId, e.custo_anterior, e.custo_medio]);
+        }
+      }
     }
     // o depósito do caixa e os lotes que a venda consumiu voltam junto (deposito.js, lote.js)
     await desfazNosDepositos(c, casaId, estoque);

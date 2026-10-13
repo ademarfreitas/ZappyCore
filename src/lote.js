@@ -14,7 +14,7 @@
  * O depósito principal é sempre guardado como vazio (deposito.js).
  */
 import { consulta, transacao } from './banco.js';
-import { aplicaEntradaDeCusto } from './custo.js';
+import { aplicaEntradaDeCusto, custoDoMovimento } from './custo.js';
 import { normalizaDeposito, mexeNoDeposito } from './deposito.js';
 
 const q3 = (v) => Math.round((Number(v) || 0) * 1000) / 1000;
@@ -192,8 +192,9 @@ export async function entradaComLote(casaId, { produtoId, quantidade, lote, vali
     const dep = await normalizaDeposito(c, casaId, depositoId);
     if (dep.erro) return dep;
     const e = await aplicaEntradaDeCusto(c, { casaId, produtoId: p.id, quantidade: q, custoUnitario: cu });
-    const mov = (await c.query(`INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, motivo, deposito_id) VALUES ($1, $2, 'entrada', $3, $4, $5, $6) RETURNING id`,
-      [casaId, p.id, q, e.estoque, `entrada do lote ${nome}`.slice(0, 80), dep.id])).rows[0];
+    const mov = (await c.query(`INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, motivo, deposito_id, custo_unitario, custo_anterior, custo_medio)
+      VALUES ($1, $2, 'entrada', $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+      [casaId, p.id, q, e.estoque, `entrada do lote ${nome}`.slice(0, 80), dep.id, ...custoDoMovimento(e)])).rows[0];
     await mexeNoDeposito(c, casaId, p.id, dep.id, q);
     // dar entrada com lote liga o controle no produto (senão a venda não consumiria o lote)
     await c.query('UPDATE produto SET controla_lote = true WHERE id = $1 AND NOT controla_lote', [p.id]);

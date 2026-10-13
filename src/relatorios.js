@@ -9,6 +9,7 @@
 import { consulta, semAcentoSql } from './banco.js';
 import { periodo as periodoDe, competencia, resultadoPorMes } from './consultas.js';
 import { resultadoDoPeriodo } from './resultado.js';
+import { ajustesDoPeriodo } from './cmv.js';
 import { riscoDoCliente } from './analise.js';
 import { decifra } from './cifra.js';
 
@@ -35,6 +36,7 @@ export const CATEGORIA = {
   estrutura: 'Aluguel, luz e contas', impostos: 'Impostos e taxas', transporte_neg: 'Transporte e frete',
   marketing: 'Divulgação', prolabore: 'Pró-labore', outros_neg: 'Outros',
   taxas_cartao: 'Taxas de cartão', devolucao: 'Devolução de venda', quebra_caixa: 'Diferença de caixa',
+  reembolso: 'Reembolso de devolução',
 };
 
 // --------------------------------------------------------------- clientes
@@ -465,14 +467,18 @@ export async function relDre(casaId, hoje, codigo = 'mes') {
     resultadoDoPeriodo(casaId, p.anterior.de, p.anterior.ate),
     resultadoPorMes(casaId, p.ate, 6),
   ]);
+  // a compra de mercadoria do período, que virou estoque (cmv.js): a tela explica por que ela não é custo
+  const aj = (await ajustesDoPeriodo([casaId], p.de, p.ate)).porCasa[casaId];
   const enxuto = (r) => ({
-    faturamento: r.faturamento, custos: r.custos, despesas: r.despesas, lucroBruto: r.lucroBruto, resultado: r.resultado,
+    // faturamento = vendas do período (bruto); a devolução sai em seguida e dá a receita líquida
+    faturamento: cent(r.faturamento + r.devolucoes), devolucoes: r.devolucoes, receitaLiquida: r.faturamento, cmv: r.cmv,
+    custos: r.custos, despesas: r.despesas, lucroBruto: r.lucroBruto, resultado: r.resultado,
     distribuicao: r.distribuicao, sobra: r.sobra, margemBruta: r.margemBruta, margem: r.margem,
   });
   const linhas = atual.categorias.filter((l) => l.total !== 0);
   return {
     periodo: p,
-    atual: enxuto(atual),
+    atual: { ...enxuto(atual), compraParaEstoque: aj?.controlaEstoque ? aj.compraMercadoria : 0 },
     anterior: enxuto(anterior),
     custos: linhas.filter((l) => l.tipo === 'custo'),
     despesas: linhas.filter((l) => l.tipo === 'despesa'),

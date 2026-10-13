@@ -31,6 +31,7 @@
  * os dois, e a soma bate: receita − custos − despesas = EBITDA − financeiro.
  */
 import { consulta } from './banco.js';
+import { cmvParaResultado, linhasDeAjuste } from './cmv.js';
 
 const cent = (v) => Math.round(Number(v ?? 0) * 100) / 100;
 const pct = (v, base) => (base > 0 ? Math.round((v / base) * 1000) / 10 : null);
@@ -68,7 +69,8 @@ let fonteDoCmv = null;
 export function defineFonteDoCmv(fn) { fonteDoCmv = fn ?? null; }
 export async function cmvDoPeriodo(casaId, de, ate) {
   if (fonteDoCmv) return fonteDoCmv(casaId, de, ate);
-  return null;
+  // custo médio de cada item vendido, menos o dos devolvidos (cmv.js); null para quem não controla estoque
+  return cmvParaResultado(casaId, de, ate);
 }
 
 /**
@@ -158,6 +160,9 @@ export function montaResultado(linhas) {
     margemBruta: pct(lucroBruto, faturamento),
     margem: pct(resultado, faturamento),
     categorias: [...categorias.values()].sort((a, b) => b.total - a.total),
+    // a devolução já saiu do faturamento (dedução, cmv.js); aqui o quanto, para a tela mostrar a conta
+    devolucoes: categorias.get('devolucao_venda') ? -categorias.get('devolucao_venda').total : 0,
+    cmv: categorias.has('cmv') ? categorias.get('cmv').total : null,
     // DRE gerencial
     grupos: g,
     receitaBruta: g.receita.total, deducoes: g.deducao.total, receitaLiquida,
@@ -169,13 +174,19 @@ export function montaResultado(linhas) {
   };
 }
 
-/** As linhas do período com o CMV já no lugar da compra (quando existe). */
+/**
+ * As linhas do período com o CMV já no lugar da compra (quando existe). No
+ * negócio, mais as que não estão nos movimentos (cmv.js → linhasDeAjuste): a
+ * devolução deduzindo a receita no mês em que aconteceu, a venda paga com
+ * vale-troca e o abatimento de conta a receber pela devolução.
+ */
 export async function linhasComCmv(casaIds, de, ate, opcoes = {}) {
-  const [linhas, cmvs] = await Promise.all([
+  const [linhas, cmvs, ajustes] = await Promise.all([
     linhasDoResultado(casaIds, de, ate, opcoes),
     Promise.all(casaIds.map(async (id) => [String(id), await cmvDoPeriodo(id, de, ate)])),
+    (opcoes.bolso ?? 'negocio') === 'negocio' ? linhasDeAjuste(casaIds, de, ate) : [],
   ]);
-  return aplicaCmv(linhas, Object.fromEntries(cmvs));
+  return [...aplicaCmv(linhas, Object.fromEntries(cmvs)), ...ajustes];
 }
 
 /** O resultado de uma empresa num período. */
@@ -194,10 +205,14 @@ export async function resultadoPorMes(casaId, ate, meses = 6, bolso = 'negocio')
     const d = new Date(Date.UTC(a, m - 1 - i, 1));
     chaves.push(`${d.getUTCFullYear()}-${dois(d.getUTCMonth() + 1)}`);
   }
-  const linhas = await linhasDoResultado([casaId], `${chaves[0]}-01`, fimDoMes(chaves[chaves.length - 1]), { bolso, porMes: true });
+  const de = `${chaves[0]}-01`, ate2 = fimDoMes(chaves[chaves.length - 1]);
+  const [linhas, ajustes] = await Promise.all([
+    linhasDoResultado([casaId], de, ate2, { bolso, porMes: true }),
+    bolso === 'negocio' ? linhasDeAjuste([casaId], de, ate2, { porMes: true }) : [],
+  ]);
   return Promise.all(chaves.map(async (chave) => {
     const cmv = await cmvDoPeriodo(casaId, `${chave}-01`, fimDoMes(chave));
-    const r = montaResultado(aplicaCmv(linhas.filter((l) => l.mes === chave), { [String(casaId)]: cmv }));
+    const r = montaResultado([...aplicaCmv(linhas.filter((l) => l.mes === chave), { [String(casaId)]: cmv }), ...ajustes.filter((l) => l.mes === chave)]);
     return { competencia: chave, total: r.resultado };
   }));
 }

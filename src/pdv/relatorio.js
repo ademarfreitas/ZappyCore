@@ -27,7 +27,7 @@ export async function relatorioPdv(casaId, de, ate) {
     consulta(`SELECT count(*)::int AS n, COALESCE(sum(valor), 0)::float AS valor FROM caixa_operacao
                WHERE casa_id = $1 AND tipo = 'cancelamento' AND (criado_em AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $2 AND $3`, p),
     consulta(`SELECT reembolso, count(*)::int AS n, sum(valor)::float AS valor FROM devolucao
-               WHERE casa_id = $1 AND (criado_em AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $2 AND $3 GROUP BY reembolso`, p),
+               WHERE casa_id = $1 AND data BETWEEN $2 AND $3 GROUP BY reembolso`, p),
     consulta(`SELECT id, numero, operador, fechado_em, diferenca::float AS diferenca FROM caixa_sessao
                WHERE casa_id = $1 AND fechado_em IS NOT NULL AND (fechado_em AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $2 AND $3
                ORDER BY fechado_em DESC`, p),
@@ -35,8 +35,19 @@ export async function relatorioPdv(casaId, de, ate) {
                      COALESCE(sum(valor) FILTER (WHERE tipo = 'saida'), 0)::float AS taxas,
                      min(data_caixa)::text AS proximo
                 FROM movimento WHERE casa_id = $1 AND auto_liquida AND situacao = 'pendente' AND cancelado_em IS NULL`, [casaId]),
-    consulta(`SELECT count(*)::int AS n, COALESCE(sum(saldo), 0)::float AS saldo FROM vale
-               WHERE casa_id = $1 AND saldo > 0 AND (validade IS NULL OR validade >= current_date)`, [casaId]),
+    // vales: o que a loja deve hoje (passivo), separado em vale-troca e cashback, e o emitido e usado no período
+    consulta(`SELECT count(*)::int AS n, COALESCE(sum(saldo), 0)::float AS saldo,
+                     COALESCE(sum(saldo) FILTER (WHERE origem = 'troca'), 0)::float AS troca,
+                     COALESCE(sum(saldo) FILTER (WHERE origem = 'cashback'), 0)::float AS cashback,
+                     (SELECT COALESCE(sum(f.valor), 0) FROM devolucao_forma f JOIN devolucao d ON d.id = f.devolucao_id
+                       WHERE d.casa_id = $1 AND d.data BETWEEN $2 AND $3 AND f.forma = 'vale')::float AS troca_emitido,
+                     (SELECT COALESCE(sum(p.valor), 0) FROM venda_pagamento p JOIN venda v ON v.id = p.venda_id JOIN vale vl ON vl.id = p.vale_id
+                       WHERE ${daVenda} AND p.forma = 'vale' AND vl.origem = 'troca')::float AS troca_usado,
+                     (SELECT COALESCE(sum(m.valor), 0) FROM cashback_movimento m
+                       WHERE m.casa_id = $1 AND m.tipo IN ('credito', 'bonus', 'reembolso') AND (m.criado_em AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $2 AND $3)::float AS cashback_emitido,
+                     (SELECT COALESCE(sum(p.valor), 0) FROM venda_pagamento p JOIN venda v ON v.id = p.venda_id JOIN vale vl ON vl.id = p.vale_id
+                       WHERE ${daVenda} AND p.forma = 'vale' AND vl.origem = 'cashback')::float AS cashback_usado
+                FROM vale WHERE casa_id = $1 AND saldo > 0 AND (validade IS NULL OR validade >= (now() AT TIME ZONE 'America/Sao_Paulo')::date)`, p),
     // quem VENDEU (≠ quem estava no caixa): comissão e ranking
     consulta(`SELECT COALESCE(f.nome, 'Sem vendedor') AS vendedor, count(*)::int AS n, sum(v.total)::float AS total
                 FROM venda v LEFT JOIN funcionario f ON f.id = v.vendedor_id WHERE ${daVenda} AND v.caixa_sessao_id IS NOT NULL
