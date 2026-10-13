@@ -2,33 +2,93 @@
  * Reposição sugerida e pedido de compra (PROPOSTA-ESTRATEGICA, complementos).
  *
  * Sugestão por produto: giro dos últimos 60 dias × (prazo de entrega do
- * fornecedor + 30 dias de cobertura) + estoque mínimo − estoque atual.
+ * fornecedor + 30 dias de cobertura) + estoque mínimo − estoque atual − o que
+ * JÁ ESTÁ A CAMINHO. A caminho = transferência de outra loja enviada e ainda
+ * não recebida + o que falta chegar dos pedidos de compra abertos (rascunho,
+ * enviado ou parcial). Sem isso a sugestão pedia de novo o que já foi pedido.
  * Agrupa por fornecedor (o da última compra do produto) e vira um pedido de
  * compra numerado, que se manda ao fornecedor pelo WhatsApp/PDF e se confere
- * com a NF-e quando ela chega (quantidade e preço divergentes aparecem).
+ * com a NF-e quando ela chega (compras/tres-vias.js).
+ *
+ * O pedido anda só para a frente (TRANSICOES): rascunho → enviado → parcial →
+ * recebido, e cancelado de qualquer um que ainda não chegou inteiro.
  */
 import { consulta, transacao } from './banco.js';
+import { chaveDoProduto } from './estoque.js';
 
 const cent = (v) => Math.round(Number(v ?? 0) * 100) / 100;
+const q3 = (v) => Math.round((Number(v) || 0) * 1000) / 1000;
 const COBERTURA = 30;
 
-/** A sugestão (pura) para um produto. */
-export function sugere({ estoque, minimo = 0, vendido60, prazo = 7 }) {
+/**
+ * As transições válidas do pedido de compra. "parcial → parcial" é a segunda
+ * nota que ainda não completa o pedido. Recebido e cancelado são o fim.
+ */
+export const TRANSICOES = {
+  rascunho: ['enviado', 'cancelado'],
+  enviado: ['parcial', 'recebido', 'cancelado'],
+  parcial: ['parcial', 'recebido', 'cancelado'],
+  recebido: [],
+  cancelado: [],
+};
+export const ABERTOS = ['rascunho', 'enviado', 'parcial'];
+export const NOME_DA_SITUACAO = { rascunho: 'rascunho', enviado: 'enviado', parcial: 'chegou parte', recebido: 'recebido', cancelado: 'cancelado' };
+
+/** Pode ir de `de` para `para`? Pura. */
+export const transicaoValida = (de, para) => (TRANSICOES[de] ?? []).includes(para);
+
+/** O que falta chegar de cada item do pedido (pedido − recebido, nunca negativo). Pura. */
+export const faltaChegar = (item) => Math.max(0, q3(Number(item.quantidade) - Number(item.recebido ?? 0)));
+
+/**
+ * A situação depois de uma entrada (pura): tudo chegou → recebido; algo
+ * chegou → parcial; nada → fica como está.
+ */
+export function situacaoDepoisDaEntrada(itens) {
+  const chegou = itens.some((i) => Number(i.recebido ?? 0) > 0);
+  if (!chegou) return null;
+  return itens.every((i) => faltaChegar(i) <= 0) ? 'recebido' : 'parcial';
+}
+
+/** A sugestão (pura) para um produto. `chegando` = transferência a caminho + pedidos abertos. */
+export function sugere({ estoque, minimo = 0, vendido60, prazo = 7, chegando = 0 }) {
   const porDia = vendido60 / 60;
-  const precisa = porDia * (prazo + COBERTURA) + minimo - estoque;
-  return { porDia: Math.round(porDia * 100) / 100, quantidade: Math.max(0, Math.ceil(precisa)), diasDeEstoque: porDia > 0 ? Math.floor(estoque / porDia) : null };
+  const precisa = porDia * (prazo + COBERTURA) + minimo - estoque - (Number(chegando) || 0);
+  return { porDia: Math.round(porDia * 100) / 100, quantidade: Math.max(0, Math.ceil(precisa - 1e-9)), diasDeEstoque: porDia > 0 ? Math.floor(estoque / porDia) : null };
+}
+
+/**
+ * O que já está a caminho de cada produto desta empresa: { [produtoId]: { transito, pedido } }.
+ * Transferência: casa pelo código de barras ou pelo nome (como o recebimento faz).
+ */
+export async function aCaminho(casaId) {
+  const [prods, transf, pedidos] = await Promise.all([
+    consulta(`SELECT id, chave, codigo_barras FROM produto WHERE casa_id = $1 AND tipo = 'produto' AND ativo`, [casaId]),
+    consulta(`SELECT i.nome, i.codigo_barras, i.quantidade::float AS quantidade FROM estoque_transferencia_item i JOIN estoque_transferencia t ON t.id = i.transferencia_id
+               WHERE t.destino_id = $1 AND t.situacao = 'enviada'`, [casaId]),
+    consulta(`SELECT itens FROM pedido_compra WHERE casa_id = $1 AND situacao = ANY($2)`, [casaId, ABERTOS]),
+  ]);
+  const porCodigo = new Map(), porChave = new Map();
+  for (const p of prods.rows) { if (p.codigo_barras) porCodigo.set(p.codigo_barras, p.id); porChave.set(p.chave, p.id); }
+  const r = {};
+  const soma = (id, k, q) => { if (!id || !(q > 0)) return; (r[id] ??= { transito: 0, pedido: 0 })[k] = q3(r[id][k] + q); };
+  for (const t of transf.rows) soma((t.codigo_barras && porCodigo.get(t.codigo_barras)) || porChave.get(chaveDoProduto(t.nome)), 'transito', t.quantidade);
+  for (const p of pedidos.rows) for (const i of p.itens ?? []) soma(i.produtoId, 'pedido', faltaChegar(i));
+  return r;
 }
 
 export async function sugestoes(casaId, hoje) {
-  const r = (await consulta(
+  const [r, caminho] = await Promise.all([consulta(
     `SELECT p.id, p.nome, p.estoque::float AS estoque, COALESCE(p.estoque_minimo, 0)::float AS minimo, p.custo::float AS custo,
             p.fornecedor_id, fo.nome AS fornecedor, COALESCE(fo.prazo_entrega_dias, 7) AS prazo,
             COALESCE((SELECT SUM(vi.quantidade) FROM venda_item vi JOIN venda v ON v.id = vi.venda_id
                        WHERE vi.produto_id = p.id AND v.status = 'confirmada' AND v.data >= $2::date - 60), 0)::float AS vendido60
        FROM produto p LEFT JOIN fornecedor fo ON fo.id = p.fornecedor_id
-      WHERE p.casa_id = $1 AND p.tipo = 'produto' AND p.ativo`, [casaId, hoje])).rows;
-  const linhas = r.map((p) => ({ ...p, ...sugere({ estoque: p.estoque, minimo: p.minimo, vendido60: p.vendido60, prazo: p.prazo }) }))
-    .filter((p) => p.quantidade > 0).sort((a, b) => (a.diasDeEstoque ?? 999) - (b.diasDeEstoque ?? 999));
+      WHERE p.casa_id = $1 AND p.tipo = 'produto' AND p.ativo`, [casaId, hoje]), aCaminho(casaId)]);
+  const linhas = r.rows.map((p) => {
+    const c = caminho[p.id] ?? { transito: 0, pedido: 0 };
+    return { ...p, transito: c.transito, pedido: c.pedido, ...sugere({ estoque: p.estoque, minimo: p.minimo, vendido60: p.vendido60, prazo: p.prazo, chegando: c.transito + c.pedido }) };
+  }).filter((p) => p.quantidade > 0).sort((a, b) => (a.diasDeEstoque ?? 999) - (b.diasDeEstoque ?? 999));
   const grupos = {};
   for (const l of linhas) {
     const k = l.fornecedor_id ?? 'sem';
@@ -62,11 +122,28 @@ export async function pedidoDaCasa(casaId, id) {
     WHERE pc.casa_id = $1 AND pc.id = $2`, [casaId, id])).rows[0] ?? null;
 }
 
+/**
+ * Muda a situação à mão (enviar, encerrar como recebido, cancelar). Só as
+ * transições de TRANSICOES; "parcial" só a nota de compra põe.
+ */
 export async function mudaSituacao(casaId, id, situacao) {
   if (!['enviado', 'recebido', 'cancelado'].includes(situacao)) return { erro: 'Situação inválida.' };
-  const col = situacao === 'enviado' ? ', enviado_em = now()' : situacao === 'recebido' ? ', recebido_em = now()' : '';
-  const r = await consulta(`UPDATE pedido_compra SET situacao = $3${col} WHERE casa_id = $1 AND id = $2 RETURNING numero`, [casaId, id, situacao]);
-  return r.rowCount ? { ok: true } : { erro: 'Pedido não encontrado.' };
+  return transacao(async (c) => {
+    const p = (await c.query('SELECT id, numero, situacao FROM pedido_compra WHERE casa_id = $1 AND id = $2 FOR UPDATE', [casaId, id])).rows[0];
+    if (!p) return { erro: 'Pedido não encontrado.' };
+    if (!transicaoValida(p.situacao, situacao)) return { erro: `O pedido nº ${p.numero} está ${NOME_DA_SITUACAO[p.situacao]}: não pode ir para ${NOME_DA_SITUACAO[situacao]}.` };
+    const col = situacao === 'enviado' ? ', enviado_em = now()' : situacao === 'recebido' ? ', recebido_em = now()' : ', cancelado_em = now()';
+    await c.query(`UPDATE pedido_compra SET situacao = $3, atualizado_em = now()${col} WHERE casa_id = $1 AND id = $2`, [casaId, id, situacao]);
+    return { ok: true, numero: p.numero, situacao };
+  });
+}
+
+/** Os pedidos abertos do fornecedor (os que uma nota dele pode atender), o mais antigo primeiro. */
+export async function pedidosAbertosDoFornecedor(casaId, fornecedorId, c = null) {
+  if (!fornecedorId) return [];
+  const sql = `SELECT id, numero, situacao, itens, total::float AS total, criado_em FROM pedido_compra
+                WHERE casa_id = $1 AND fornecedor_id = $2 AND situacao IN ('enviado', 'parcial') ORDER BY criado_em`;
+  return (c ? await c.query(sql, [casaId, fornecedorId]) : await consulta(sql, [casaId, fornecedorId])).rows;
 }
 
 /** O texto do pedido para o fornecedor (WhatsApp). Pura. */

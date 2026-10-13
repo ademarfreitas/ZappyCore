@@ -3864,8 +3864,9 @@ async function gestao2Web(req, res, url) {
         if (r.erro) erro = r.erro; else return volta(`/compras/reposicao?feito=pedido&n=${r.numero}`);
       } else if (acao === 'whatsapp') {
         const p = await pedidoDaCasa(dono.casaId, campos.get('id'));
-        if (p?.fornecedor_tel) {
-          await mudaSituacao(dono.casaId, p.id, 'enviado');
+        if (p?.fornecedor_tel && ['rascunho', 'enviado', 'parcial'].includes(p.situacao)) {
+          // mandar de novo um pedido já enviado não muda a situação
+          if (p.situacao === 'rascunho') await mudaSituacao(dono.casaId, p.id, 'enviado');
           const tel = String(p.fornecedor_tel).replace(/\D/g, '');
           res.writeHead(303, { location: `https://wa.me/${tel.length <= 11 ? `55${tel}` : tel}?text=${encodeURIComponent(textoDoPedidoCompra(p, dono.negocio ?? ''))}`, 'cache-control': 'no-store' }).end();
           return;

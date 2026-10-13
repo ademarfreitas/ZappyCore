@@ -55,7 +55,7 @@ try {
   const L = await sessao(loja);
   const pega = (c, s = L) => fetch(BASE + c, { headers: { cookie: s.ck }, redirect: 'manual' });
   const posta = (c, dados, s = L) => fetch(BASE + c, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: BASE, cookie: s.ck }, body: new URLSearchParams({ form: s.form, ...dados }).toString() });
-  const xml64De = (t) => t.match(/name="xml64" value="([^"]+)"/)?.[1]?.replace(/&#x2B;|&#43;/g, '+').replace(/&#x2F;|&#47;/g, '/').replace(/&#x3D;|&#61;/g, '=').replace(/&amp;/g, '&');
+  const previaDe = (t) => t.match(/name="previa" value="([0-9a-f-]{36})"/)?.[1];
 
   console.log('\nmandar e conferir');
   let t = await (await pega('/estoque/nota')).text();
@@ -65,11 +65,11 @@ try {
   t = await (await posta('/estoque/nota', { acao: 'ler', xml: nfeAmostra() })).text();
   confere('conferência: fornecedor novo, 2 itens, custo real, duplicatas', /Conferir a nota nº 12345/.test(t) && /será cadastrado/.test(t) && /CAMISETA BASICA PRETA/.test(t)
     && /R\$ 263,00/.test(t) && /Lançar as 2 duplicatas/.test(t) && !/OUTRO CNPJ/.test(t), t.slice(t.indexOf('<main'), t.indexOf('<main') + 400));
-  const xml64 = xml64De(t);
-  confere('a nota volta escondida (gzip)', !!xml64 && xml64.length > 100);
+  const previa = previaDe(t);
+  confere('o XML fica no servidor: a tela leva só o id', !!previa && !/name="xml64"/.test(t) && (await consulta('SELECT count(*)::int n FROM nota_compra_previa WHERE id = $1 AND casa_id = $2', [previa, loja.casa])).rows[0].n === 1);
 
   console.log('\ndar entrada');
-  let r = await posta('/estoque/nota', { acao: 'importar', xml64, a_1: 'novo', nm_1: 'Camiseta básica preta', pr_1: '39,90', f_1: '12', a_2: 'novo', nm_2: 'Fita adesiva', pr_2: '7,90', f_2: '1', contas: 'duplicatas' });
+  let r = await posta('/estoque/nota', { acao: 'importar', previa, a_1: 'novo', nm_1: 'Camiseta básica preta', pr_1: '39,90', f_1: '12', a_2: 'novo', nm_2: 'Fita adesiva', pr_2: '7,90', f_2: '1', contas: 'duplicatas' });
   t = await r.text();
   confere('lançada: 2 novos, fornecedor cadastrado, 2 contas', /Nota lançada/.test(t) && /2 produtos novos/.test(t) && /cadastrado agora/.test(t) && /2 contas lançadas/.test(t), t.slice(t.indexOf('<main'), t.indexOf('<main') + 600));
   const cam = (await consulta(`SELECT estoque::float AS e, custo::float AS c, preco::float AS p, codigo_barras, ncm, unidade FROM produto WHERE casa_id = $1 AND nome ILIKE 'camiseta%'`, [loja.casa])).rows[0];
@@ -87,7 +87,7 @@ try {
   console.log('\na mesma nota de novo');
   t = await (await posta('/estoque/nota', { acao: 'ler', xml: nfeAmostra() })).text();
   confere('a conferência avisa que já entrou e trava o botão', /já entrou no estoque/.test(t) && /type="submit" disabled/.test(t));
-  t = await (await posta('/estoque/nota', { acao: 'importar', xml64, a_1: 'novo', nm_1: 'Camiseta básica preta', pr_1: '39,90', f_1: '12', a_2: 'pular', contas: 'duplicatas' })).text();
+  t = await (await posta('/estoque/nota', { acao: 'importar', previa: previaDe(t), a_1: 'novo', nm_1: 'Camiseta básica preta', pr_1: '39,90', f_1: '12', a_2: 'pular', contas: 'duplicatas' })).text();
   confere('forçando: não duplica nada', /já tinha entrado/.test(t) && (await consulta(`SELECT estoque::float AS e FROM produto WHERE casa_id = $1 AND nome ILIKE 'camiseta%'`, [loja.casa])).rows[0].e === 24
     && (await consulta(`SELECT count(*)::int n FROM movimento WHERE casa_id = $1 AND tipo = 'saida'`, [loja.casa])).rows[0].n === 2);
 
@@ -96,7 +96,7 @@ try {
   t = await (await posta('/estoque/nota', { acao: 'ler', xml: outra })).text();
   confere('os itens já vêm ligados (fornecedor já cadastrado, fator 12 lembrado)', /já cadastrado/.test(t) && /ligado na nota anterior deste fornecedor/.test(t) && /name="f_1"[^>]*value="12"/.test(t)
     && /<option value="ligar" selected>/.test(t), t.match(/name="f_1"[^>]*>/)?.[0]);
-  r = await posta('/estoque/nota', { acao: 'importar', xml64: xml64De(t), a_1: 'ligar', p_1: 'Camiseta básica preta', f_1: '12', a_2: 'ligar', p_2: 'Fita adesiva', f_2: '1', contas: 'pago' });
+  r = await posta('/estoque/nota', { acao: 'importar', previa: previaDe(t), a_1: 'ligar', p_1: 'Camiseta básica preta', f_1: '12', a_2: 'ligar', p_2: 'Fita adesiva', f_2: '1', contas: 'pago' });
   t = await r.text();
   confere('soma no mesmo produto: 24 + 24 = 48; pago à vista (1 saída baixada)', /2 somados/.test(t) && (await consulta(`SELECT estoque::float AS e FROM produto WHERE casa_id = $1 AND nome ILIKE 'camiseta%'`, [loja.casa])).rows[0].e === 48
     && (await consulta(`SELECT count(*)::int n FROM movimento WHERE casa_id = $1 AND tipo = 'saida' AND situacao = 'baixado' AND valor = 561`, [loja.casa])).rows[0].n === 1, t.slice(t.indexOf('<main'), t.indexOf('<main') + 500));

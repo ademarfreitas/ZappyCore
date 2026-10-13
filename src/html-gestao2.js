@@ -8,6 +8,7 @@
 import { esc, moldura, topo, SCRIPT } from './html.js';
 import { ESTILO_CADASTRO } from './html-cadastro.js';
 import { textoParaHtml } from './html-perguntas.js';
+import { NOME_DA_SITUACAO, ABERTOS } from './reposicao.js';
 
 const reais = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const reais0 = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: 0 })}`;
@@ -276,19 +277,20 @@ export function paginaIntegracoes({ dono, plano, chaves, webhooks, eventos, form
 export function paginaReposicao({ dono, plano, s, pedidos, form, aviso = null, erro = null }) {
   const grupo = (g) => `<form class="cx tab" method="post" action="/compras/reposicao">${hid(form)}<input type="hidden" name="acao" value="pedido"><input type="hidden" name="fornecedor" value="${esc(g.fornecedorId ?? '')}">
     <h2 style="margin:0 0 8px">${esc(g.fornecedor)} <span class="dica">· ${reais(g.total)} a custo</span></h2>
-    <table class="rel"><thead><tr><th>Produto</th><th class="d">Estoque</th><th class="d">Vende/dia</th><th class="d">Dura</th><th class="d">Pedir</th></tr></thead><tbody>
-    ${g.itens.map((i) => `<tr><td data-r="Produto">${esc(i.nome)}</td><td data-r="Estoque" class="d">${String(i.estoque).replace('.', ',')}</td><td data-r="Vende/dia" class="d">${String(i.porDia).replace('.', ',')}</td>
+    <table class="rel"><thead><tr><th>Produto</th><th class="d">Estoque</th><th class="d">A caminho</th><th class="d">Vende/dia</th><th class="d">Dura</th><th class="d">Pedir</th></tr></thead><tbody>
+    ${g.itens.map((i) => `<tr><td data-r="Produto">${esc(i.nome)}</td><td data-r="Estoque" class="d">${String(i.estoque).replace('.', ',')}</td>
+      <td data-r="A caminho" class="d">${(i.transito ?? 0) + (i.pedido ?? 0) > 0 ? `${[i.pedido ? `${String(i.pedido).replace('.', ',')} em pedido` : '', i.transito ? `${String(i.transito).replace('.', ',')} em transferência` : ''].filter(Boolean).join(' · ')}` : '—'}</td><td data-r="Vende/dia" class="d">${String(i.porDia).replace('.', ',')}</td>
       <td data-r="Dura" class="d ${i.diasDeEstoque !== null && i.diasDeEstoque <= 7 ? 'neg' : ''}">${i.diasDeEstoque === null ? '—' : `${i.diasDeEstoque} dias`}</td>
       <td data-r="Pedir" class="d"><input type="hidden" name="produto" value="${esc(i.id)}"><input type="hidden" name="nome" value="${esc(i.nome)}"><input type="hidden" name="custo" value="${i.custo ?? 0}"><input name="qtd" value="${i.quantidade}" size="5"></td></tr>`).join('')}
     </tbody></table><div class="fim" style="margin-top:10px"><button class="bt3 forte" type="submit">Criar pedido de compra</button></div></form>`;
   return pagina(dono, plano, 'estoque', 'Reposição e pedidos de compra', `${avisoBox(aviso, erro)}
     ${s.porFornecedor.map(grupo).join('') || '<div class="cx">Nada para repor agora: o estoque cobre o prazo de entrega + 30 dias de venda.</div>'}
     <div class="cx tab"><h2 style="margin:0 0 8px">Pedidos</h2><table class="rel"><thead><tr><th>Nº</th><th>Fornecedor</th><th class="d">Total</th><th>Situação</th><th></th></tr></thead><tbody>
-    ${pedidos.map((p) => `<tr><td data-r="Nº">${p.numero}</td><td data-r="Fornecedor">${esc(p.fornecedor ?? '—')}</td><td data-r="Total" class="d">${reais(p.total)}</td><td data-r="Situação">${esc(p.situacao)} · ${quando(p.criado_em)}</td>
+    ${pedidos.map((p) => `<tr><td data-r="Nº">${p.numero}</td><td data-r="Fornecedor">${esc(p.fornecedor ?? '—')}</td><td data-r="Total" class="d">${reais(p.total)}</td><td data-r="Situação">${esc(NOME_DA_SITUACAO[p.situacao] ?? p.situacao)} · ${quando(p.criado_em)}</td>
       <td><form method="post" action="/compras/reposicao" style="display:flex;gap:6px;flex-wrap:wrap">${hid(form)}<input type="hidden" name="id" value="${esc(p.id)}">
         ${p.situacao === 'rascunho' ? `${p.fornecedor_tel ? `<button class="bt3" name="acao" value="whatsapp" type="submit">Mandar no WhatsApp</button>` : ''}<button class="bt3" name="acao" value="enviado" type="submit">Marcar enviado</button>` : ''}
-        ${p.situacao === 'enviado' ? '<button class="bt3 forte" name="acao" value="recebido" type="submit">Recebido</button>' : ''}${['rascunho', 'enviado'].includes(p.situacao) ? '<button class="bt3" name="acao" value="cancelado" type="submit">Cancelar</button>' : ''}</form></td></tr>`).join('') || '<tr><td colspan="5">Nenhum pedido ainda.</td></tr>'}
-    </tbody></table></div>`, { voltar: ['/estoque', 'Estoque'], sub: 'Giro dos últimos 60 dias × (prazo de entrega do fornecedor + 30 dias) + estoque mínimo − estoque atual.' });
+        ${['enviado', 'parcial'].includes(p.situacao) ? '<button class="bt3 forte" name="acao" value="recebido" type="submit">Encerrar como recebido</button>' : ''}${ABERTOS.includes(p.situacao) ? '<button class="bt3" name="acao" value="cancelado" type="submit">Cancelar</button>' : ''}</form></td></tr>`).join('') || '<tr><td colspan="5">Nenhum pedido ainda.</td></tr>'}
+    </tbody></table><div class="dica" style="margin-top:8px">O pedido muda sozinho para "chegou parte" ou "recebido" quando você dá entrada na nota do fornecedor (Estoque → Entrada pela nota).</div></div>`, { voltar: ['/estoque', 'Estoque'], sub: 'Giro dos últimos 60 dias × (prazo de entrega do fornecedor + 30 dias) + estoque mínimo − estoque atual − o que já está a caminho (pedidos abertos e transferências).' });
 }
 
 // ---------------------------------------------------------------- grade (tamanho e cor)
