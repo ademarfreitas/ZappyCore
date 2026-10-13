@@ -323,6 +323,19 @@ try {
     const ia = await FERRAMENTAS.find((f) => f.nome === 'vendas_resumo').roda({ casaId: casa, hoje: HOJE, acesso: acessoDoPerfil({ titular: true }) }, { de: '2026-10-01', ate: '2026-10-31', comparar: false });
     confere('IA e painel dizem 190 (a IA mostra o bruto 200 e os 10 de cashback à parte)', painel === 190 && ia.atual.faturamento === 190 && ia.atual.vendido_bruto === 200 && ia.atual.pago_com_vale_ou_cashback === 10, J({ painel, ia: ia.atual }));
   }
+
+  console.log('\nnúmero da venda desfeita não é reaproveitado');
+  {
+    const { desfazOperacao, gravaOperacao, novaOperacao } = await import('../src/operacoes.js');
+    const casa = await novaCasa('Controles Numeração');
+    await registraVenda(casa, interpreta('vendi 10', HOJE), HOJE);
+    const op = novaOperacao();
+    const v2 = await registraVenda(casa, { ...interpreta('vendi 20', HOJE), operacaoId: op }, HOJE);
+    await gravaOperacao({ id: op, casaId: casa, acao: 'venda', interpretacao: { valor: 20 } });
+    const d = await desfazOperacao(casa, op);
+    const v3 = await registraVenda(casa, interpreta('vendi 30', HOJE), HOJE);
+    confere('venda nº 2 desfeita: a próxima é a nº 3, não outra nº 2', v2.numero === 2 && d.ok && v3.numero === 3, J({ v2: v2.numero, d: d.motivo, v3: v3.numero }));
+  }
 } catch (e) {
   falhou++;
   console.log('  FALHOU a suíte quebrou', e.stack ?? e.message);

@@ -21,6 +21,7 @@ import { marcaOperacao } from './operacoes.js';
 import { cadastraNome, carteiraPadrao } from './registro.js';
 import { MAX_PARCELAS_VENDA } from './numero.js';
 import { creditoDoCliente, podeVenderAPrazo } from './credito.js';
+import { proximoNumeroDeVenda } from './numero-venda.js';
 
 export const FORMAS_ORCAMENTO = [
   ['vista', 'À vista'],
@@ -325,7 +326,7 @@ export async function aprovaProposta(casaId, id, hoje, { nome = null, ip = null,
 
       // a mesma trava e a mesma numeração da venda do chat
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [casaId]);
-      const numero = (await c.query('SELECT COALESCE(MAX(numero), 0) + 1 AS n FROM venda WHERE casa_id = $1', [casaId])).rows[0].n;
+      const numero = await proximoNumeroDeVenda(c, casaId);
       const total = n(p.total);
       const venda = (await c.query(
         `INSERT INTO venda (casa_id, numero, cliente_id, data, status, total, custo_total, vendedor_id, desconto, proposta_id)

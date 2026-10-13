@@ -17,6 +17,7 @@ import { cifra, decifra } from './cifra.js';
 import { marcaOperacao } from './operacoes.js';
 import { creditaExcedente } from './credito-cliente.js';
 import { paraWhats, bonito, nacional, variacoes } from './telefone.js';
+import { proximoNumeroDeVenda } from './numero-venda.js';
 
 const DIAS_PADRAO_PARA_PAGAR = 30;
 const cent = (n) => Math.round(n * 100) / 100;
@@ -116,9 +117,7 @@ async function registraVendaNaTransacao(casaId, r, hoje) {
     // UNIQUE (casa_id, numero) — a venda do usuário sumia sem aviso. A trava
     // segura só esta casa e só até o fim da transação.
     await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [casaId]);
-    const numero = (await c.query(
-      'SELECT COALESCE(MAX(numero), 0) + 1 AS n FROM venda WHERE casa_id = $1', [casaId],
-    )).rows[0].n;
+    const numero = await proximoNumeroDeVenda(c, casaId);
 
     const total = cent(r.valor);
     const { rows: [venda] } = await c.query(

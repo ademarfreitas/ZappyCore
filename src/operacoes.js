@@ -18,6 +18,7 @@ import { consulta, transacao } from './banco.js';
 import { cifra, decifra } from './cifra.js';
 import { estornaDaVenda } from './crm/cashback.js';
 import { estornaCredito } from './credito-cliente.js';
+import { guardaNumerosApagados } from './numero-venda.js';
 
 export const novaOperacao = () => randomUUID();
 
@@ -174,6 +175,7 @@ export async function desfazOperacao(casaId, id, { doPdv = false } = {}) {
         `UPDATE oportunidade SET etapa = 'orcamento', fechado_em = NULL, venda_id = NULL, etapa_desde = now()
           WHERE casa_id = $1 AND venda_id = ANY($2::uuid[]) AND etapa = 'ganho'`, [casaId, vendas]);
       await c.query('DELETE FROM venda_item WHERE casa_id = $1 AND venda_id = ANY($2::uuid[])', [casaId, vendas]);
+      await guardaNumerosApagados(c, casaId, vendas);
       await c.query('DELETE FROM venda WHERE casa_id = $1 AND id = ANY($2::uuid[])', [casaId, vendas]);
     }
 

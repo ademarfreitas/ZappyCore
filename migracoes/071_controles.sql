@@ -43,3 +43,8 @@ UPDATE fiscal_config f SET proximo_nfce = 1
 UPDATE fiscal_config f SET proximo_dps = 1
  WHERE f.ambiente = 'homologacao' AND f.proximo_dps > 1
    AND NOT EXISTS (SELECT 1 FROM nota_fiscal n WHERE n.casa_id = f.casa_id AND n.ambiente = 'producao' AND n.dps_id IS NOT NULL);
+
+-- O número da venda nunca volta: o maior número de venda já apagada (desfeita
+-- ou cancelada) fica guardado, e a próxima venda passa dele (numero-venda.js).
+-- Não muda dado existente.
+ALTER TABLE casa ADD COLUMN IF NOT EXISTS venda_numero_max integer;
