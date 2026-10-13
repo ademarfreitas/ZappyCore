@@ -120,6 +120,8 @@ import { paginaOrcamento, paginaProjecao, paginaMes, paginaTarefas, paginaAprova
 import { pedeAjuda, achaAjuda, textoDaAjuda } from './ajuda.js';
 import { depoimentosPublicados } from './depoimentos.js';
 import { codigoDoTexto, registraIndicacao, resumoDaIndicacao, textoDaIndicacao } from './indicacao.js';
+import { codigoDeParceiroDoTexto, vinculaParceiro } from './parceiros.js';
+import { rotasDosParceiros } from './parceiros-web.js';
 import { paginaInicio, paginaSegmento, paginaComecar, robots, sitemap } from './html-site.js';
 import { configDaCasa, notasDasVendas, vendaParaNota, rascunhoDaVenda, emite as emiteNota, pendenciasDa, notaDaCasa, listaNotas, marcaAvisado, cancela as cancelaNota } from './fiscal/notas.js';
 import { MODELOS } from './fiscal/regras.js';
@@ -380,7 +382,11 @@ async function conversa(de, entrada, origem = 'texto') {
       return;
     }
     const indicacao = codigoDoTexto(entrada.texto);
-    if (await enviaSaidas(de, [saudacao(APP_URL)])) await salvaConversa(de, indicacao ? { ...inicia(), indicacao } : inicia());
+    // o código do parceiro (parceiros.js) viaja junto, como o da indicação
+    const parceiro = codigoDeParceiroDoTexto(entrada.texto);
+    if (await enviaSaidas(de, [saudacao(APP_URL)])) {
+      await salvaConversa(de, { ...inicia(), ...(indicacao ? { indicacao } : {}), ...(parceiro ? { parceiro } : {}) });
+    }
     else console.warn('saudação não saiu; conversa não iniciada');
     return;
   }
@@ -457,6 +463,7 @@ async function conversa(de, entrada, origem = 'texto') {
       if (!casaId && temBanco()) throw new Error('salvaCasa não devolveu id');
       if (casaId) await iniciaTeste(casaId, hojeISO());
       if (casaId && novo.indicacao) await registraIndicacao(casaId, novo.indicacao).catch((e) => console.error('indicação no cadastro:', e.message));
+      if (casaId && novo.parceiro) await vinculaParceiro(casaId, novo.parceiro).catch((e) => console.error('parceiro no cadastro:', e.message));
       console.log(casaId ? 'cadastro gravado' : 'sem banco: cadastro só na conversa');
     } catch (erro) {
       console.error('falha ao gravar o cadastro:', erroSemDados(erro));
@@ -3422,8 +3429,9 @@ async function comecarWeb(req, res, url) {
   const numero = String(process.env.WHATSAPP_NUMERO_PUBLICO ?? '').replace(/\D/g, '');
   const plano = PLANOS_DO_SITE.includes(url.searchParams.get('plano')) ? url.searchParams.get('plano') : null;
   const ref = refValido(url.searchParams.get('ref'));
+  const parceiro = refValido(url.searchParams.get('parceiro'));
   if (!numero) return html(res, paginaComecar({}), { 'cache-control': 'no-store' });
-  const msg = `Oi! Quero testar o Zappy Core.${ref ? ` Indicação: ${ref}` : ''}`;
+  const msg = `Oi! Quero testar o Zappy Core.${ref ? ` Indicação: ${ref}` : ''}${parceiro ? ` Parceiro: ${parceiro}` : ''}`;
   const link = `https://wa.me/${numero}?text=${encodeURIComponent(msg)}`;
   return html(res, paginaComecar({ link, qr: qrSvg(link), plano }), { 'cache-control': 'no-store' });
 }
@@ -3928,7 +3936,7 @@ async function sair(req, res, url) {
 /** O console do Zappy Core (/admin): acesso próprio, com e-mail e senha (admin-web.js). */
 let rotasDoAdmin = null;
 function adminWeb() {
-  rotasDoAdmin ??= rotasAdmin({ corpoCru, cabecalhosSeguros, hojeISO, cookie, mesmaOrigem, ipAcimaDoLimite });
+  rotasDoAdmin ??= rotasAdmin({ corpoCru, cabecalhosSeguros, hojeISO, cookie, mesmaOrigem, ipAcimaDoLimite, appUrl: APP_URL });
   return rotasDoAdmin;
 }
 
@@ -3972,6 +3980,13 @@ let rotasDeContador = null;
 function contadorWeb() {
   rotasDeContador ??= rotasDoContador({ donoOuEntrar, html, tokenDoForm, corpoCru, corpoRecusado, cabecalhosSeguros, hojeISO, appUrl: APP_URL, ipAcimaDoLimite, linkInvalido });
   return rotasDeContador;
+}
+
+/** Programa de parceiros (parceiros-web.js): /p/CODIGO, o painel do parceiro e a página da empresa. */
+let rotasDeParceiros = null;
+function parceirosWeb() {
+  rotasDeParceiros ??= rotasDosParceiros({ donoOuEntrar, html, tokenDoForm, corpoCru, corpoRecusado, cabecalhosSeguros, hojeISO, appUrl: APP_URL, ipAcimaDoLimite, linkInvalido });
+  return rotasDeParceiros;
 }
 
 /** A assinatura paga (pagamento/web.js). Montada na primeira vez que é pedida. */
@@ -4040,6 +4055,8 @@ const servidor = http.createServer(async (req, res) => {
       }
     }
     if (temBanco() && await assinaturaWeb()(req, res, url)) return;
+    // programa de parceiros: o link /p/CODIGO, o painel do parceiro e a página da empresa
+    if (temBanco() && await parceirosWeb()(req, res, url)) return;
     // contador e impostos: a tela, o pacote, o relatório do MEI e o link do contador (/c/…)
     if (temBanco() && await contadorWeb()(req, res, url)) return;
     // PDV: frente de caixa, vendas, sangria, fechamento e recibo

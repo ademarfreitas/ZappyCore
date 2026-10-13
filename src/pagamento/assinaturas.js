@@ -27,6 +27,7 @@ import { documentoValido } from '../empresa.js';
 import { nacional } from '../telefone.js';
 import * as asaas from './asaas.js';
 import { recompensaDoPrimeiroPagamento, DIAS_DA_INDICACAO } from '../indicacao.js';
+import { comissaoDoPagamento, estornaComissao } from '../parceiros.js';
 
 const dia = 86400000;
 export const somaDias = (iso, n) => new Date(Date.parse(`${String(iso).slice(0, 10)}T12:00:00Z`) + n * dia).toISOString().slice(0, 10);
@@ -236,10 +237,15 @@ export async function aplicaCobranca(p, { hoje }) {
         }
       }
     });
+    // programa de parceiros (parceiros.js): o pagamento que liberou plano rende
+    // a comissão do parceiro que trouxe a empresa. Falha aqui não segura o plano.
+    if (aplicou) await comissaoDoPagamento(p.id).catch((e) => console.error('comissão do parceiro:', e.message));
     // estorno ou contestação de um pagamento que liberou plano: o plano acaba hoje
     // (a conta fica somente leitura, nada é apagado; o console pode devolver)
     if (asaas.TIRA_O_PLANO.has(p.status) && anterior?.aplicado_em && !anterior.estornado_em) {
       await consulta('UPDATE pagamento SET estornado_em = now() WHERE id = $1', [p.id]);
+      // e a comissão do parceiro volta (linha negativa: desconta do que ele tem a receber)
+      await estornaComissao(p.id, hoje).catch((e) => console.error('estorno da comissão:', e.message));
       const casa = (await consulta('SELECT plano, plano_ate::text, plano_ciclo FROM casa WHERE id = $1', [casaId])).rows[0];
       const ontem = somaDias(hoje, -1);
       if (casa && PLANOS[casa.plano] && (!casa.plano_ate || casa.plano_ate > ontem)) {
