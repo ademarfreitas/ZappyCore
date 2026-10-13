@@ -17,3 +17,8 @@ ON CONFLICT (id) DO NOTHING;
 UPDATE categoria SET grupo_gerencial = 'fora' WHERE id = 'adiantamento_cliente' AND grupo_gerencial IS NULL;
 ALTER TABLE vale DROP CONSTRAINT IF EXISTS vale_origem_ck;
 ALTER TABLE vale ADD CONSTRAINT vale_origem_ck CHECK (origem IN ('troca', 'cashback', 'credito'));
+
+-- Resumo do mês narrado no WhatsApp (resumo-mes.js): sai uma vez por empresa
+-- e mês, controlado pela mesma tabela do resumo diário.
+ALTER TABLE envio_diario DROP CONSTRAINT IF EXISTS envio_diario_tipo_check;
+ALTER TABLE envio_diario ADD CONSTRAINT envio_diario_tipo_check CHECK (tipo IN ('resumo', 'resumo_mes'));

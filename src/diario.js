@@ -24,6 +24,7 @@ import { detecta } from './alertas.js';
 import { abreTarefa, atualizaTarefas, tarefasDaCasa } from './tarefas.js';
 import { planoDaCasa } from './assinatura.js';
 import { registraAviso } from './avisos.js';
+import { ehPrimeiroDiaUtil, mandaResumoDoMes } from './resumo-mes.js';
 
 const cent = (v) => Math.round(Number(v ?? 0) * 100) / 100;
 const reais = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -249,6 +250,12 @@ export async function rodaAgenda(hoje, envia, { agora = new Date(), painel = nul
       const plano = await planoDaCasa(casa.id, hoje);
       if (plano.leitura) continue;
       const cfg = configDoResumo(casa.resumo_diario);
+      // 1º dia útil: o resumo do mês que fechou (resumo-mes.js), na hora do
+      // resumo diário — mesmo que o diário esteja desligado (a preferência de
+      // avisos é que decide se vai ao WhatsApp)
+      if (ehPrimeiroDiaUtil(hoje) && naHora({ ...cfg, ligado: true }, hora)) {
+        resumos += (await mandaResumoDoMes(casa, hoje, envia).catch((e) => { console.error('resumo do mês:', e.message); return { saiu: 0 }; })).saiu;
+      }
       if (naHora(cfg, hora)) {
         const r = await mandaResumo(casa, hoje, envia, { plano, painel });
         resumos += r.saiu;

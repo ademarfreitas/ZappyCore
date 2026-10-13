@@ -247,6 +247,63 @@ try {
       pagamentos: [{ forma: 'caderneta', valor: 10 }] }, { sessaoId: cx.id, pessoaId: null, hoje: HOJE });
     confere('cliente novo digitado (sem limite): vende na caderneta', nova.ok === true, J(nova));
   }
+
+  console.log('\n(2) resumo do mês narrado no WhatsApp');
+  {
+    const { primeiroDiaUtil, ehPrimeiroDiaUtil, dadosDoMes, textoDoResumoDoMes, mandaResumoDoMes, mesmosNumeros } = await import('../src/resumo-mes.js');
+    const { criaProduto } = await import('../src/cadastro.js');
+    confere('1º dia útil: 01/10/2026 (quinta), 03/08/2026 (sábado e domingo antes), 03/11/2026 (dia 2 é Finados)',
+      primeiroDiaUtil('2026-10-20') === '2026-10-01' && primeiroDiaUtil('2026-08-15') === '2026-08-03' && primeiroDiaUtil('2026-11-10') === '2026-11-03'
+      && ehPrimeiroDiaUtil('2026-10-01') && !ehPrimeiroDiaUtil('2026-10-02'));
+    const casa = await novaCasa('Controles Resumo Mês', { plano: 'empresa' });
+    const tel = '5534900007777';
+    await consulta('DELETE FROM pessoa WHERE telefone = $1', [tel]);
+    await consulta(`INSERT INTO pessoa (casa_id, nome, telefone, papel) VALUES ($1, 'Rita Dona', $2, 'titular')`, [casa, tel]);
+    const vende = (valor, cliente, dia, extra = {}) => registraVenda(casa, { intencao: 'venda', valor, cliente, aVista: true, ...extra }, dia);
+    await vende(600, 'Ana', '2026-08-05'); await vende(400, 'Beto', '2026-08-20');
+    await vende(700, 'Ana', '2026-09-03'); await vende(300, 'Caio', '2026-09-10'); await vende(120, 'Beto', '2026-09-25');
+    await vende(800, 'Ana', '2025-09-10');
+    await vende(200, 'Dora', '2026-09-01', { aVista: false, vencimentoEm: '2026-09-15' });
+    const gasto = (valor, dia) => consulta(`INSERT INTO movimento (casa_id, tipo, valor, data_fato, data_caixa, situacao, bolso, categoria, valor_baixado, baixado_em)
+      VALUES ($1, 'saida', $2, $3, $3, 'baixado', 'negocio', 'transporte_neg', $2, $3)`, [casa, valor, dia]);
+    await gasto(100, '2026-08-10'); await gasto(700, '2026-09-10');
+    await criaProduto(casa, { nome: 'Vaso Parado', preco: 50, custo: 20, estoque: 5, estoque_minimo: 0 });
+
+    const d = await dadosDoMes(casa, '2026-10-01');
+    confere('setembro: faturou 1.320 (1.120 à vista + 200 fiado), agosto 1.000, set/2025 800', d.atual.faturamento === 1320 && d.anterior.faturamento === 1000 && d.anoPassado.faturamento === 800, J(d.atual));
+    confere('variação: +32% no mês e +65% no ano', d.varMes === 32 && d.varAno === 65, J({ m: d.varMes, a: d.varAno }));
+    confere('margem: de 90% (900/1000) para 47% (620/1320)', d.anterior.margem === 90 && d.atual.margem === 47, J({ a: d.anterior.margem, b: d.atual.margem }));
+    confere('a despesa que mais subiu: transporte e frete, +600', d.altas[0]?.dif === 600 && /Transporte/.test(d.altas[0].rotulo), J(d.altas));
+    confere('os 3 clientes: Ana 700, Caio 300, Dora 200', J(d.clientes.map((c) => [c.nome, c.total])) === J([['Ana', 700], ['Caio', 300], ['Dora', 200]]), J(d.clientes));
+    confere('vencidas: R$ 200 de 1 cliente; parado: Vaso (R$ 100 em estoque)', d.vencidas.valor === 200 && d.vencidas.clientes === 1 && d.parados[0]?.nome === 'Vaso Parado' && d.parados[0].parado === 100, J({ v: d.vencidas, p: d.parados }));
+    const t = textoDoResumoDoMes(d);
+    confere('o texto narra: faturou, % contra agosto e set/2025, margem caiu 43 pontos porque o frete subiu',
+      /Setembro fechou/.test(t) && /Faturou \*R\$ 1\.320,00\* em 4 vendas, 32% a mais que agosto e 65% a mais que setembro de 2025/.test(t)
+      && /margem caiu 43 pontos \(de 90% para 47%\), porque transporte e frete subiu R\$ 600,00/.test(t)
+      && /Os 3 clientes que mais compraram: Ana \(R\$ 700,00\)/.test(t) && /R\$ 200,00 vencidos/.test(t) && /Vaso Parado/.test(t), t);
+
+    const enviadas = [];
+    const envia = { texto: async (para, corpo) => { enviadas.push({ para, corpo }); return true; }, modelo: async () => false };
+    await consulta(`INSERT INTO uso (telefone, dia, mensagens) VALUES ($1, '2026-10-01', 1) ON CONFLICT DO NOTHING`, [tel]).catch(() => {});
+    const semIa = async (x) => x;
+    const r1 = await mandaResumoDoMes({ id: casa, negocio_nome: 'Loja' }, '2026-10-01', envia, { ia: semIa });
+    confere('mandou para o dono pelo WhatsApp (envio falso) e deixou no painel', r1.saiu === 1 && enviadas[0]?.para === tel && /Faturou/.test(enviadas[0].corpo) && r1.aviso?.id, J(r1));
+    const r2 = await mandaResumoDoMes({ id: casa, negocio_nome: 'Loja' }, '2026-10-02', envia, { ia: semIa });
+    confere('uma vez por mês: no dia seguinte não repete', r2.ja === true && enviadas.length === 1, J(r2));
+    // preferência "nenhum": só no painel
+    await consulta(`DELETE FROM envio_diario WHERE casa_id = $1`, [casa]);
+    await consulta(`UPDATE casa SET avisos_whatsapp = 'nenhum' WHERE id = $1`, [casa]);
+    const r3 = await mandaResumoDoMes({ id: casa, negocio_nome: 'Loja' }, '2026-10-01', envia, { ia: semIa });
+    confere('preferência "nenhum": não manda WhatsApp, fica como aviso no painel', r3.saiu === 0 && enviadas.length === 1 && r3.aviso && !r3.aviso.whatsapp, J(r3));
+    // a IA reescreve o tom, mas não os números
+    await consulta(`DELETE FROM envio_diario WHERE casa_id = $1`, [casa]);
+    await consulta(`UPDATE casa SET avisos_whatsapp = 'importantes' WHERE id = $1`, [casa]);
+    const inventa = async (x) => x.replace('1.320,00', '9.999,00');
+    const r4 = await mandaResumoDoMes({ id: casa, negocio_nome: 'Loja' }, '2026-10-01', envia, { ia: inventa });
+    confere('IA que muda número: vale o texto da regra', /1\.320,00/.test(r4.texto) && !/9\.999/.test(r4.texto), r4.texto);
+    confere('mesmosNumeros: tom diferente com os mesmos números passa', mesmosNumeros('Faturou R$ 10,00 (5%)', 'Você faturou R$ 10,00, alta de 5%') && !mesmosNumeros('R$ 10', 'R$ 11'));
+    await consulta('DELETE FROM uso WHERE telefone = $1', [tel]).catch(() => {});
+  }
 } catch (e) {
   falhou++;
   console.log('  FALHOU a suíte quebrou', e.stack ?? e.message);
