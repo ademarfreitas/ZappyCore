@@ -13,7 +13,7 @@
 import { esc, moldura, topo, SCRIPT } from './html.js';
 import { CAMPOS, mostra, quantosFaltam } from './empresa.js';
 
-const ESTILO_EMP = `
+export const ESTILO_EMP = `
 .form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 20px}
 .form .largo{grid-column:1 / -1}
 .campo label{display:block;font-size:12px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--fraco);margin-bottom:6px}
@@ -69,7 +69,7 @@ const ESTILO_EMP = `
 /** As abas de Minha Empresa. */
 export function navEmpresa(ativa) {
   const a = (k, href, rot) => `<a href="${href}"${ativa === k ? ' class="on" aria-current="page"' : ''}>${rot}</a>`;
-  return `<nav class="emp-nav" aria-label="Minha empresa">${a('dados', '/empresa', 'Dados e Pix')}${a('recebimentos', '/empresa/recebimentos', 'Recebimentos e maquininha')}${a('codigos', '/empresa/codigos', 'Código de barras e balança')}</nav>`;
+  return `<nav class="emp-nav" aria-label="Minha empresa">${a('dados', '/empresa', 'Dados e Pix')}${a('recebimentos', '/empresa/recebimentos', 'Recebimentos e maquininha')}${a('codigos', '/empresa/codigos', 'Código de barras e balança')}${a('parceiro', '/empresa/parceiro', 'Parceiro')}</nav>`;
 }
 
 export function paginaEmpresa({ dono, dados, plano = null, salvou = false, erros = {}, valores = null, nonce = null, form = '', logo = null, logoAviso = null, avisos = null, resumo = null }) {

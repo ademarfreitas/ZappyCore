@@ -1,0 +1,5 @@
+ID;Código;Nome;Fantasia;Endereço;Número;Complemento;Bairro;CEP;Cidade;Estado;Observações;Fone;Fax;Celular;E-mail;Web Site;Tipo pessoa;CNPJ / CPF;IE / RG;IE isento;Situação;Tipo contato
+101;C1;Maria Souza;;Rua das Flores;120;Sala 2;Centro;38400000;Uberlândia;MG;cliente antiga;3432100000;;34 99911-2233;maria@exemplo.com;;F;529.982.247-25;;;Ativo;Cliente
+102;C2;Padaria Pão Quente Ltda;Pão Quente;Av. Brasil;1500;;Industrial;38400000;Uberlândia;MG;;;;34 99922-3344;;;J;11.222.333/0001-81;;;Ativo;Cliente
+103;F1;Distribuidora Silva;;Rua A;10;;Centro;38400000;Uberlândia;MG;;3433334444;;;;;J;45.723.174/0001-10;;;Ativo;Fornecedor
+104;C3;João Inativo;;;;;;;;;;;;34 99933-4455;;;F;;;;Inativo;Cliente

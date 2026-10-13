@@ -45,9 +45,22 @@ em aberto), **pacote ZIP** e **link do contador**.
 
 `LEIA-ME.txt` · `01-resumo` · `02-receitas` (venda a venda, com CPF/CNPJ,
 natureza e nota) · `03-despesas` (com fornecedor e documento) ·
-`04-livro-caixa` · `05-contas-em-aberto` — cada tabela em **.xlsx** (ler) e
+`04-livro-caixa` · `05-contas-em-aberto` · `06-lancamentos-contabeis` (conta
+débito e conta crédito de cada lançamento) · `07-plano-de-contas` — cada tabela em **.xlsx** (ler) e
 **.csv** (importar; ";" e UTF-8) · `notas/` (XMLs) ·
 `relatorio-mensal-MEI.html` (MEI).
+
+## Mapa de contas (plano de contas)
+
+`src/contabil/mapa.js`: cada categoria do Zappy tem uma conta de um plano
+referencial simples para o Simples Nacional (1.1.1.01 Caixa e bancos, 1.1.2.01
+Clientes, 2.1.1.01 Fornecedores, 2.1.2.01 Contas a pagar, 3.1… receita e
+deduções, 3.2… custos, 3.3… despesas, 3.4… financeiro). Partidas: à vista =
+resultado × caixa; a prazo = resultado × clientes/fornecedores no dia do fato
+e, a cada pagamento do livro (`movimento_baixa`), caixa × clientes/fornecedores.
+O contador troca código e nome em `/c/<código>/mapa` (a única escrita do link;
+não mexe em número nenhum) e o dono em `/contador/mapa`. Só as trocas ficam no
+banco (`mapa_contabil`, migração 070).
 
 ## O link do contador
 

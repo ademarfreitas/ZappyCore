@@ -84,7 +84,7 @@ export function blocoImportar(qual, { form, trancado = null } = {}) {
       <textarea name="csv" placeholder="${esc(m.colunas.map((c) => c.rotulo).join('\t'))}" data-texto></textarea>
       <button class="bt3 forte" type="submit" style="margin-top:8px">Importar o que colei</button>
     </details>
-    <div class="dica" style="grid-column:1 / -1">Preencha o modelo no Excel e importe o próprio arquivo (.xlsx) — uma coluna por campo, com a aba "Como preencher". CSV também vale: <a href="/importar/modelo/${qual}.csv" download>modelo em CSV</a>.</div>
+    <div class="dica" style="grid-column:1 / -1">Preencha o modelo no Excel e importe o próprio arquivo (.xlsx) — uma coluna por campo, com a aba "Como preencher". CSV também vale: <a href="/importar/modelo/${qual}.csv" download>modelo em CSV</a>. Vindo do Bling, do MarketUP ou do GestãoClick? <a href="/migrar">Migre a planilha deles como está</a>.</div>
   </form></details>`;
 }
 

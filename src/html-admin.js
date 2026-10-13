@@ -135,10 +135,13 @@ table.coortes td.coorte{min-width:46px;text-align:center;font-weight:600;font-si
 @media(max-width:640px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.fila li{grid-template-columns:1fr}.rolar{overflow-x:auto}}
 `;
 
+/** A moldura do console (topo, menu, sair) — usada também pelas telas de parceiros (html-parceiros.js). */
+export function paginaDoConsole(titulo, corpo, opcoes = {}) { return pagina(titulo, corpo, opcoes); }
+
 function pagina(titulo, corpo, { admin = null, ativo = '', form = '', nonce = null } = {}) {
   const topo = admin ? `<header class="adm-topo"><div class="dentro">
     <a class="marca" href="/admin" aria-label="Zappy Core, console — voltar à visão geral">${logotipo({ tamanho: 21 })}<span class="area">Console</span></a>
-    <nav aria-label="Console"><a href="/admin"${ativo === 'geral' ? ' class="on"' : ''}>Visão geral</a><a href="/admin/clientes"${ativo === 'clientes' ? ' class="on"' : ''}>Clientes</a><a href="/admin/custos"${ativo === 'custos' ? ' class="on"' : ''}>Custos</a><a href="/admin/depoimentos"${ativo === 'depoimentos' ? ' class="on"' : ''}>Depoimentos</a><a href="/admin/acessos"${ativo === 'acessos' ? ' class="on"' : ''}>Acessos</a></nav>
+    <nav aria-label="Console"><a href="/admin"${ativo === 'geral' ? ' class="on"' : ''}>Visão geral</a><a href="/admin/clientes"${ativo === 'clientes' ? ' class="on"' : ''}>Clientes</a><a href="/admin/custos"${ativo === 'custos' ? ' class="on"' : ''}>Custos</a><a href="/admin/depoimentos"${ativo === 'depoimentos' ? ' class="on"' : ''}>Depoimentos</a><a href="/admin/parceiros"${ativo === 'parceiros' ? ' class="on"' : ''}>Parceiros</a><a href="/admin/acessos"${ativo === 'acessos' ? ' class="on"' : ''}>Acessos</a></nav>
     <span class="quem">${esc(admin.email)}<form method="post" action="/admin/sair" style="margin:0"><input type="hidden" name="form" value="${esc(form)}"><button type="submit">Sair</button></form></span>
   </div></header>` : '';
   return moldura(`${titulo} · Console Zappy Core`, `<style>${ESTILO}</style>${topo}${corpo}`, nonce);

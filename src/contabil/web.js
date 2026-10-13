@@ -8,7 +8,9 @@
  *   POST /contador/link                    cria o link do contador (mostra UMA vez)
  *   POST /contador/link/<id>/cancelar      cancela
  *   POST /contador/fechar · /reabrir       fecha o mês / reabre (só o dono) — fechamento.js
- *   GET  /c/<código>[?mes=] · /pacote.zip · /relatorio-mei   o acesso do contador
+ *   GET  /contador/mapa  POST              o plano de contas (mapa.js)
+ *   GET  /c/<código>[?mes=] · /pacote.zip · /relatorio-mei · /mapa   o acesso do contador
+ *   POST /c/<código>/mapa                  o contador troca o plano de contas (a única escrita do link)
  *   POST /c/<código>/fechar                o contador fecha o mês (não reabre)
  *
  * Permissão (perfis.js): "exportar" — levar os números da empresa para fora é
@@ -21,6 +23,8 @@ import { fechamentoDoMes, resumoDoAno } from './apuracao.js';
 import { pacoteDoMes } from './pacote.js';
 import { REGIMES } from './regras.js';
 import { paginaContador, relatorioMensalMei } from '../html-contador.js';
+import { mapaDaCasa, salvaMapa, lancamentosContabeis } from './mapa.js';
+import { paginaMapaContabil } from '../html-mapa-contabil.js';
 import { checklistDoMes, mesEstaFechado, mesesFechados, fechaMes, reabreMes } from '../fechamento.js';
 
 const DIAS_DO_LINK = 30;
@@ -91,6 +95,7 @@ export function rotasDoContador(d) {
     const empresa = (await consulta('SELECT negocio_nome, cnpj FROM casa WHERE id = $1', [casaId])).rows[0];
     if (sub === 'pacote.zip') return zipResposta(res, await pacoteDoMes(casaId, chave, hoje), chave, empresa?.negocio_nome);
     if (sub === 'relatorio-mei') return relatorio(res, casaId, chave);
+    if (sub === 'mapa') return telaDoMapa(res, { casaId, chave, publico: true, base: `/c/${token}`, empresa, form: formDoLink(token) });
     const [f, fech] = await Promise.all([fechamentoDoMes(casaId, chave), fechamentoDaTela(casaId, chave, hoje)]);
     const ano = f.cfg.regime === 'mei' ? await resumoDoAno(casaId, Number(chave.slice(0, 4))) : null;
     const n = nonce();
@@ -120,11 +125,46 @@ export function rotasDoContador(d) {
     vai(res, `/c/${token}?mes=${encodeURIComponent(/^\d{4}-\d{2}$/.test(chave) ? chave : '')}&${r.ok ? 'feito=fechado' : 'erro=fechar'}#fechamento`);
   }
 
+  // ------------------------------------------------------------ o plano de contas (mapa.js)
+
+  // o formulário do link do contador não tem sessão: o token do formulário sai do próprio código do link
+  const formDoLink = (token) => hash(`mapa:${token}`).slice(0, 32);
+
+  async function telaDoMapa(res, { casaId, chave, publico: pub = false, base, empresa = null, form, dono = null, erros = {}, aviso = null, status = 200 }) {
+    const mapa = await mapaDaCasa(casaId);
+    const [a, m] = chave.split('-').map(Number);
+    const amostra = await lancamentosContabeis(casaId, `${chave}-01`, `${chave}-${String(new Date(Date.UTC(a, m, 0)).getUTCDate()).padStart(2, '0')}`, mapa);
+    const n = nonce();
+    res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...(pub ? PUBLICO(n) : { ...cabecalhosSeguros(n), 'cache-control': 'no-store, private' }) });
+    res.end(paginaMapaContabil({ dono, plano: dono?.plano ?? null, mapa, amostra, form, nonce: n, publico: pub, base, empresa, erros, aviso, mes: chave }));
+  }
+
+  /** POST do plano de contas: o dono (sessão) ou o contador (o link). Devolve true se salvou. */
+  async function salvaDoMapa(req, res, casaId, formEsperado, quem, tela) {
+    let campos;
+    try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
+    if (campos.get('form') !== formEsperado) { res.writeHead(403).end(); return; }
+    const r = await salvaMapa(casaId, campos, quem);
+    if (r.erros) return tela({ erros: r.erros, status: 400 });
+    return tela({ aviso: r.mudou ? 'Plano de contas salvo. O próximo pacote já sai com estas contas.' : 'Nada mudou.' });
+  }
+
   return async function trata(req, res, url) {
     const c = url.pathname;
     const get = req.method === 'GET', post = req.method === 'POST';
-    const pub = c.match(/^\/c\/([A-Za-z0-9_-]{30,64})(?:\/(pacote\.zip|relatorio-mei))?$/);
+    const pub = c.match(/^\/c\/([A-Za-z0-9_-]{30,64})(?:\/(pacote\.zip|relatorio-mei|mapa))?$/);
     if (pub && get) { await publico(req, res, url, pub[1], pub[2] ?? null); return true; }
+    // o contador troca o plano de contas pelo link: a ÚNICA escrita do link (não mexe em número nenhum)
+    if (pub && post && pub[2] === 'mapa') {
+      if (ipAcimaDoLimite(req, 30, 60)) { req.resume(); res.writeHead(429).end(); return true; }
+      const casaId = await acessoDoLink(pub[1]);
+      if (!casaId) { req.resume(); d.linkInvalido(res); return true; }
+      const empresa = (await consulta('SELECT negocio_nome, cnpj FROM casa WHERE id = $1', [casaId])).rows[0];
+      const chave = mesValido(url.searchParams.get('mes'), hojeISO());
+      const base = `/c/${pub[1]}`, form = formDoLink(pub[1]);
+      await salvaDoMapa(req, res, casaId, form, 'contador (link)', (x) => telaDoMapa(res, { casaId, chave, publico: true, base, empresa, form, ...x }));
+      return true;
+    }
     const pubFecha = c.match(/^\/c\/([A-Za-z0-9_-]{30,64})\/fechar$/);
     if (pubFecha && post) { await fechaPeloLink(req, res, pubFecha[1]); return true; }
     if (c !== '/contador' && !c.startsWith('/contador/')) return false;
@@ -136,6 +176,13 @@ export function rotasDoContador(d) {
     if (get && c === '/contador/pacote.zip') {
       const chave = mesValido(url.searchParams.get('mes'), hoje);
       zipResposta(res, await pacoteDoMes(dono.casaId, chave, hoje), chave, dono.negocio);
+      return true;
+    }
+    if (c === '/contador/mapa' && (get || post)) {
+      const chave = mesValido(url.searchParams.get('mes'), hoje);
+      const tela = (x = {}) => telaDoMapa(res, { casaId: dono.casaId, chave, base: '/contador', form: tokenDoForm(req), dono, ...x });
+      if (get) await tela();
+      else await salvaDoMapa(req, res, dono.casaId, tokenDoForm(req), `dono:${dono.pessoaId ?? ''}`.slice(0, 60), tela);
       return true;
     }
     if (get && c === '/contador/relatorio-mei') { await relatorio(res, dono.casaId, mesValido(url.searchParams.get('mes'), hoje)); return true; }
