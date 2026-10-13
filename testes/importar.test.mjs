@@ -69,9 +69,14 @@ confere('arquivo sem coluna Nome é recusado', /Nome/.test(leCsv('a;b\n1;2', 'cl
 const lixo = leCsv('Nome;Preço de venda\nA;xx\nB;yy\nC;zz\nD;1', 'produtos');
 confere('mais da metade ilegível: recusa tudo', !!lixo.erro && !lixo.linhas, JSON.stringify(lixo).slice(0, 120));
 confere('número negativo é recusado', /negativo/.test(leCsv('Nome;Custo\nA;-5\nB;3', 'produtos').recusadas?.[0]?.motivo ?? ''));
-const repetido = leCsv('Nome;WhatsApp\nZé;11999998888\nZé;11977776666', 'clientes');
+const repetido = leCsv('Nome;Observação\nZé;velho\nZé;novo', 'clientes');
 confere('nome repetido no arquivo: vale a última linha, com aviso',
-  repetido.linhas.length === 1 && repetido.linhas[0].telefone === '11977776666' && repetido.avisos.some((a) => /repetido/.test(a.motivo)));
+  repetido.linhas.length === 1 && repetido.linhas[0].observacao === 'novo' && repetido.avisos.some((a) => /repetido/.test(a.motivo)));
+// o mesmo nome com WhatsApps (ou CPFs) diferentes são duas pessoas: as duas linhas ficam (casar.js)
+const homonimos = leCsv('Nome;WhatsApp;CPF ou CNPJ\nZé;11999998888;\nZé;11977776666;\nAna;;529.982.247-25\nAna;;390.533.447-05', 'clientes');
+confere('mesmo nome com outro telefone ou outro CPF: não junta as linhas', homonimos.linhas.length === 4 && !homonimos.avisos.some((a) => /repetido/.test(a.motivo)), JSON.stringify(homonimos.avisos));
+const mesmoDoc = leCsv('Nome;CPF ou CNPJ\nAna Lima;529.982.247-25\nAna L.;52998224725', 'clientes');
+confere('mesmo CPF com nomes diferentes: é a mesma pessoa, vale a última', mesmoDoc.linhas.length === 1 && mesmoDoc.linhas[0].nome === 'Ana L.');
 confere('arquivo vazio', leCsv('', 'clientes').erro === 'arquivo vazio');
 confere('tipo desconhecido', !!leCsv('Nome\nA', 'vendas').erro);
 

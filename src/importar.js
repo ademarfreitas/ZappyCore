@@ -13,16 +13,18 @@
  *
  * Três regras que evitam o desastre clássico de importação:
  *
- *   1. IMPORTAR DUAS VEZES NÃO DUPLICA. Casa por nome sem acento e sem caixa —
- *      a MESMA regra do `achaOuCria`. Se a importação casasse diferente do
- *      WhatsApp, o mesmo cliente viraria dois dependendo de por onde entrou.
+ *   1. IMPORTAR DUAS VEZES NÃO DUPLICA. Cliente e fornecedor casam por
+ *      CPF/CNPJ, depois telefone, e só então pelo nome sem acento e sem caixa
+ *      (casar.js) — o nome é a MESMA regra do `achaOuCria`, mas o mesmo nome
+ *      com outro CPF ou outro telefone é outra pessoa e não se funde.
  *   2. ATUALIZAR NUNCA APAGA. Coluna vazia na planilha deixa o que já estava;
  *      só sobrescreve o que veio preenchido. Senão uma planilha sem a coluna
  *      de telefone zeraria o telefone de todo mundo.
  *   3. ARQUIVO MAJORITARIAMENTE RUIM É RECUSADO INTEIRO. Importar 3 de 200
  *      linhas é pior que não importar: o dono acha que funcionou.
  */
-import { transacao, semAcentoSql } from './banco.js';
+import { transacao } from './banco.js';
+import { casaCadastro } from './casar.js';
 import { paraWhats } from './telefone.js';
 import { clienteComTelefone } from './registro.js';
 import { achaProduto, cadastraProduto, contagemDeEstoque } from './estoque.js';
@@ -110,7 +112,7 @@ export const MODELOS = {
  * do mundo). Decide pela PRIMEIRA linha, contando fora do que está entre aspas
  * — "Silva, Maria" não pode fazer o arquivo virar separado por vírgula.
  */
-function separadorDe(primeira) {
+export function separadorDe(primeira) {
   let pv = 0; let v = 0; let tab = 0; let dentro = false;
   for (const c of primeira) {
     if (c === '"') dentro = !dentro;
@@ -124,7 +126,7 @@ function separadorDe(primeira) {
 }
 
 /** Uma linha de CSV em campos, respeitando aspas e aspas dobradas. */
-function campos(linha, sep) {
+export function campos(linha, sep) {
   const saida = []; let atual = ''; let dentro = false;
   for (let i = 0; i < linha.length; i++) {
     const c = linha[i];
@@ -137,7 +139,7 @@ function campos(linha, sep) {
 }
 
 /** Quebra o texto em linhas, respeitando quebra dentro de aspas. */
-function linhasDe(texto) {
+export function linhasDe(texto) {
   const saida = []; let atual = ''; let dentro = false;
   for (let i = 0; i < texto.length; i++) {
     const c = texto[i];
@@ -154,7 +156,7 @@ function linhasDe(texto) {
 }
 
 const semAcento = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '');
-const chave = (t) => semAcento(t).toLowerCase().replace(/[^a-z0-9]/g, '');
+export const chave = (t) => semAcento(t).toLowerCase().replace(/[^a-z0-9]/g, '');
 
 /** "R$ 1.234,56" e "1234.56" viram 1234.56. Vazio vira null, não zero. */
 export function numeroDito(t) {
@@ -267,14 +269,18 @@ export function leCsv(texto, qual) {
       continue;
     }
 
-    const k = chave(item.nome);
+    // a mesma pessoa duas vezes no arquivo: mesmo CPF/CNPJ, ou mesmo nome sem
+    // documento e sem telefone diferente. Duas "Maria Souza" com CPFs
+    // diferentes são duas pessoas — as duas entram (casar.js)
+    const k = item.documento ? `d:${item.documento}` : `n:${chave(item.nome)}|${item.telefone ? paraWhats(item.telefone) : ''}`;
     if (vistos.has(k)) {
       avisos.push({ linha: i + 1, motivo: `"${item.nome}" repetido no arquivo (linha ${vistos.get(k)}) — valeu esta linha` });
-      const j = boas.findIndex((b) => chave(b.nome) === k);
+      const j = boas.findIndex((b) => b.chaveDaLinha === k);
       if (j >= 0) boas.splice(j, 1);
     }
     vistos.set(k, i + 1);
     boas.push({ linha: i + 1, ...item });
+    Object.defineProperty(boas[boas.length - 1], 'chaveDaLinha', { value: k, enumerable: false });
   }
 
   const total = boas.length + recusadas.length;
@@ -366,9 +372,13 @@ export async function importa(casaId, qual, linhas, { limite = Infinity, jaTem =
     let cabem = Math.max(0, limite - jaTem);
 
     for (const l of linhas) {
-      const ja = (await c.query(
-        `SELECT * FROM ${m.tabela} WHERE casa_id = $1 AND ${semAcentoSql('nome')} = ${semAcentoSql('$2')}
-         ORDER BY criado_em LIMIT 1`, [casaId, l.nome])).rows[0];
+      // CPF/CNPJ, depois telefone, e só então o nome — e o mesmo nome com outro
+      // CPF ou outro telefone é outra pessoa, não se funde (casar.js)
+      const achou = await casaCadastro(c, m.tabela, casaId, { nome: l.nome, documento: l.documento, telefone: l.telefone });
+      const ja = achou.achado;
+      if (achou.homonimo) {
+        avisos.push({ linha: l.linha, motivo: `já existe "${achou.homonimo.nome}" com outro ${achou.homonimo.motivo === 'documento' ? 'CPF/CNPJ' : 'telefone'} — entrou como "${achou.nomeLivre}"` });
+      }
 
       // só os campos que vieram preenchidos: planilha sem a coluna não apaga
       const mudar = {};
@@ -399,7 +409,7 @@ export async function importa(casaId, qual, linhas, { limite = Infinity, jaTem =
 
       if (cabem <= 0) { semVaga++; continue; }
       const cols = ['casa_id', 'nome', ...Object.keys(mudar)];
-      const vals = [casaId, l.nome, ...Object.values(mudar)];
+      const vals = [casaId, achou.homonimo ? achou.nomeLivre : l.nome, ...Object.values(mudar)];
       await c.query(
         `INSERT INTO ${m.tabela} (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')})`,
         vals);
