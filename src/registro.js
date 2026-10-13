@@ -192,7 +192,7 @@ async function registraVendaNaTransacao(casaId, r, hoje) {
     // a prazo: confere o limite de crédito e os atrasos do cliente (credito.js)
     // conta atrasada que já existia ("o João não pagou 500") não é crédito novo: só se anota
     if (!aVista && !r.atraso) {
-      const ok = podeVenderAPrazo(await creditoDoCliente(casaId, clienteId, hoje), total);
+      const ok = podeVenderAPrazo(await creditoDoCliente(casaId, clienteId, hoje, c), total);
       if (!ok.ok) throw new CreditoRecusado(nomeCliente, ok.motivo);
     }
     const quantas = aVista ? 1 : (r.parcelas ?? 1);

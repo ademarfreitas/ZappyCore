@@ -316,7 +316,7 @@ export async function aprovaProposta(casaId, id, hoje, { nome = null, ip = null,
       // a aprovação vira conta a receber: o limite de crédito e os atrasos do
       // cliente valem aqui como na venda a prazo (antes, o link pulava a trava)
       if (p.cliente_id) {
-        const ok = podeVenderAPrazo(await creditoDoCliente(casaId, p.cliente_id, hoje), n(p.total));
+        const ok = podeVenderAPrazo(await creditoDoCliente(casaId, p.cliente_id, hoje, c), n(p.total));
         if (!ok.ok) {
           return peloDono
             ? { erro: `Não aprovei: o cliente ${ok.motivo} Aumente o limite na ficha do cliente ou receba antes.`, semCredito: true }

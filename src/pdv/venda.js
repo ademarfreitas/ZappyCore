@@ -237,7 +237,7 @@ export async function vendePdv(casaId, p, ctx) {
         // nome DIGITADO que é de um cliente que já existe: o limite de crédito vale
         // igual (antes só era conferido quando o cliente era escolhido na lista)
         if (naCaderneta > 0 && clienteId) {
-          const ok = podeVenderAPrazo(await creditoDoCliente(casaId, clienteId, ctx.hoje ?? new Date().toISOString().slice(0, 10)), naCaderneta);
+          const ok = podeVenderAPrazo(await creditoDoCliente(casaId, clienteId, ctx.hoje ?? new Date().toISOString().slice(0, 10), c), naCaderneta);
           if (!ok.ok) return { erro: `Caderneta recusada: este cliente ${ok.motivo}` };
         }
       }

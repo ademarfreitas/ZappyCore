@@ -168,7 +168,7 @@ export async function resumoDoCaixa(casaId, sessaoId, c = null) {
                      COALESCE(sum(v.desconto), 0)::float AS descontos
                 FROM venda v WHERE v.casa_id = $1 AND v.caixa_sessao_id = $2 AND v.status = 'confirmada'`, [casaId, sessaoId]),
   ]);
-  const vales = await valesDoCaixa(casaId, sessaoId, s);
+  const vales = await valesDoCaixa(casaId, sessaoId, s, c);
   const porForma = Object.fromEntries(Object.keys(FORMAS).map((k) => [k, 0]));
   for (const f of formas.rows) porForma[f.forma] = cent(f.valor);
   const op = (t) => ops.rows.find((x) => x.tipo === t) ?? { valor: 0, n: 0 };
@@ -199,9 +199,12 @@ export async function resumoDoCaixa(casaId, sessaoId, c = null) {
  * passivo — mercadoria que o cliente ainda vai levar sem pagar. No caixa
  * fechado, o em aberto é o do momento do fechamento (gravado no Z).
  */
-export async function valesDoCaixa(casaId, sessaoId, sessao = null) {
+export async function valesDoCaixa(casaId, sessaoId, sessao = null, c = null) {
+  // no fechamento, pela mesma transação: pedir outra conexão ao pool com o caixa
+  // travado podia esperar para sempre (as vendas na fila seguram as outras)
+  const q = c ? (sql, p) => c.query(sql, p) : consulta;
   const [mov, aberto] = await Promise.all([
-    consulta(
+    q(
       `SELECT
          (SELECT COALESCE(sum(f.valor), 0) FROM devolucao_forma f JOIN devolucao d ON d.id = f.devolucao_id
            WHERE d.casa_id = $1 AND d.sessao_id = $2 AND f.forma = 'vale')::float AS troca_emitido,
@@ -214,7 +217,7 @@ export async function valesDoCaixa(casaId, sessaoId, sessao = null) {
          (SELECT COALESCE(sum(p.valor), 0) FROM venda_pagamento p JOIN venda v ON v.id = p.venda_id JOIN vale vl ON vl.id = p.vale_id
            WHERE v.casa_id = $1 AND v.caixa_sessao_id = $2 AND v.status = 'confirmada' AND p.forma = 'vale' AND vl.origem = 'cashback')::float AS cashback_usado`,
       [casaId, sessaoId]),
-    valesEmAberto(casaId),
+    valesEmAberto(casaId, c),
   ]);
   const m = mov.rows[0];
   const gravado = sessao?.fechado_em ? sessao.esperado_gravado?.vales?.emAberto : null;
@@ -226,8 +229,9 @@ export async function valesDoCaixa(casaId, sessaoId, sessao = null) {
 }
 
 /** O saldo dos vales dentro da validade, hoje (no fuso da loja): o que a loja deve em vale-troca e em cashback. */
-export async function valesEmAberto(casaId) {
-  const r = (await consulta(
+export async function valesEmAberto(casaId, c = null) {
+  const q = c ? (sql, p) => c.query(sql, p) : consulta;
+  const r = (await q(
     `SELECT COALESCE(sum(saldo) FILTER (WHERE origem = 'troca'), 0)::float AS troca, count(*) FILTER (WHERE origem = 'troca')::int AS n_troca,
             COALESCE(sum(saldo) FILTER (WHERE origem = 'cashback'), 0)::float AS cashback, count(*) FILTER (WHERE origem = 'cashback')::int AS n_cashback
        FROM vale WHERE casa_id = $1 AND saldo > 0 AND (validade IS NULL OR validade >= (now() AT TIME ZONE 'America/Sao_Paulo')::date)`, [casaId])).rows[0];
