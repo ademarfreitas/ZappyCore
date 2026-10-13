@@ -305,12 +305,15 @@ function corpoDre(d) {
   <div class="cx tab" style="padding-top:4px">
     <table class="rel"><tbody>
       ${linha('Faturamento (vendas do período)', a.faturamento)}
-      ${linha('− Custo do que foi vendido', a.custos)}
+      ${a.devolucoes ? linha('− Devoluções de venda', a.devolucoes, '<span class="cinza">saem da receita no mês em que voltaram</span>') : ''}
+      ${a.devolucoes ? linha('= Receita líquida', a.receitaLiquida) : ''}
+      ${linha('− Custo do que foi vendido', a.custos, a.cmv !== null && a.cmv !== undefined ? '<span class="cinza">pelo custo médio de cada item vendido</span>' : '')}
       ${linha('= Lucro bruto', a.lucroBruto, a.margemBruta === null ? '' : `<span class="cinza">margem bruta ${String(a.margemBruta).replace('.', ',')}%</span>`)}
       ${linha('− Contas do negócio', a.despesas)}
       ${linha('= Resultado do período', a.resultado, a.resultado < 0 ? '<span class="barro">no vermelho</span>' : '<span class="verde">no azul</span>')}
     </tbody></table>
     ${grupo('Custo do que foi vendido', d.custos)}
+    ${a.compraParaEstoque ? `<div class="dica" style="margin-top:6px">Compras de mercadoria no período: ${reais(a.compraParaEstoque)}. Elas viram estoque e entram no custo quando a mercadoria é vendida.</div>` : ''}
     ${grupo('Contas do negócio, por categoria', d.despesas)}
     <div class="grupo"><span>Últimos meses</span><span class="cinza">resultado de cada mês</span></div>
     <table class="rel"><tbody>${d.meses.map((m) => `<tr>
@@ -538,7 +541,8 @@ export function tabelaDoRelatorio(qual, d) {
       break;
     case 'dre':
       colunas = [col('Linha'), col('Valor', 'r')];
-      linhas = [['Faturamento', d.atual.faturamento], ['Custo do que foi vendido', d.atual.custos], ['Lucro bruto', d.atual.lucroBruto],
+      linhas = [['Faturamento', d.atual.faturamento], ['Devoluções de venda', d.atual.devolucoes ?? 0], ['Receita líquida', d.atual.receitaLiquida ?? d.atual.faturamento],
+        ['Custo do que foi vendido', d.atual.custos], ['Lucro bruto', d.atual.lucroBruto],
         ['Contas do negócio', d.atual.despesas], ['Resultado', d.atual.resultado],
         ...d.custos.map((c) => [`Custo · ${c.rotulo}`, c.total]), ...d.despesas.map((c) => [`Conta · ${c.rotulo}`, c.total])];
       break;

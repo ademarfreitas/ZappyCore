@@ -15,6 +15,7 @@
  */
 import { consulta } from './banco.js';
 import { competencia, periodo as periodoDe } from './consultas.js';
+import { ajustesDoPeriodo, ROTULO_CMV, ROTULO_DEVOLUCOES, ROTULO_VALE } from './cmv.js';
 
 const cent = (v) => Math.round(Number(v ?? 0) * 100) / 100;
 const pct = (v, base) => (base > 0 ? Math.round((v / base) * 1000) / 10 : null);
@@ -59,8 +60,33 @@ export function montaDre(linhas) {
   };
 }
 
-/** Linhas da DRE por empresa e centro de custo, num período. */
+/**
+ * Linhas da DRE por empresa e centro de custo, num período. Mais as que não
+ * estão nos movimentos (cmv.js): o CMV no lugar da compra de mercadoria (quem
+ * controla estoque; no centro de custo da categoria "mercadoria"), as
+ * devoluções como dedução, a venda paga com vale-troca e o abatimento de
+ * conta a receber pela devolução, que voltam à receita.
+ */
 async function linhasDe(casaIds, de, ate) {
+  const [movs, aj, centros] = await Promise.all([
+    linhasDosMovimentos(casaIds, de, ate),
+    ajustesDoPeriodo(casaIds, de, ate),
+    consulta(`SELECT casa_id, centro_id FROM centro_custo_categoria WHERE casa_id = ANY($1) AND categoria = 'mercadoria'`, [casaIds]).then((r) => r.rows),
+  ]);
+  const centroMerc = Object.fromEntries(centros.map((c) => [c.casa_id, c.centro_id]));
+  const extra = [];
+  for (const [casa, a] of Object.entries(aj.porCasa)) {
+    const l = (grupo, categoria, rotulo, tipo, total, centro = null) => { if (total) extra.push({ casa_id: casa, centro_id: centro, grupo, categoria, rotulo, tipo, total }); };
+    if (a.controlaEstoque) l('custo_variavel', 'cmv', ROTULO_CMV, 'saida', a.cmv, centroMerc[casa] ?? null);
+    l('deducao', 'devolucao_venda', ROTULO_DEVOLUCOES, 'saida', a.devolucoes);
+    l('receita', 'venda_vale', ROTULO_VALE, 'entrada', a.valeTroca);
+    l('receita', 'venda', 'Venda', 'entrada', a.abatimentos);
+  }
+  const controla = new Set(Object.entries(aj.porCasa).filter(([, a]) => a.controlaEstoque).map(([k]) => k));
+  return [...movs.filter((m) => !(m.categoria === 'mercadoria' && controla.has(m.casa_id))), ...extra];
+}
+
+async function linhasDosMovimentos(casaIds, de, ate) {
   return (await consulta(
     `SELECT m.casa_id, COALESCE(m.centro_custo_id, cc.centro_id) AS centro_id, c.grupo_gerencial AS grupo, c.id AS categoria, c.rotulo, m.tipo,
             SUM(m.valor)::float AS total

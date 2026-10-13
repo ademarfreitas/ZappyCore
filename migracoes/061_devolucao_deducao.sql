@@ -78,4 +78,11 @@ SELECT d.casa_id, d.id, 'caderneta', d.valor, v.data
  WHERE d.reembolso = 'caderneta'
    AND NOT EXISTS (SELECT 1 FROM devolucao_abatimento a WHERE a.devolucao_id = d.id);
 
-CREATE INDEX IF NOT EXISTS devolucao_periodo ON devolucao (casa_id, criado_em);
+-- O dia da devolução (o do caixa, no fuso da loja): é o mês da dedução e do
+-- CMV devolvido. As antigas recebem o dia em que foram gravadas.
+ALTER TABLE devolucao ADD COLUMN IF NOT EXISTS data date;
+UPDATE devolucao SET data = (criado_em AT TIME ZONE 'America/Sao_Paulo')::date WHERE data IS NULL;
+ALTER TABLE devolucao ALTER COLUMN data SET DEFAULT ((now() AT TIME ZONE 'America/Sao_Paulo')::date);
+ALTER TABLE devolucao ALTER COLUMN data SET NOT NULL;
+DROP INDEX IF EXISTS devolucao_periodo;
+CREATE INDEX IF NOT EXISTS devolucao_periodo_data ON devolucao (casa_id, data);

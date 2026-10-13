@@ -149,7 +149,8 @@ export async function resumoDoCaixa(casaId, sessaoId) {
     consulta(`SELECT p.forma, sum(p.valor)::float AS valor, sum(p.troco)::float AS troco, count(*)::int AS n
                 FROM venda_pagamento p JOIN venda v ON v.id = p.venda_id
                WHERE v.casa_id = $1 AND v.caixa_sessao_id = $2 AND v.status = 'confirmada' GROUP BY p.forma`, [casaId, sessaoId]),
-    consulta(`SELECT tipo, COALESCE(sum(valor), 0)::float AS valor, count(*)::int AS n FROM caixa_operacao WHERE casa_id = $1 AND sessao_id = $2 GROUP BY tipo`, [casaId, sessaoId]),
+    // a devolução em mais de uma forma grava uma linha por forma: conta uma vez só (pela referência)
+    consulta(`SELECT tipo, COALESCE(sum(valor), 0)::float AS valor, count(DISTINCT COALESCE(referencia, id))::int AS n FROM caixa_operacao WHERE casa_id = $1 AND sessao_id = $2 GROUP BY tipo`, [casaId, sessaoId]),
     consulta(`SELECT tipo, forma, COALESCE(sum(valor), 0)::float AS valor FROM caixa_operacao
                WHERE casa_id = $1 AND sessao_id = $2 AND tipo IN ('recebimento', 'devolucao') GROUP BY tipo, forma`, [casaId, sessaoId]),
     consulta(`SELECT COALESCE(sum((SELECT sum(taxa) FROM venda_pagamento p WHERE p.venda_id = v.id)), 0)::float AS taxas,
@@ -161,7 +162,7 @@ export async function resumoDoCaixa(casaId, sessaoId) {
   const op = (t) => ops.rows.find((x) => x.tipo === t) ?? { valor: 0, n: 0 };
   const naForma = (t, f) => cent(porOp.rows.filter((x) => x.tipo === t && x.forma === f).reduce((a, x) => a + x.valor, 0));
   const recebimentos = Object.fromEntries(['dinheiro', 'pix', 'debito', 'credito'].map((f) => [f, naForma('recebimento', f)]));
-  const devolucoes = Object.fromEntries(['dinheiro', 'pix', 'debito', 'credito', 'vale', 'caderneta'].map((f) => [f, naForma('devolucao', f)]));
+  const devolucoes = Object.fromEntries(['dinheiro', 'pix', 'debito', 'credito', 'vale', 'caderneta', 'cashback'].map((f) => [f, naForma('devolucao', f)]));
   const esperadoDinheiro = cent(s.fundo + porForma.dinheiro + recebimentos.dinheiro - devolucoes.dinheiro - op('sangria').valor + op('suprimento').valor);
   const liquido = (f) => cent(porForma[f] + (recebimentos[f] ?? 0) - (devolucoes[f] ?? 0));
   return {

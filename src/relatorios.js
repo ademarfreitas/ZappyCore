@@ -10,6 +10,7 @@ import { consulta, semAcentoSql } from './banco.js';
 import { periodo as periodoDe, competencia, resultadoPorMes } from './consultas.js';
 import { riscoDoCliente } from './analise.js';
 import { decifra } from './cifra.js';
+import { ajustesDoPeriodo, ajustaResultado, ROTULO_CMV } from './cmv.js';
 
 const n = (v) => Number(v ?? 0);
 const cent = (v) => Math.round(n(v) * 100) / 100;
@@ -458,7 +459,13 @@ export async function relDre(casaId, hoje, codigo = 'mes') {
         GROUP BY c.id, c.rotulo, c.tipo_dre ORDER BY 4 DESC`, [casaId, p.de, p.ate]),
     resultadoPorMes(casaId, p.ate, 6),
   ]);
-  const linhas = porCategoria.rows.map((x) => ({ id: x.id, rotulo: x.rotulo, tipo: x.tipo_dre, total: cent(x.total) }));
+  let linhas = porCategoria.rows.map((x) => ({ id: x.id, rotulo: x.rotulo, tipo: x.tipo_dre, total: cent(x.total) }));
+  // quem controla estoque: a compra de mercadoria virou estoque; o custo é o CMV (cmv.js)
+  if (atual.cmv !== null) {
+    linhas = linhas.filter((l) => l.id !== 'mercadoria');
+    if (atual.cmv) linhas.push({ id: 'cmv', rotulo: ROTULO_CMV, tipo: 'custo', total: atual.cmv });
+    linhas.sort((a, b) => b.total - a.total);
+  }
   return {
     periodo: p,
     atual,
@@ -478,13 +485,17 @@ async function resultadoDe(casaId, de, ate) {
         AND ${competencia()} BETWEEN $2 AND $3
       GROUP BY c.tipo_dre`, [casaId, de, ate]);
   const por = Object.fromEntries(r.rows.map((x) => [x.tipo_dre, cent(x.total)]));
-  const faturamento = por.receita ?? 0, custos = por.custo ?? 0, despesas = por.despesa ?? 0;
-  const lucroBruto = cent(faturamento - custos);
+  // CMV no lugar da compra de mercadoria, devolução como dedução da receita (cmv.js)
+  const aj = ajustaResultado({ faturamento: por.receita ?? 0, custos: por.custo ?? 0 }, (await ajustesDoPeriodo([casaId], de, ate)).porCasa[casaId]);
+  const faturamento = aj.receitaBruta, custos = aj.custos, despesas = por.despesa ?? 0;
+  const lucroBruto = cent(aj.receitaLiquida - custos);
   const resultado = cent(lucroBruto - despesas);
+  const base = aj.receitaLiquida;
   return {
-    faturamento, custos, despesas, lucroBruto, resultado,
-    margemBruta: faturamento > 0 ? Math.round((lucroBruto / faturamento) * 1000) / 10 : null,
-    margem: faturamento > 0 ? Math.round((resultado / faturamento) * 1000) / 10 : null,
+    faturamento, devolucoes: aj.devolucoes, receitaLiquida: aj.receitaLiquida, custos, cmv: aj.cmv, compraParaEstoque: aj.compraParaEstoque,
+    despesas, lucroBruto, resultado,
+    margemBruta: base > 0 ? Math.round((lucroBruto / base) * 1000) / 10 : null,
+    margem: base > 0 ? Math.round((resultado / base) * 1000) / 10 : null,
   };
 }
 

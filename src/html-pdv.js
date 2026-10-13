@@ -28,7 +28,7 @@ import { esc, moldura, topo, ic } from './html.js';
 import { logotipo } from './marca.js';
 import { FORMAS } from './pdv/caixa.js';
 import { BANDEIRAS } from './pdv/venda.js';
-import { REEMBOLSOS } from './pdv/devolucao.js';
+import { REEMBOLSOS, ESCOLHAS } from './pdv/devolucao.js';
 import { documentoBonito } from './empresa.js';
 import { PORTA_AGENTE } from './pdv/cupom.js';
 import { aplicaPromocoes } from './pdv/promocoes.js';
@@ -945,8 +945,8 @@ export function paginaDevolucao({ dono, plano, form, nonce, sessao, venda = null
         <td class="d">${i.pode > 0 ? `<input class="qtd" name="q_${esc(i.id)}" inputmode="decimal" placeholder="0" aria-label="Quantidade de ${esc(i.descricao)}" max="${i.pode}">` : 'tudo devolvido'}</td></tr>`).join('')}</tbody></table></div>
       <div class="cx-abrir" style="max-width:none">
         <label>Como devolver o valor</label>
-        <div class="opcoes">${Object.entries(REEMBOLSOS).filter(([k]) => k !== 'caderneta' || (v.cliente_id && v.deve > 0)).map(([k, rot], i) => `<label><input type="radio" name="reembolso" value="${k}"${i === 0 ? ' checked' : ''}> ${esc(rot)}${k === 'caderneta' ? ` (deve ${reais(v.deve)})` : ''}</label>`).join('')}</div>
-        <div class="dica" style="margin-top:6px">Vale-troca: a loja não perde o dinheiro e o cliente leva outra coisa. Dinheiro sai da gaveta; Pix sai do banco; estorno sai da maquininha.</div>
+        <div class="opcoes">${Object.entries(ESCOLHAS).map(([k, rot], i) => `<label><input type="radio" name="reembolso" value="${k}"${i === 0 ? ' checked' : ''}> ${esc(rot)}</label>`).join('')}</div>
+        <div class="dica" style="margin-top:6px">O valor volta na forma em que foi pago (venda dividida: na proporção de cada forma). Cartão: estorno nas parcelas que ainda não caíram${v.formas.some((f) => f.forma === 'debito' || f.forma === 'credito') ? ' (ou vale-troca, se escolher)' : ''}. Caderneta: abate a dívida${v.cliente_id && v.deve > 0 ? ` (deve ${reais(v.deve)})` : ''}, sem dinheiro. Vale e cashback: voltam como vale e cashback. A escolha vale para o que foi pago em dinheiro e Pix: dinheiro sai da gaveta, Pix sai do banco, vale-troca não tira dinheiro da loja.</div>
         <label>Motivo<input name="motivo" maxlength="200" style="font-size:15px;font-weight:400" placeholder="Ex.: tamanho errado, defeito"></label>
         ${pin ? `<label>PIN do gerente${motivoPin ? ` — ${esc(motivoPin)}` : ''}<input name="pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off"${pedePin ? ' autofocus' : ''}></label>` : ''}
         <button class="bt" type="submit" style="max-width:360px">Registrar devolução</button>
@@ -966,7 +966,8 @@ export function paginaDevolucao({ dono, plano, form, nonce, sessao, venda = null
 
 /** Comprovante de devolução (80 mm) — com o vale-troca em destaque quando houver. */
 export function paginaComprovanteDevolucao({ d, empresa, nonce, feita = false }) {
-  const texto = [`*${empresa?.negocio_nome ?? ''}*`, `Devolução nº ${d.numero} (venda nº ${d.venda_numero ?? '—'})`, `${REEMBOLSOS[d.reembolso]}: ${reais(d.valor)}`,
+  const texto = [`*${empresa?.negocio_nome ?? ''}*`, `Devolução nº ${d.numero} (venda nº ${d.venda_numero ?? '—'})`,
+    ...(d.formas?.length ? d.formas : [{ forma: d.reembolso, valor: d.valor }]).map((f) => `${REEMBOLSOS[f.forma] ?? f.forma}: ${reais(f.valor)}`),
     d.vale ? `\n🎟️ *Vale-troca ${d.vale}* — ${reais(d.vale_saldo)}${d.vale_validade ? ` até ${dataBr(d.vale_validade)}` : ''}\nApresente este código na próxima compra.` : null].filter(Boolean).join('\n');
   const fone = String(d.cliente_tel ?? '').replace(/\D/g, '');
   const zap = fone ? `https://wa.me/${fone.length <= 11 ? `55${fone}` : fone}?text=${encodeURIComponent(texto)}` : `https://wa.me/?text=${encodeURIComponent(texto)}`;
@@ -980,7 +981,8 @@ h1{font-size:14px;text-align:center;margin:0}p{margin:2px 0;text-align:center}ta
 <div class="cupom"><h1>${esc(empresa?.negocio_nome ?? '')}</h1>${empresa?.cnpj ? `<p>${esc(documentoBonito(empresa.cnpj))}</p>` : ''}
 <hr><p>DEVOLUÇÃO nº ${d.numero} · ${hora(d.criado_em)}</p><p>Venda nº ${d.venda_numero ?? '—'}${d.cliente ? ` · ${esc(d.cliente)}` : ''}</p>
 <table>${d.itens.map((i) => `<tr><td>${String(i.quantidade).replace('.', ',')}× ${esc(i.descricao)}</td><td class="v">${reais(i.valor)}</td></tr>`).join('')}
-<tr class="tot"><td>${esc(REEMBOLSOS[d.reembolso] ?? d.reembolso)}</td><td class="v">${reais(d.valor)}</td></tr></table>
+<tr class="tot"><td>Devolvido</td><td class="v">${reais(d.valor)}</td></tr>
+${(d.formas?.length ? d.formas : [{ forma: d.reembolso, valor: d.valor }]).map((f) => `<tr><td>${esc(REEMBOLSOS[f.forma] ?? f.forma)}</td><td class="v">${reais(f.valor)}</td></tr>`).join('')}</table>
 ${d.motivo ? `<p style="text-align:left;margin-top:6px">Motivo: ${esc(d.motivo)}</p>` : ''}${d.aprovado_por ? `<p style="text-align:left">Aprovado: ${esc(d.aprovado_por)}</p>` : ''}
 ${d.vale ? `<div class="vale">VALE-TROCA<b>${esc(d.vale)}</b>Saldo ${reais(d.vale_saldo)}${d.vale_validade ? `<br>Válido até ${dataBr(d.vale_validade)}` : ''}<br><small>Apresente na próxima compra.</small></div>` : ''}
 <hr><p>Não é documento fiscal.</p></div>

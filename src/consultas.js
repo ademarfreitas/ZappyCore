@@ -8,6 +8,7 @@ import { consulta } from './banco.js';
 import { analisa } from './analise.js';
 import { decifra } from './cifra.js';
 import { LIVRO_DO_CAIXA } from './caixa.js';
+import { ajustesDoPeriodo, ajustaResultado } from './cmv.js';
 
 const num = (v) => Number(v ?? 0);
 const cent = (v) => Math.round(Number(v ?? 0) * 100) / 100;
@@ -52,14 +53,21 @@ export async function resultado(casaId, de, ate, bolso = 'negocio') {
   );
 
   const por = Object.fromEntries(r.rows.map((x) => [x.tipo_dre, num(x.total)]));
-  const faturamento = por.receita ?? 0;
-  const custos = por.custo ?? 0;
+  // negócio: CMV no lugar da compra de mercadoria e devolução deduzindo a receita (cmv.js)
+  const aj = bolso === 'negocio'
+    ? ajustaResultado({ faturamento: por.receita ?? 0, custos: por.custo ?? 0 }, (await ajustesDoPeriodo([casaId], de, ate)).porCasa[casaId])
+    : { receitaBruta: por.receita ?? 0, receitaLiquida: por.receita ?? 0, devolucoes: 0, custos: por.custo ?? 0 };
+  const faturamento = aj.receitaLiquida;
+  const custos = aj.custos;
   const despesas = por.despesa ?? 0;
   const lucroBruto = faturamento - custos;
   const resultado = lucroBruto - despesas;
 
   return {
+    // faturamento = receita líquida (já sem as devoluções do período)
     faturamento,
+    receitaBruta: aj.receitaBruta,
+    devolucoes: aj.devolucoes,
     custos,
     despesas,
     lucroBruto,
@@ -85,6 +93,17 @@ export async function resultadoPorMes(casaId, ate, meses = 6, bolso = 'negocio')
   );
 
   const achado = Object.fromEntries(r.rows.map((x) => [x.competencia, num(x.total)]));
+  // negócio: os mesmos ajustes do resultado do mês (cmv.js), mês a mês
+  if (bolso === 'negocio') {
+    const [a0, m0] = ate.split('-').map(Number);
+    const ini = new Date(Date.UTC(a0, m0 - meses, 1)).toISOString().slice(0, 10);
+    const fim = new Date(Date.UTC(a0, m0, 0)).toISOString().slice(0, 10);
+    const aj = (await ajustesDoPeriodo([casaId], ini, fim)).porCasa[casaId];
+    for (const [k, x] of Object.entries(aj?.meses ?? {})) {
+      const delta = x.valeTroca + x.abatimentos - x.devolucoes + (aj.controlaEstoque ? x.compraMercadoria - x.cmv : 0);
+      achado[k] = cent((achado[k] ?? 0) + delta);
+    }
+  }
   const saida = [];
   const [a, m] = ate.split('-').map(Number);
   for (let i = meses - 1; i >= 0; i--) {
