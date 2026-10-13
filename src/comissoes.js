@@ -19,8 +19,10 @@ export function calcula({ pct, base = 'venda', recebido = 0, margemRecebida = 0 
 }
 
 /**
- * O mês de cada vendedor: vendido, recebido (das vendas dele, pela data da
- * baixa), margem proporcional ao recebido, comissão, meta e ranking.
+ * O mês de cada vendedor: vendido, recebido (das vendas dele, pela data de
+ * CADA pagamento, no livro movimento_baixa — 400 em setembro e 600 em outubro
+ * pagam comissão em setembro sobre 400 e em outubro sobre 600, não sobre 1000
+ * em outubro), margem proporcional ao recebido, comissão, meta e ranking.
  */
 export async function comissoesDoMes(casaId, mes) {
   const de = `${mes}-01`;
@@ -29,11 +31,11 @@ export async function comissoesDoMes(casaId, mes) {
     `SELECT f.id, f.nome, f.comissao_pct::float AS pct, f.comissao_base AS base, mv.valor::float AS meta, cl.valor::float AS lancada,
             COALESCE((SELECT SUM(v.total) FROM venda v WHERE v.vendedor_id = f.id AND v.status = 'confirmada' AND v.data BETWEEN $2 AND $3), 0)::float AS vendido,
             COALESCE((SELECT COUNT(*) FROM venda v WHERE v.vendedor_id = f.id AND v.status = 'confirmada' AND v.data BETWEEN $2 AND $3), 0)::int AS vendas,
-            COALESCE((SELECT SUM(m.valor_baixado) FROM movimento m JOIN venda v ON v.id = m.venda_id
-                       WHERE v.vendedor_id = f.id AND m.tipo = 'entrada' AND m.cancelado_em IS NULL AND m.baixado_em BETWEEN $2 AND $3), 0)::float AS recebido,
-            COALESCE((SELECT SUM(m.valor_baixado * CASE WHEN v.total > 0 THEN (v.total - v.custo_total) / v.total ELSE 0 END)
-                        FROM movimento m JOIN venda v ON v.id = m.venda_id
-                       WHERE v.vendedor_id = f.id AND m.tipo = 'entrada' AND m.cancelado_em IS NULL AND m.baixado_em BETWEEN $2 AND $3), 0)::float AS margem_recebida
+            COALESCE((SELECT SUM(b.valor) FROM movimento_baixa b JOIN movimento m ON m.id = b.movimento_id JOIN venda v ON v.id = m.venda_id
+                       WHERE v.vendedor_id = f.id AND m.tipo = 'entrada' AND m.cancelado_em IS NULL AND b.data BETWEEN $2 AND $3), 0)::float AS recebido,
+            COALESCE((SELECT SUM(b.valor * CASE WHEN v.total > 0 THEN (v.total - v.custo_total) / v.total ELSE 0 END)
+                        FROM movimento_baixa b JOIN movimento m ON m.id = b.movimento_id JOIN venda v ON v.id = m.venda_id
+                       WHERE v.vendedor_id = f.id AND m.tipo = 'entrada' AND m.cancelado_em IS NULL AND b.data BETWEEN $2 AND $3), 0)::float AS margem_recebida
        FROM funcionario f
        LEFT JOIN meta_vendedor mv ON mv.funcionario_id = f.id AND mv.mes = $4
        LEFT JOIN comissao_lancada cl ON cl.funcionario_id = f.id AND cl.mes = $4
