@@ -25,6 +25,8 @@ import { consulta, transacao } from '../banco.js';
 import { configPdv, contasPdv, aprovacao } from './config.js';
 import { estornaDaVenda, credita, configDoCashback } from '../crm/cashback.js';
 import { movimentaEstoque } from '../estoque.js';
+import { mexeNoDeposito } from '../deposito.js';
+import { devolveAosLotes } from '../lote.js';
 
 const cent = (v) => Math.round((Number(v) || 0) * 100) / 100;
 const qtd = (v) => Math.round((Number(v) || 0) * 1000) / 1000;
@@ -166,7 +168,14 @@ export async function devolve(casaId, p, ctx) {
       // o produto volta para a prateleira pelo custo médio vigente (serviço não tem estoque)
       if (l.produto_id) {
         const t = (await c.query(`SELECT tipo FROM produto WHERE id = $1 AND casa_id = $2`, [l.produto_id, casaId])).rows[0]?.tipo;
-        if (t === 'produto') await movimentaEstoque(c, casaId, l.produto_id, { tipo: 'entrada', quantidade: l.q, motivo: `devolução nº ${numero}`, vendaId: venda.id });
+        if (t === 'produto') {
+          // volta para o depósito de onde saiu, e para os lotes que a venda consumiu
+          const saiu = (await c.query(`SELECT deposito_id FROM estoque_movimento WHERE casa_id = $1 AND venda_id = $2 AND produto_id = $3 AND tipo = 'saida' LIMIT 1`, [casaId, venda.id, l.produto_id])).rows[0];
+          const deposito = saiu?.deposito_id ?? null;
+          const mov = await movimentaEstoque(c, casaId, l.produto_id, { tipo: 'entrada', quantidade: l.q, motivo: `devolução nº ${numero}`, vendaId: venda.id, depositoId: deposito });
+          await mexeNoDeposito(c, casaId, l.produto_id, deposito, l.q);
+          await devolveAosLotes(c, { casaId, produtoId: l.produto_id, vendaId: venda.id, quantidade: l.q, movimentoId: mov.id });
+        }
       }
     }
 

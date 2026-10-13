@@ -192,7 +192,7 @@ export async function vendePdv(casaId, p, ctx) {
         const ja = (await c.query('SELECT id, numero, total::float AS total FROM venda WHERE casa_id = $1 AND pdv_envio = $2', [casaId, envio])).rows[0];
         if (ja) return { ok: true, repetida: true, vendaId: ja.id, numero: ja.numero, total: ja.total, troco: v.troco };
       }
-      const sessao = (await c.query('SELECT id FROM caixa_sessao WHERE id = $1 AND casa_id = $2 AND fechado_em IS NULL', [ctx.sessaoId, casaId])).rows[0];
+      const sessao = (await c.query('SELECT id, deposito_id FROM caixa_sessao WHERE id = $1 AND casa_id = $2 AND fechado_em IS NULL', [ctx.sessaoId, casaId])).rows[0];
       if (!sessao) return { erro: 'O caixa está fechado. Abra o caixa para vender.' };
 
       // cliente: o escolhido na lista, ou um nome novo (cadastrado na hora)
@@ -257,7 +257,8 @@ export async function vendePdv(casaId, p, ctx) {
         // o custo do item é o custo médio NO MOMENTO da venda (o da baixa, com a linha travada): é o CMV
         let custo = prod ? Number(prod.custo) || 0 : 0;
         if (prod?.tipo === 'produto') {
-          const e = await baixaNaVenda(c, casaId, { produto: prod.nome, quantidade: it.quantidade, vendaId: venda.id });
+          // pelo id (não pelo nome) e do depósito do caixa
+          const e = await baixaNaVenda(c, casaId, { produtoId: prod.id, quantidade: it.quantidade, vendaId: venda.id, depositoId: sessao.deposito_id ?? null, hoje: ctx.hoje });
           if (e && !e.servico) custo = Number(e.produto.custo) || 0;
           if (e && (e.baixo || e.negativo)) avisos.push({ produto: prod.nome, restante: e.restante });
         }
@@ -306,7 +307,7 @@ export async function vendePdv(casaId, p, ctx) {
           `INSERT INTO venda_pagamento (casa_id, venda_id, forma, valor, recebido, troco, parcelas, bandeira, autorizacao, taxa, liquida_em, vale_id, cobranca_id)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
           [casaId, venda.id, x.forma, x.valor, x.forma === 'dinheiro' ? (x.recebido ?? x.valor) : null, x.troco, x.parcelas, x.bandeira, x.autorizacao, taxa, liquidaEm, x.valeId ?? null, x.cobranca ?? null]);
-        if (x.cobranca) await c.query('UPDATE pdv_cobranca SET venda_id = $3, atualizado_em = now() WHERE id = $1 AND casa_id = $2 AND venda_id IS NULL', [x.cobranca, casaId, venda.id]);
+        if (x.cobranca) await c.query('UPDATE pdv_cobranca SET venda_id = $3, usada_em = now(), atualizado_em = now() WHERE id = $1 AND casa_id = $2 AND venda_id IS NULL AND usada_em IS NULL', [x.cobranca, casaId, venda.id]);
       }
       // veio de um orçamento: ele fica aprovado, ligado a esta venda
       if (v.propostaId) {

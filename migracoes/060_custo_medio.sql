@@ -80,3 +80,25 @@ UPDATE devolucao_item d
  WHERE vi.id = d.venda_item_id AND d.custo_unitario = 0 AND vi.custo_unitario > 0;
 
 CREATE INDEX IF NOT EXISTS estoque_produto_kardex ON estoque_movimento (produto_id, criado_em, id);
+
+-- A linha do kardex gravada sem custo (saída, ajuste, transferência entre
+-- depósitos, devolução ao fornecedor) sai e entra pelo custo médio VIGENTE:
+-- o gatilho põe o custo do produto nas três colunas. A entrada com custo
+-- (custo.js → aplicaEntradaDeCusto) grava as três ela mesma.
+CREATE OR REPLACE FUNCTION estoque_movimento_custo() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+  atual numeric(14,4);
+BEGIN
+  IF NEW.custo_unitario IS NULL OR NEW.custo_anterior IS NULL OR NEW.custo_medio IS NULL THEN
+    SELECT custo INTO atual FROM produto WHERE id = NEW.produto_id;
+    NEW.custo_unitario := COALESCE(NEW.custo_unitario, atual);
+    NEW.custo_anterior := COALESCE(NEW.custo_anterior, atual);
+    NEW.custo_medio := COALESCE(NEW.custo_medio, atual);
+  END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS estoque_movimento_custo ON estoque_movimento;
+CREATE TRIGGER estoque_movimento_custo BEFORE INSERT ON estoque_movimento
+  FOR EACH ROW EXECUTE FUNCTION estoque_movimento_custo();

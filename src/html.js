@@ -794,6 +794,9 @@ const CRIAR = [
   ['/produtos?novo=1', 'Novo produto', null, 'produtos.editar', 'produtos'],
   ['/produtos/grades', 'Produto com grade', 'Tamanho e cor, cada um com o seu estoque', 'produtos.editar', 'produtos', 'estoque'],
   ['/estoque/lojas', 'Transferir entre lojas', 'O estoque de cada filial e o que mandar', 'estoque.movimentar', 'estoque', 'multiempresa'],
+  ['/estoque/lotes', 'Entrada com lote e validade', 'E o que vence nos próximos 30 dias', 'estoque.movimentar', 'estoque', 'estoque'],
+  ['/estoque/depositos', 'Depósitos', 'Loja, fundos, galpão: o estoque de cada um', 'estoque.movimentar', 'estoque', 'estoque'],
+  ['/compras/devolucao', 'Devolução ao fornecedor', 'Sai do estoque e vira crédito ou a receber', 'estoque.movimentar', 'estoque', 'estoque'],
   ['/fiscal', 'Emitir nota fiscal', 'Da venda, em poucos cliques', 'fiscal.emitir', 'fiscal', 'fiscal'],
 ];
 

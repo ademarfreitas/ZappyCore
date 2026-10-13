@@ -403,12 +403,12 @@ export async function relInadimplentes(casaId, hoje) {
 
 export async function relEstoque(casaId, hoje) {
   const r = await consulta(
-    `SELECT p.nome, p.estoque, p.estoque_minimo, p.custo, p.preco,
+    `SELECT p.nome, p.estoque, p.estoque_minimo, p.custo, p.preco, p.grade_id, g.nome AS grade,
             COALESCE((SELECT -SUM(e.quantidade) FROM estoque_movimento e
                        WHERE e.produto_id = p.id AND e.tipo = 'saida'
                          AND e.criado_em >= ($2::date - 30)), 0) AS saiu30,
             (SELECT max(e.criado_em)::date::text FROM estoque_movimento e WHERE e.produto_id = p.id) AS mexido
-       FROM produto p
+       FROM produto p LEFT JOIN produto_grade g ON g.id = p.grade_id
       WHERE p.casa_id = $1 AND p.ativo AND p.tipo = 'produto'
       ORDER BY p.nome`,
     [casaId, hoje]);
@@ -427,12 +427,22 @@ export async function relEstoque(casaId, hoje) {
       diasDeEstoque: saiu30 > 0 && estoque > 0 ? Math.floor(estoque / (saiu30 / 30)) : null,
       mexido: x.mexido,
       situacao,
+      gradeId: x.grade_id ?? null,
+      grade: x.grade ?? null,
     };
   });
   const ordem = { negativo: 0, zerado: 1, baixo: 2, ok: 3 };
   linhas.sort((a, b) => ordem[a.situacao] - ordem[b.situacao] || a.nome.localeCompare(b.nome, 'pt-BR'));
+  // produto com grade: a soma do modelo (e a tela abre por variação)
+  const grades = new Map();
+  for (const l of linhas.filter((x) => x.gradeId)) {
+    const g = grades.get(l.gradeId) ?? grades.set(l.gradeId, { id: l.gradeId, nome: l.grade, variacoes: 0, estoque: 0, valorEmEstoque: 0, saiu30: 0, repor: 0 }).get(l.gradeId);
+    g.variacoes++; g.estoque = Math.round((g.estoque + l.estoque) * 1000) / 1000; g.valorEmEstoque = cent(g.valorEmEstoque + l.valorEmEstoque);
+    g.saiu30 = Math.round((g.saiu30 + l.saiu30) * 1000) / 1000; if (l.situacao !== 'ok') g.repor++;
+  }
   return {
     linhas,
+    grades: [...grades.values()],
     total: {
       produtos: linhas.length,
       valor: cent(linhas.reduce((s, l) => s + l.valorEmEstoque, 0)),

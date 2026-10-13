@@ -331,7 +331,7 @@ export async function aprovaProposta(casaId, id, hoje, { nome = null, ip = null,
         // o custo do item é o custo médio no momento da aprovação (o da baixa do estoque): é o CMV
         let custo = i.produto_id ? n(i.produto_custo) : 0;
         if (i.produto_id && i.produto_tipo === 'produto') {
-          const e = await baixaNaVenda(c, casaId, { produto: i.produto_nome, quantidade: n(i.quantidade), vendaId: venda.id });
+          const e = await baixaNaVenda(c, casaId, { produtoId: i.produto_id, quantidade: n(i.quantidade), vendaId: venda.id });
           if (e && !e.servico) custo = n(e.produto.custo);
         }
         custoTotal += custo * n(i.quantidade);
