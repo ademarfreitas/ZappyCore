@@ -124,14 +124,15 @@ export async function recebeNoCaixa(casaId, sessaoId, { clienteId, valor, forma,
            VALUES ($1, 'saida', $2, $3, $4, 'pendente', 'negocio', 'taxas_cartao', $5, 0, true)`, [casaId, p.taxa, hoje, p.dia, contas.maquininha]);
       }
     }
-    await c.query('INSERT INTO caixa_operacao (casa_id, sessao_id, tipo, valor, motivo, pessoa_id, forma, referencia) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
-      [casaId, sessaoId, 'recebimento', v, `Caderneta de ${cli.nome}`, pessoaId, forma, cli.id]);
+    const cxOp = (await c.query('INSERT INTO caixa_operacao (casa_id, sessao_id, tipo, valor, motivo, pessoa_id, forma, referencia) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id',
+      [casaId, sessaoId, 'recebimento', v, `Caderneta de ${cli.nome}`, pessoaId, forma, cli.id])).rows[0].id;
     await marcaOperacao(c, casaId, opId);
-    return { ok: true, cliente: cli.nome, recebido: v, quitadas, aindaDeve: cent(deve - v), antes };
+    return { ok: true, cliente: cli.nome, recebido: v, quitadas, aindaDeve: cent(deve - v), antes, cxOp };
   });
   if (r.ok) {
+    // caixaOperacao: o desfazer tira o recebimento do caixa também (operacoes.js)
     await gravaOperacao({ id: opId, casaId, pessoaId, origem: 'web', acao: 'recebimento',
-      interpretacao: { valor: v, pdv: true, forma }, efeitos: { antes: r.antes } });
+      interpretacao: { valor: v, pdv: true, forma }, efeitos: { antes: r.antes, caixaOperacao: r.cxOp } });
   }
   return r;
 }

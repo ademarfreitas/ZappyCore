@@ -336,6 +336,23 @@ try {
     const v3 = await registraVenda(casa, interpreta('vendi 30', HOJE), HOJE);
     confere('venda nº 2 desfeita: a próxima é a nº 3, não outra nº 2', v2.numero === 2 && d.ok && v3.numero === 3, J({ v2: v2.numero, d: d.motivo, v3: v3.numero }));
   }
+
+  console.log('\ndesfazer recebimento da caderneta feito no caixa');
+  {
+    const { desfazOperacao } = await import('../src/operacoes.js');
+    const { abreCaixa, recebeNoCaixa, resumoDoCaixa } = await import('../src/pdv/caixa.js');
+    const casa = await novaCasa('Controles Desfaz Caixa', { plano: 'pdv' });
+    await registraVenda(casa, interpreta('vendi 50 fiado pra Maria', HOJE), HOJE);
+    const maria = (await umaLinha(`SELECT id FROM cliente WHERE casa_id = $1 AND nome = 'Maria'`, [casa])).id;
+    const cx = await abreCaixa(casa, { operador: 'Ana', fundo: 100 });
+    const r = await recebeNoCaixa(casa, cx.id, { clienteId: maria, valor: 50, forma: 'dinheiro', hoje: HOJE });
+    const antes = (await resumoDoCaixa(casa, cx.id)).esperado.dinheiro;
+    const op = (await umaLinha(`SELECT id FROM operacao WHERE casa_id = $1 AND acao = 'recebimento' ORDER BY criada_em DESC LIMIT 1`, [casa])).id;
+    const d = await desfazOperacao(casa, op);
+    const depois = (await resumoDoCaixa(casa, cx.id)).esperado.dinheiro;
+    const deve = (await umaLinha(`SELECT sum(valor - valor_baixado)::float AS d FROM movimento WHERE casa_id = $1 AND situacao = 'pendente'`, [casa])).d;
+    confere('recebeu 50: esperado 150; desfeito: volta a 100 e a Maria deve 50 de novo', r.ok && antes === 150 && d.ok && depois === 100 && deve === 50, J({ r: r.erro, antes, d: d.motivo, depois, deve }));
+  }
 } catch (e) {
   falhou++;
   console.log('  FALHOU a suíte quebrou', e.stack ?? e.message);
