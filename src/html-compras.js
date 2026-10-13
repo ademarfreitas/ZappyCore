@@ -179,3 +179,43 @@ export function paginaNotaFeita({ dono, plano, nonce, r }) {
 </main>`;
   return moldura('Nota lançada', corpo, nonce);
 }
+
+/**
+ * Devolução ao fornecedor (/compras/devolucao): o formulário e as últimas.
+ * `dados` = devolucoesDaCasa; `produtos` = [{ nome }] para a lista.
+ */
+export function paginaDevolucao({ dono, plano, nonce, form, dados, produtos = [], depositos = [], podeReceber = true, valores = {}, erros = [], aviso = null }) {
+  const v = (k, padrao = '') => (Object.hasOwn(valores, k) ? valores[k] : padrao);
+  const linhas = [0, 1, 2, 3, 4].map((k) => `<tr><td><input name="produto" list="dv-prods" value="${esc([].concat(valores.produto ?? [])[k] ?? '')}" placeholder="${k ? '' : 'digite e escolha o produto'}" aria-label="Produto ${k + 1}" style="width:100%"></td>
+    <td><input name="quantidade" inputmode="decimal" value="${esc([].concat(valores.quantidade ?? [])[k] ?? '')}" style="width:80px" aria-label="Quantidade ${k + 1}"></td>
+    <td><input name="lote" value="${esc([].concat(valores.lote ?? [])[k] ?? '')}" style="width:110px" placeholder="(se tiver)" aria-label="Lote ${k + 1}"></td></tr>`).join('');
+  const corpo = `${topo(dono, 'estoque', '', plano)}<style>${ESTILO}.dv td{padding:4px 6px}.dv input,.dv select{font:inherit;font-size:13.5px;padding:7px 9px;border:1px solid var(--borda);border-radius:8px}</style>
+<main class="env">
+  <a class="volta" href="/estoque">← Estoque</a>
+  <div class="secao" style="margin-top:4px"><div><h1>Devolução ao fornecedor</h1>
+    <div class="dica">A mercadoria sai do estoque pelo custo em que entrou, e o valor vira crédito para a próxima compra ou uma conta a receber do fornecedor.</div></div></div>
+  ${erros.length ? `<div class="cx-erro">${erros.map(esc).join('<br>')}</div>` : ''}${aviso ? `<div class="cx-ok">${esc(aviso)}</div>` : ''}
+  <form method="post" action="/compras/devolucao" class="cx dv">
+    <input type="hidden" name="form" value="${esc(form)}">
+    <datalist id="dv-prods">${produtos.map((p) => `<option value="${esc(p.nome)}">`).join('')}</datalist>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:13.5px">
+      <label>Fornecedor <select name="fornecedor"><option value="">escolha</option>${dados.fornecedores.map((f) => `<option value="${esc(f.id)}"${v('fornecedor') === f.id ? ' selected' : ''}>${esc(f.nome)}</option>`).join('')}</select></label>
+      <label>Da nota (opcional) <select name="nota"><option value="">sem nota</option>${dados.notas.map((n) => `<option value="${esc(n.id)}"${v('nota') === n.id ? ' selected' : ''}>NF-e nº ${esc(n.numero ?? '?')} · ${esc(n.fornecedor ?? '')} · ${dataBr(n.emissao)}</option>`).join('')}</select></label>
+      ${depositos.length ? `<label>Sai do depósito <select name="deposito">${depositos.map((d) => `<option value="${esc(d.id ?? '')}"${v('deposito') === (d.id ?? '') ? ' selected' : ''}>${esc(d.nome)}</option>`).join('')}</select></label>` : ''}
+    </div>
+    <table style="margin-top:10px;width:100%"><thead><tr><th style="text-align:left">Produto</th><th style="text-align:left">Quantidade</th><th style="text-align:left">Lote</th></tr></thead><tbody>${linhas}</tbody></table>
+    <div style="display:flex;flex-direction:column;gap:6px;margin-top:10px;font-size:14px">
+      <label><input type="radio" name="destino" value="credito"${v('destino', 'credito') === 'credito' ? ' checked' : ''}> Crédito com o fornecedor (abate da próxima nota dele)</label>
+      ${podeReceber ? `<label><input type="radio" name="destino" value="receber"${v('destino') === 'receber' ? ' checked' : ''}> O fornecedor me devolve o dinheiro: conta a receber em <input type="date" name="vencimento" value="${esc(v('vencimento'))}" style="font:inherit;padding:4px 6px;border:1px solid var(--borda);border-radius:6px"></label>` : ''}
+    </div>
+    <label style="display:block;margin-top:10px;font-size:13.5px">Motivo <input name="motivo" value="${esc(v('motivo'))}" maxlength="300" placeholder="com defeito, vencido, veio errado…" style="width:100%"></label>
+    <div style="margin-top:12px"><button class="bt" type="submit">Devolver</button></div>
+  </form>
+  ${dados.creditos.length ? `<section class="cx tab" style="margin-top:16px"><h2 style="margin:0 0 8px">Crédito com fornecedores</h2><table class="rel"><tbody>
+    ${dados.creditos.map((c) => `<tr><td data-r="Fornecedor">${esc(c.nome)}</td><td data-r="Crédito" class="d">${reais(c.saldo)}</td></tr>`).join('')}</tbody></table></section>` : ''}
+  ${dados.devolucoes.length ? `<section class="cx tab" style="margin-top:16px"><h2 style="margin:0 0 8px">Últimas devoluções</h2><table class="rel"><thead><tr><th>Nº</th><th>Fornecedor</th><th>Itens</th><th class="d">Valor</th><th>Vira</th></tr></thead><tbody>
+    ${dados.devolucoes.map((d) => `<tr><td data-r="Nº">${d.numero}</td><td data-r="Fornecedor">${esc(d.fornecedor)}${d.nota ? ` · NF-e nº ${esc(d.nota)}` : ''}</td><td data-r="Itens">${esc(d.itens ?? '')}</td><td data-r="Valor" class="d">${reais(d.valor)}</td>
+      <td data-r="Vira">${d.destino === 'credito' ? 'crédito' : `a receber ${dataBr(d.vencimento)}`}</td></tr>`).join('')}</tbody></table></section>` : ''}
+</main>`;
+  return moldura('Devolução ao fornecedor', corpo, nonce);
+}

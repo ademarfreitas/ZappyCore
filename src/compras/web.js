@@ -3,6 +3,8 @@
  * POST /estoque/nota  acao=ler           lê, guarda o XML no servidor e mostra a conferência
  * POST /estoque/nota  acao=conferir      a mesma conferência com outro pedido de compra
  * POST /estoque/nota  acao=importar      dá entrada (estoque, custo, código de barras, fornecedor, contas, pedido)
+ * GET  /compras/devolucao               devolução ao fornecedor: o formulário, as últimas e o crédito
+ * POST /compras/devolucao               devolve (sai do estoque; vira crédito ou conta a receber)
  *
  * Plano: o recurso "estoque". Permissão: "estoque.movimentar"; as contas a
  * pagar só com "financeiro.lancar"; corrigir o custo e somar frete pago à
@@ -20,7 +22,10 @@ import { leNotaXml } from './nota-xml.js';
 import { previaDaNota, validaEscolhas, importaNota, notasImportadas } from './entrada.js';
 import { chaveDoProduto } from '../estoque.js';
 import { depositosDaCasa } from '../deposito.js';
-import { paginaNotaEnviar, paginaNotaConferir, paginaNotaFeita } from '../html-compras.js';
+import { validaDevolucao, criaDevolucao, devolucoesDaCasa, idsDosProdutos } from './devolucao.js';
+import { paginaNotaEnviar, paginaNotaConferir, paginaNotaFeita, paginaDevolucao } from '../html-compras.js';
+
+const reaisTxt = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const sha256 = (t) => createHash('sha256').update(t, 'utf8').digest('hex');
@@ -62,8 +67,47 @@ export function rotasDeCompras(d) {
       podeCusto, depositos: depositos.length > 1 ? depositos : [], erros, valores }));
   }
 
+  async function devolucao(req, res, dono, url) {
+    const podeReceber = dono.acesso.pode('financeiro.lancar');
+    let valores = {}, erros = [], aviso = url.searchParams.get('ok');
+    if (req.method === 'POST') {
+      let f;
+      try { f = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
+      if (f.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+      valores = { ...Object.fromEntries(f), produto: f.getAll('produto'), quantidade: f.getAll('quantidade'), lote: f.getAll('lote') };
+      // o nome escolhido na lista vira o id; o que não casar dá erro na linha
+      const nomes = f.getAll('produto');
+      const ids = await idsDosProdutos(dono.casaId, nomes);
+      // conta a receber é lançamento no financeiro: sem a permissão, só crédito
+      const destino = f.get('destino') === 'receber' && !podeReceber ? null : f.get('destino');
+      const v = validaDevolucao({ fornecedor: f.get('fornecedor'), nota: f.get('nota'), destino, vencimento: f.get('vencimento'), motivo: f.get('motivo'), deposito: f.get('deposito'),
+        produto: nomes.map((n, k) => (String(n).trim() ? ids[k] ?? 'nao-achei' : '')), quantidade: f.getAll('quantidade'), lote: f.getAll('lote') });
+      if (!v.ok) erros = v.erros;
+      else {
+        const r = await criaDevolucao(dono.casaId, v, { pessoaId: dono.pessoaId ?? null, hoje: hojeISO() });
+        if (r.erro) erros = [r.erro];
+        else {
+          const txt = `Devolução nº ${r.numero} a ${r.fornecedor}: ${reaisTxt(r.valor)} ${r.destino === 'credito' ? 'de crédito para a próxima compra' : 'a receber do fornecedor'}.`;
+          res.writeHead(303, { location: `/compras/devolucao?ok=${encodeURIComponent(txt)}`, 'cache-control': 'no-store' }).end();
+          return;
+        }
+      }
+    }
+    const [dados, produtos, depositos] = await Promise.all([devolucoesDaCasa(dono.casaId),
+      consulta(`SELECT nome FROM produto WHERE casa_id = $1 AND ativo AND tipo = 'produto' ORDER BY nome LIMIT 3000`, [dono.casaId]), depositosDaCasa(dono.casaId)]);
+    const ativos = depositos.filter((x) => x.ativo);
+    pagina(res, (n) => paginaDevolucao({ dono, plano: dono.plano, nonce: n, form: tokenDoForm(req), dados, produtos: produtos.rows, depositos: ativos.length > 1 ? ativos : [], podeReceber, valores, erros, aviso }));
+  }
+
   return async function trata(req, res, url) {
-    if (url.pathname.replace(/\/+$/, '') !== '/estoque/nota') return false;
+    const caminho = url.pathname.replace(/\/+$/, '');
+    if (caminho === '/compras/devolucao') {
+      if (!['GET', 'POST'].includes(req.method)) { res.writeHead(405).end(); return true; }
+      const dono = await donoOuEntrar(req, res);
+      if (dono) await devolucao(req, res, dono, url);
+      return true;
+    }
+    if (caminho !== '/estoque/nota') return false;
     if (!['GET', 'POST'].includes(req.method)) { res.writeHead(405).end(); return true; }
     const dono = await donoOuEntrar(req, res);
     if (!dono) return true;

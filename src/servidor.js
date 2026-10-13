@@ -2477,7 +2477,7 @@ function recursoDaRota(c) {
   if (c === '/equipe' || c.startsWith('/equipe/')) return 'equipe';
   if (c === '/pdv' || c.startsWith('/pdv/')) return 'pdv';
   if (c === '/crm' || c.startsWith('/crm/')) return 'crm';
-  if (c === '/estoque/nota') return 'estoque';
+  if (c === '/estoque/nota' || c === '/compras/devolucao' || c === '/estoque/depositos' || c === '/estoque/lotes') return 'estoque';
   if (c === '/produtos/grades' || c.startsWith('/produtos/grades/')) return 'estoque';
   if (c === '/estoque/lojas' || c === '/estoque/transferencias' || c.startsWith('/estoque/transferencias/')) return 'multiempresa';
   if (c === '/contador' || c.startsWith('/contador/')) return 'contador';
