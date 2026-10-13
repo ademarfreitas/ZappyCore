@@ -389,3 +389,60 @@ export function paginaTransferencia({ dono, plano, t, nonce }) {
     <div><button class="bt3" type="button" data-imprimir>Imprimir a guia</button></div>`,
   { voltar: ['/estoque/lojas', 'Estoque nas lojas'], nonce, script: `document.querySelector('[data-imprimir]').addEventListener('click',function(){window.print();});` });
 }
+
+// ---------------------------------------------------------------- depósitos da empresa
+/** `e` = estoquePorDeposito (deposito.js). */
+export function paginaDepositos({ dono, plano, e, form, podeMover, aviso = null, erro = null }) {
+  const extras = e.depositos.filter((d) => !d.principal);
+  const ativos = e.depositos.filter((d) => d.ativo);
+  const opcoes = ativos.map((d) => `<option value="${esc(d.id ?? '')}">${esc(d.nome)}</option>`).join('');
+  const comSaldo = e.linhas.filter((l) => Object.values(l.em).some((x) => x !== 0));
+  return pagina(dono, plano, 'estoque', 'Depósitos', `${avisoBox(aviso, erro)}
+    ${podeMover ? `<form class="cx linha-form" method="post" action="/estoque/depositos">${hid(form)}<input type="hidden" name="acao" value="criar">
+      <label>Novo depósito<input name="nome" placeholder="Depósito dos fundos" maxlength="60" required></label>
+      ${extras.length ? '' : `<label>Nome do principal (onde está o estoque hoje)<input name="principal" value="Loja" maxlength="60"></label>`}
+      <button class="bt3 forte" type="submit">Criar</button></form>` : ''}
+    ${extras.length ? `${podeMover ? `<form class="cx linha-form" method="post" action="/estoque/depositos">${hid(form)}<input type="hidden" name="acao" value="transferir">
+      <label>Produto<select name="produto">${e.linhas.map((l) => `<option value="${esc(l.id)}">${esc(l.nome)}</option>`).join('')}</select></label>
+      <label>De<select name="de">${opcoes}</select></label><label>Para<select name="para">${opcoes}</select></label>
+      <label>Quantidade<input name="quantidade" inputmode="decimal" size="6" required></label>
+      <button class="bt3 forte" type="submit">Transferir</button><span class="dica">Entre depósitos da mesma empresa a mercadoria chega na hora (o lote vai junto).</span></form>` : ''}
+    <div class="cx tab"><table class="rel"><thead><tr><th>Produto</th>${e.depositos.map((d) => `<th class="d">${esc(d.nome)}${d.ativo ? '' : ' (desativado)'}</th>`).join('')}<th class="d">Total</th></tr></thead><tbody>
+      ${comSaldo.map((l) => `<tr><td data-r="Produto">${esc(l.nome)}</td>${e.depositos.map((d) => `<td data-r="${esc(d.nome)}" class="d${(l.em[d.chave] ?? 0) < 0 ? ' neg' : ''}">${qtd(l.em[d.chave] ?? 0)}</td>`).join('')}<td data-r="Total" class="d"><b>${qtd(l.estoque)}</b></td></tr>`).join('') || `<tr><td colspan="${e.depositos.length + 2}">Nenhum produto com estoque.</td></tr>`}
+    </tbody></table></div>
+    ${podeMover ? `<div class="cx"><h2 style="margin:0 0 8px">Desativar um depósito</h2><div class="dica" style="margin-bottom:8px">Só depósito vazio, sem caixa aberto vendendo dele.</div>
+      ${extras.filter((d) => d.ativo).map((d) => `<form method="post" action="/estoque/depositos" style="display:inline-block;margin:0 6px 6px 0">${hid(form)}<input type="hidden" name="acao" value="desativar"><input type="hidden" name="id" value="${esc(d.id)}"><button class="bt3" type="submit">Desativar ${esc(d.nome)}</button></form>`).join('')}</div>` : ''}`
+    : '<div class="cx">Tudo está num lugar só. Crie um depósito quando guardar mercadoria fora da loja (os fundos, um galpão): o caixa do PDV escolhe de qual depósito vende.</div>'}`,
+  { voltar: ['/estoque', 'Estoque'], sub: 'O estoque de cada produto em cada lugar. O total da empresa é a soma.' });
+}
+
+// ---------------------------------------------------------------- lote e validade
+/** `a` = alertasDeValidade, `l` = lotesDaCasa (lote.js). */
+export function paginaLotes({ dono, plano, a, l, depositos = [], form, podeMover, podeCusto, aviso = null, erro = null }) {
+  const dia = (iso) => (iso ? iso.split('-').reverse().join('/') : '—');
+  const linhaAlerta = (x) => `<tr><td data-r="Produto">${esc(x.produto)}</td><td data-r="Lote">${esc(x.lote)}</td><td data-r="Depósito">${esc(x.deposito)}</td>
+    <td data-r="Validade" class="${x.dias < 0 ? 'neg' : ''}">${dia(x.validade)} <span class="dica">(${x.dias < 0 ? `venceu há ${-x.dias} dia${x.dias === -1 ? '' : 's'}` : x.dias === 0 ? 'vence hoje' : `faltam ${x.dias} dia${x.dias === 1 ? '' : 's'}`})</span></td>
+    <td data-r="Saldo" class="d">${qtd(x.quantidade)}</td><td data-r="Valor" class="d">${reais(x.valor)}</td></tr>`;
+  const tabela = (titulo, lista, vazio) => `<div class="cx tab"><h2 style="margin:0 0 8px">${titulo}</h2><table class="rel"><thead><tr><th>Produto</th><th>Lote</th><th>Depósito</th><th>Validade</th><th class="d">Saldo</th><th class="d">Valor (custo)</th></tr></thead><tbody>
+    ${lista.map(linhaAlerta).join('') || `<tr><td colspan="6">${vazio}</td></tr>`}</tbody></table></div>`;
+  const controlam = l.produtos.filter((p) => p.controla_lote);
+  return pagina(dono, plano, 'estoque', 'Lote e validade', `${avisoBox(aviso, erro)}
+    <div class="kpis"><div class="kpi"><small>Vencidos com saldo</small><b class="${a.total.vencidos ? 'neg' : ''}">${a.total.vencidos}</b><span class="dica">${reais(a.total.valorVencido)} parados</span></div>
+      <div class="kpi"><small>Vencem em 30 dias</small><b>${a.total.vencendo}</b><span class="dica">${reais(a.total.valorVencendo)} até ${dia(a.ate)}</span></div>
+      <div class="kpi"><small>Produtos com lote</small><b>${controlam.length}</b><span class="dica">a venda tira o que vence primeiro</span></div></div>
+    ${tabela('Vencidos com saldo', a.vencidos, 'Nenhum lote vencido com saldo.')}
+    ${tabela('Vencem nos próximos 30 dias', a.vencendo, 'Nada vence nos próximos 30 dias.')}
+    ${podeMover ? `<form class="cx linha-form" method="post" action="/estoque/lotes">${hid(form)}<input type="hidden" name="acao" value="entrada">
+      <h2 style="margin:0 0 6px;width:100%">Entrada com lote</h2>
+      <label>Produto<select name="produto">${l.produtos.map((p) => `<option value="${esc(p.id)}">${esc(p.nome)}</option>`).join('')}</select></label>
+      <label>Quantidade<input name="quantidade" inputmode="decimal" size="6" required></label><label>Lote<input name="lote" maxlength="40" required size="10"></label>
+      <label>Validade<input name="validade" placeholder="dd/mm/aaaa" size="10"></label>${podeCusto ? '<label>Custo (un.)<input name="custo" inputmode="decimal" size="7"></label>' : ''}
+      ${depositos.length ? `<label>Depósito<select name="deposito">${depositos.map((d) => `<option value="${esc(d.id ?? '')}">${esc(d.nome)}</option>`).join('')}</select></label>` : ''}
+      <button class="bt3 forte" type="submit">Dar entrada</button></form>` : ''}
+    <div class="cx tab"><h2 style="margin:0 0 8px">Lotes com saldo</h2><table class="rel"><thead><tr><th>Produto</th><th>Lote</th><th>Depósito</th><th>Validade</th><th class="d">Saldo</th><th class="d">Entrou</th></tr></thead><tbody>
+      ${l.lotes.map((x) => `<tr><td data-r="Produto">${esc(x.produto)}</td><td data-r="Lote">${esc(x.lote)}</td><td data-r="Depósito">${esc(x.deposito)}</td><td data-r="Validade">${dia(x.validade)}</td><td data-r="Saldo" class="d">${qtd(x.quantidade)}</td><td data-r="Entrou" class="d">${qtd(x.entrou)}</td></tr>`).join('') || '<tr><td colspan="6">Nenhum lote ainda. A entrada pela nota do fornecedor traz o lote quando a nota informa.</td></tr>'}
+    </tbody></table></div>
+    ${podeMover && controlam.length ? `<div class="cx"><h2 style="margin:0 0 8px">Controla lote</h2><div class="dica" style="margin-bottom:8px">Desligar faz a venda parar de tirar dos lotes deste produto.</div>
+      ${controlam.map((p) => `<form method="post" action="/estoque/lotes" style="display:inline-block;margin:0 6px 6px 0">${hid(form)}<input type="hidden" name="acao" value="desligar"><input type="hidden" name="produto" value="${esc(p.id)}"><button class="bt3" type="submit">${esc(p.nome)}: desligar</button></form>`).join('')}</div>` : ''}`,
+  { voltar: ['/estoque', 'Estoque'], sub: 'A entrada registra o lote e a validade; a venda tira o que vence primeiro. Vencido com saldo: descarte ou devolva ao fornecedor.' });
+}

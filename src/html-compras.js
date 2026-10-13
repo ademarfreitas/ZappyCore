@@ -175,7 +175,7 @@ export function paginaNotaFeita({ dono, plano, nonce, r }) {
     ${r.resumo.map((x) => `<tr><td data-r="Produto">${esc(x.nome)}</td><td data-r="Entrou" class="d">${q(x.quantidade)}</td><td data-r="Na nota" class="d">${q(x.nota ?? x.quantidade)}</td><td data-r="Custo" class="d">${x.custo !== null ? reais(x.custo) : '—'}</td>
       <td data-r="Lote">${(x.lotes ?? []).map((l) => `${esc(l.lote)}${l.validade ? ` (vence ${dataBr(l.validade)})` : ''}`).join(', ') || '—'}</td></tr>`).join('')}</tbody></table></div>
   ${r.rateado ? `<div class="dica" style="margin-top:8px">${reais(r.rateado)} de frete/seguro/despesas repartidos no custo dos itens.</div>` : ''}`}
-  <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap"><a class="bt" href="/estoque/nota">Outra nota</a><a class="bt2" href="/estoque">Ver o estoque</a><a class="bt2" href="/empresa/codigos">Códigos de barras</a>${r.contas ? '<a class="bt2" href="/financeiro/pagar">Contas a pagar</a>' : ''}</div>
+  <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap"><a class="bt" href="/estoque/nota">Outra nota</a><a class="bt2" href="/estoque">Ver o estoque</a><a class="bt2" href="/empresa/codigos">Códigos de barras</a><a class="bt2" href="/compras/devolucao">Devolver ao fornecedor</a>${r.contas ? '<a class="bt2" href="/financeiro/pagar">Contas a pagar</a>' : ''}</div>
 </main>`;
   return moldura('Nota lançada', corpo, nonce);
 }

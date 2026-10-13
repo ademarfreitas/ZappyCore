@@ -7,20 +7,26 @@
  * POST /estoque/transferencias          envia (sai da origem na hora)
  * GET  /estoque/transferencias/<id>     a guia (imprimir)
  * POST /estoque/transferencias/<id>     receber (destino) ou cancelar (origem)
+ * GET  /estoque/depositos               o estoque em cada depósito da empresa
+ * POST /estoque/depositos               criar, desativar, transferir entre depósitos
+ * GET  /estoque/lotes                   vencidos com saldo, vencendo em 30 dias, os lotes
+ * POST /estoque/lotes                   entrada com lote e validade; desligar o controle
  *
- * Plano: grade é do recurso "estoque"; lojas e transferências, de
- * "multiempresa" (servidor.js). Permissões: perfis.js.
+ * Plano: grade, depósitos e lotes são do recurso "estoque"; lojas e
+ * transferências, de "multiempresa" (servidor.js). Permissões: perfis.js.
  */
 import { randomBytes } from 'node:crypto';
 import { validaGrade, criaGrade, gradesDaCasa, gradeComMatriz, entradaNaGrade, precoDaGrade, adicionaValor, codigosDaGrade, editaVariacao } from './grade.js';
 import { lojasDoGrupo, estoqueDasLojas, validaTransferencia, enviaTransferencia, transferenciasDaLoja, transferencia, recebeTransferencia, cancelaTransferencia } from './transferencia.js';
 import { audita } from './auditoria.js';
-import { paginaGrades, paginaGrade, paginaLojas, paginaTransferencia } from './html-gestao2.js';
+import { criaDeposito, desativaDeposito, estoquePorDeposito, transfereEntreDepositos, depositosDaCasa } from './deposito.js';
+import { alertasDeValidade, lotesDaCasa, entradaComLote, defineControlaLote } from './lote.js';
+import { paginaGrades, paginaGrade, paginaLojas, paginaTransferencia, paginaDepositos, paginaLotes } from './html-gestao2.js';
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
 export function rotasDeEstoque(d) {
-  const { donoOuEntrar, html, tokenDoForm, corpoCru, corpoRecusado, cabecalhosSeguros } = d;
+  const { donoOuEntrar, html, tokenDoForm, corpoCru, corpoRecusado, cabecalhosSeguros, hojeISO } = d;
   const vai = (res, para) => res.writeHead(303, { location: para, 'cache-control': 'no-store' }).end();
   const mostra = (res, h, nonce = null) => html(res, h, cabecalhosSeguros(nonce));
   const q = (url, k) => url.searchParams.get(k);
@@ -119,9 +125,52 @@ export function rotasDeEstoque(d) {
     mostra(res, paginaTransferencia({ dono, plano: dono.plano, t, nonce: n }), n);
   }
 
+  // ------------------------------------------------------------ depósitos
+  async function depositos(req, res, dono, url) {
+    if (req.method === 'POST') {
+      const f = await formulario(req, res);
+      if (!f) return;
+      const acao = f.get('acao');
+      let r, ok = null;
+      if (acao === 'criar') { r = await criaDeposito(dono.casaId, f.get('nome'), { nomePrincipal: f.get('principal') }); ok = r.ok && `Depósito ${r.nome} criado.`; }
+      else if (acao === 'desativar') { r = await desativaDeposito(dono.casaId, f.get('id')); ok = r.ok && `${r.nome} desativado.`; }
+      else if (acao === 'transferir') {
+        r = await transfereEntreDepositos(dono.casaId, { produtoId: f.get('produto'), de: f.get('de') || null, para: f.get('para') || null, quantidade: f.get('quantidade'), hoje: hojeISO?.() ?? null });
+        ok = r.ok && `${String(r.quantidade).replace('.', ',')} × ${r.produto}: de ${r.de} para ${r.para}.`;
+      } else r = { erro: 'Ação desconhecida.' };
+      if (r.ok) await audita(dono.casaId, { pessoaId: dono.pessoaId ?? null, entidade: 'deposito', entidadeId: null, acao, depois: { aviso: ok } }).catch(() => {});
+      return vai(res, `/estoque/depositos?${r.erro ? `erro=${encodeURIComponent(r.erro)}` : `ok=${encodeURIComponent(ok)}`}`);
+    }
+    mostra(res, paginaDepositos({ dono, plano: dono.plano, e: await estoquePorDeposito(dono.casaId), form: tokenDoForm(req), podeMover: dono.acesso.pode('estoque.movimentar'), aviso: q(url, 'ok'), erro: q(url, 'erro') }));
+  }
+
+  // ------------------------------------------------------------ lote e validade
+  async function lotes(req, res, dono, url) {
+    if (req.method === 'POST') {
+      const f = await formulario(req, res);
+      if (!f) return;
+      const acao = f.get('acao');
+      let r, ok = null;
+      if (acao === 'entrada') {
+        // o custo da entrada só com a permissão de mexer no custo
+        r = await entradaComLote(dono.casaId, { produtoId: f.get('produto'), quantidade: f.get('quantidade'), lote: f.get('lote'), validade: f.get('validade'),
+          custo: dono.acesso.pode('produtos.editar') ? f.get('custo') : null, depositoId: f.get('deposito') || null, pessoaId: dono.pessoaId ?? null });
+        ok = r.ok && `Entrada de ${String(r.quantidade).replace('.', ',')} × ${r.produto}, lote ${r.lote}.`;
+      } else if (acao === 'desligar') { r = await defineControlaLote(dono.casaId, f.get('produto'), false); ok = r.ok && `${r.nome} não controla mais lote.`; }
+      else r = { erro: 'Ação desconhecida.' };
+      return vai(res, `/estoque/lotes?${r.erro ? `erro=${encodeURIComponent(r.erro)}` : `ok=${encodeURIComponent(ok)}`}`);
+    }
+    const hoje = hojeISO?.() ?? new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+    const [a, l, deps] = await Promise.all([alertasDeValidade(dono.casaId, hoje), lotesDaCasa(dono.casaId), depositosDaCasa(dono.casaId)]);
+    const ativos = deps.filter((x) => x.ativo);
+    mostra(res, paginaLotes({ dono, plano: dono.plano, a, l, depositos: ativos.length > 1 ? ativos : [], form: tokenDoForm(req), podeMover: dono.acesso.pode('estoque.movimentar'),
+      podeCusto: dono.acesso.pode('produtos.editar'), aviso: q(url, 'ok'), erro: q(url, 'erro') }));
+  }
+
   return async function trata(req, res, url) {
     const c = url.pathname.replace(/\/+$/, '') || '/';
-    const nossa = c === '/produtos/grades' || c.startsWith('/produtos/grades/') || c === '/estoque/lojas' || c === '/estoque/transferencias' || c.startsWith('/estoque/transferencias/');
+    const nossa = c === '/produtos/grades' || c.startsWith('/produtos/grades/') || c === '/estoque/lojas' || c === '/estoque/transferencias' || c.startsWith('/estoque/transferencias/')
+      || c === '/estoque/depositos' || c === '/estoque/lotes';
     if (!nossa) return false;
     if (!['GET', 'POST'].includes(req.method)) { res.writeHead(405).end(); return true; }
     const dono = await donoOuEntrar(req, res);
@@ -131,6 +180,8 @@ export function rotasDeEstoque(d) {
     if (c === '/produtos/grades') { await grades(req, res, dono, url); return true; }
     if ((m = c.match(new RegExp(`^/produtos/grades/(${UUID})$`, 'i')))) { await grade(req, res, dono, url, m[1]); return true; }
     if (get && c === '/estoque/lojas') { await lojas(req, res, dono, url); return true; }
+    if (c === '/estoque/depositos') { await depositos(req, res, dono, url); return true; }
+    if (c === '/estoque/lotes') { await lotes(req, res, dono, url); return true; }
     if (post && c === '/estoque/transferencias') { await envia(req, res, dono); return true; }
     if ((m = c.match(new RegExp(`^/estoque/transferencias/(${UUID})$`, 'i')))) { await umaTransferencia(req, res, dono, m[1]); return true; }
     if (post) req.resume();
