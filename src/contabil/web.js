@@ -7,7 +7,9 @@
  *   POST /contador/config                  regime, natureza, contato do contador
  *   POST /contador/link                    cria o link do contador (mostra UMA vez)
  *   POST /contador/link/<id>/cancelar      cancela
+ *   POST /contador/fechar · /reabrir       fecha o mês / reabre (só o dono) — fechamento.js
  *   GET  /c/<código>[?mes=] · /pacote.zip · /relatorio-mei   o acesso do contador
+ *   POST /c/<código>/fechar                o contador fecha o mês (não reabre)
  *
  * Permissão (perfis.js): "exportar" — levar os números da empresa para fora é
  * do dono. O link do contador guarda só o hash do código, vale 30 dias, é
@@ -19,6 +21,7 @@ import { fechamentoDoMes, resumoDoAno } from './apuracao.js';
 import { pacoteDoMes } from './pacote.js';
 import { REGIMES } from './regras.js';
 import { paginaContador, relatorioMensalMei } from '../html-contador.js';
+import { checklistDoMes, mesEstaFechado, mesesFechados, fechaMes, reabreMes } from '../fechamento.js';
 
 const DIAS_DO_LINK = 30;
 const hash = (t) => createHash('sha256').update(String(t)).digest('hex');
@@ -42,11 +45,19 @@ export function rotasDoContador(d) {
   async function tela(req, res, url, dono, extra = {}) {
     const hoje = hojeISO();
     const chave = mesValido(url.searchParams.get('mes'), hoje);
-    const [f, links] = await Promise.all([fechamentoDoMes(dono.casaId, chave), linksDa(dono.casaId)]);
+    const [f, links, fech] = await Promise.all([fechamentoDoMes(dono.casaId, chave), linksDa(dono.casaId), fechamentoDaTela(dono.casaId, chave, hoje)]);
     const ano = f.cfg.regime === 'mei' ? await resumoDoAno(dono.casaId, Number(chave.slice(0, 4))) : null;
     const n = nonce();
-    html(res, paginaContador({ dono, plano: dono.plano, f, ano, hoje, form: tokenDoForm(req), nonce: n, links,
-      novoLink: extra.novoLink ?? null, aviso: extra.aviso ?? { salvo: 'Configuração salva.', cancelado: 'Link cancelado.' }[url.searchParams.get('feito')] ?? null }), cabecalhosSeguros(n));
+    fech.podeReabrir = !!dono.acesso?.titular;
+    html(res, paginaContador({ dono, plano: dono.plano, f, ano, hoje, form: tokenDoForm(req), nonce: n, links, fechamento: fech,
+      novoLink: extra.novoLink ?? null, erro: extra.erro ?? null,
+      aviso: extra.aviso ?? { salvo: 'Configuração salva.', cancelado: 'Link cancelado.', fechado: 'Mês fechado. Nada com data nele muda até o dono reabrir.', reaberto: 'Mês reaberto. A reabertura ficou na auditoria.' }[url.searchParams.get('feito')] ?? null }), cabecalhosSeguros(n));
+  }
+
+  // o bloco "Fechamento do mês": fechado ou não, o checklist e os meses fechados
+  async function fechamentoDaTela(casaId, chave, hoje) {
+    const [fechado, checklist, meses] = await Promise.all([mesEstaFechado(casaId, chave), checklistDoMes(casaId, chave), mesesFechados(casaId)]);
+    return { chave, fechado, checklist, meses, podeFechar: chave < hoje.slice(0, 7) };
   }
 
   function zipResposta(res, pacote, chave, empresa) {
@@ -80,11 +91,33 @@ export function rotasDoContador(d) {
     const empresa = (await consulta('SELECT negocio_nome, cnpj FROM casa WHERE id = $1', [casaId])).rows[0];
     if (sub === 'pacote.zip') return zipResposta(res, await pacoteDoMes(casaId, chave, hoje), chave, empresa?.negocio_nome);
     if (sub === 'relatorio-mei') return relatorio(res, casaId, chave);
-    const f = await fechamentoDoMes(casaId, chave);
+    const [f, fech] = await Promise.all([fechamentoDoMes(casaId, chave), fechamentoDaTela(casaId, chave, hoje)]);
     const ano = f.cfg.regime === 'mei' ? await resumoDoAno(casaId, Number(chave.slice(0, 4))) : null;
     const n = nonce();
+    const aviso = { fechado: 'Mês fechado. Nada com data nele muda até o dono reabrir.' }[url.searchParams.get('feito')] ?? null;
+    const erro = url.searchParams.get('erro') === 'fechar' ? 'Não deu para fechar este mês (ele ainda não terminou ou já estava fechado).' : null;
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...PUBLICO(n) });
-    res.end(paginaContador({ f, ano, hoje, nonce: n, publico: true, base: `/c/${token}`, empresa }));
+    res.end(paginaContador({ f, ano, hoje, nonce: n, publico: true, base: `/c/${token}`, empresa, fechamento: fech, aviso, erro }));
+  }
+
+  /**
+   * O contador fecha o mês pelo link. O link é o segredo (como no GET); a
+   * origem tem de ser a do próprio site, para outra página não mandar o
+   * formulário por ele. Reabrir não: isso é do dono.
+   */
+  async function fechaPeloLink(req, res, token) {
+    if (ipAcimaDoLimite(req, 120, 60)) { res.writeHead(429).end(); return; }
+    const origem = req.headers.origin;
+    let deFora = false;
+    if (origem && origem !== 'null') { try { deFora = new URL(origem).host !== req.headers.host; } catch { deFora = true; } }
+    if (deFora || origem === 'null') { req.resume(); res.writeHead(403).end(); return; }
+    let campos;
+    try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
+    const casaId = await acessoDoLink(token, false);
+    if (!casaId) return d.linkInvalido(res);
+    const chave = String(campos.get('mes') ?? '');
+    const r = await fechaMes(casaId, chave, hojeISO(), { porContador: true, canal: 'contador' });
+    vai(res, `/c/${token}?mes=${encodeURIComponent(/^\d{4}-\d{2}$/.test(chave) ? chave : '')}&${r.ok ? 'feito=fechado' : 'erro=fechar'}#fechamento`);
   }
 
   return async function trata(req, res, url) {
@@ -92,6 +125,8 @@ export function rotasDoContador(d) {
     const get = req.method === 'GET', post = req.method === 'POST';
     const pub = c.match(/^\/c\/([A-Za-z0-9_-]{30,64})(?:\/(pacote\.zip|relatorio-mei))?$/);
     if (pub && get) { await publico(req, res, url, pub[1], pub[2] ?? null); return true; }
+    const pubFecha = c.match(/^\/c\/([A-Za-z0-9_-]{30,64})\/fechar$/);
+    if (pubFecha && post) { await fechaPeloLink(req, res, pubFecha[1]); return true; }
     if (c !== '/contador' && !c.startsWith('/contador/')) return false;
 
     const dono = await donoOuEntrar(req, res);
@@ -127,6 +162,17 @@ export function rotasDoContador(d) {
         [dono.casaId, hash(token), DIAS_DO_LINK]);
       // o código aparece UMA vez, nesta resposta (no banco fica só o hash)
       await tela(Object.assign(req, { method: 'GET' }), res, new URL('/contador', 'http://x'), dono, { novoLink: `${appUrl}/c/${token}`, aviso: 'Link criado.' });
+      return true;
+    }
+    if (post && (c === '/contador/fechar' || c === '/contador/reabrir')) {
+      const f = await formulario(req, res);
+      if (!f) return true;
+      const chave = String(f.get('mes') ?? '');
+      const r = c === '/contador/fechar'
+        ? await fechaMes(dono.casaId, chave, hoje, { pessoaId: dono.pessoaId })
+        : await reabreMes(dono.casaId, chave, { pessoaId: dono.pessoaId, titular: !!dono.acesso?.titular });
+      if (r.ok) { vai(res, `/contador?mes=${chave}&feito=${c === '/contador/fechar' ? 'fechado' : 'reaberto'}#fechamento`); return true; }
+      await tela(Object.assign(req, { method: 'GET' }), res, new URL(`/contador?mes=${encodeURIComponent(chave)}`, 'http://x'), dono, { erro: r.erro });
       return true;
     }
     const cancelar = c.match(/^\/contador\/link\/([0-9a-f-]{36})\/cancelar$/);
