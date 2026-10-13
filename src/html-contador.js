@@ -113,7 +113,7 @@ function blocoResumo(f) {
   return `<section class="kpis">
       <div class="kpi"><div class="rot">Receita bruta</div><div class="val">${reais(r.total)}</div><div class="sub">${r.vendas} ${r.vendas === 1 ? 'venda' : 'vendas'} no mês</div></div>
       <div class="kpi"><div class="rot">Despesas</div><div class="val">${reais(f.totalDespesas)}</div><div class="sub">${f.despesas.length} lançamentos</div></div>
-      <div class="kpi"><div class="rot">Resultado</div><div class="val ${f.resultado < 0 ? 'barro' : 'verde'}">${reais(f.resultado)}</div><div class="sub">receita − despesas</div></div>
+      <div class="kpi"><div class="rot">Resultado</div><div class="val ${f.resultado < 0 ? 'barro' : 'verde'}">${reais(f.resultado)}</div><div class="sub">o mesmo do painel${f.prolaboreDoMes ? ` · ${reais(f.sobra)} depois do pró-labore` : ''}</div></div>
       <div class="kpi"><div class="rot">Em aberto no fim do mês</div><div class="val" style="font-size:20px">${reais(f.aberto.receber.valor)}</div><div class="sub">a receber · ${reais(f.aberto.pagar.valor)} a pagar</div></div>
     </section>
     <div class="cont-grade">

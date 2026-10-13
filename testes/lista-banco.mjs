@@ -45,4 +45,5 @@ export const ARQUIVOS_COM_BANCO = [
   'perguntas-catalogo-banco.test.mjs',
   'auditoria2-banco.test.mjs',
   'livro-banco.test.mjs',
+  'resultado-banco.test.mjs',
 ];

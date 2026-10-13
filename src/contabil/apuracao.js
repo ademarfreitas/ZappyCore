@@ -13,6 +13,7 @@
 import { consulta } from '../banco.js';
 import { regimeDa, irMensal, DEDUTIVEL_LIVRO_CAIXA, situacaoMei, parcelaIsentaMei, aliquotaEfetiva, ANEXO_DA_NATUREZA } from './regras.js';
 import { CATEGORIA } from '../relatorios.js';
+import { resultadoDoPeriodo } from '../resultado.js';
 
 const cent = (v) => Math.round((Number(v) || 0) * 100) / 100;
 const soma = (l, f) => cent(l.reduce((s, x) => s + (f(x) || 0), 0));
@@ -188,8 +189,9 @@ const mesDe = (chave) => {
 export async function fechamentoDoMes(casaId, chave) {
   const cfg = await configFiscal(casaId);
   const m = mesDe(chave);
-  const [vendas, despesas, caixa, aberto, fl] = await Promise.all([
-    vendasDoPeriodo(casaId, m.de, m.ate, cfg), despesasDoPeriodo(casaId, m.de, m.ate), caixaDoPeriodo(casaId, m.de, m.ate), emAbertoAte(casaId, m.ate), folha(casaId)]);
+  const [vendas, despesas, caixa, aberto, fl, res] = await Promise.all([
+    vendasDoPeriodo(casaId, m.de, m.ate, cfg), despesasDoPeriodo(casaId, m.de, m.ate), caixaDoPeriodo(casaId, m.de, m.ate), emAbertoAte(casaId, m.ate), folha(casaId),
+    resultadoDoPeriodo(casaId, m.de, m.ate)]);
   const receitas = somaReceitas(vendas);
   const porCategoria = {};
   for (const d of despesas) porCategoria[d.rotulo] = cent((porCategoria[d.rotulo] ?? 0) + d.valor);
@@ -199,7 +201,9 @@ export async function fechamentoDoMes(casaId, chave) {
   if (cfg.regime === 'autonomo') extra.carneLeao = carneLeao(caixa);
   return {
     cfg, mes: m, vendas, despesas, caixa, aberto, folha: fl, receitas, porCategoria,
-    totalDespesas, resultado: cent(receitas.total - totalDespesas),
+    // o resultado é o mesmo do painel e das DREs (resultado.js): transferência
+    // fora, estorno de fornecedor reduzindo o gasto e pró-labore abaixo dele
+    totalDespesas, resultado: res.resultado, prolaboreDoMes: res.distribuicao, sobra: res.sobra,
     pendencias: pendencias({ cfg, receitas, vendas, despesas, caixa, aberto }),
     ...extra,
   };

@@ -8,6 +8,7 @@
  */
 import { consulta, semAcentoSql } from './banco.js';
 import { periodo as periodoDe, competencia, resultadoPorMes } from './consultas.js';
+import { resultadoDoPeriodo } from './resultado.js';
 import { riscoDoCliente } from './analise.js';
 import { decifra } from './cifra.js';
 
@@ -448,44 +449,25 @@ export async function relEstoque(casaId, hoje) {
  */
 export async function relDre(casaId, hoje, codigo = 'mes') {
   const p = periodoDe(codigo, hoje);
-  const [atual, anterior, porCategoria, seis] = await Promise.all([
-    resultadoDe(casaId, p.de, p.ate),
-    resultadoDe(casaId, p.anterior.de, p.anterior.ate),
-    consulta(
-      `SELECT c.id, c.rotulo, c.tipo_dre, COALESCE(SUM(m.valor), 0) AS total
-         FROM movimento m JOIN categoria c ON c.id = m.categoria
-        WHERE m.casa_id = $1 AND m.bolso = 'negocio' AND m.cancelado_em IS NULL AND m.tipo = 'saida'
-          AND ${competencia()} BETWEEN $2 AND $3
-        GROUP BY c.id, c.rotulo, c.tipo_dre ORDER BY 4 DESC`, [casaId, p.de, p.ate]),
+  // a mesma regra do painel, da tendência e da DRE gerencial (resultado.js)
+  const [atual, anterior, seis] = await Promise.all([
+    resultadoDoPeriodo(casaId, p.de, p.ate),
+    resultadoDoPeriodo(casaId, p.anterior.de, p.anterior.ate),
     resultadoPorMes(casaId, p.ate, 6),
   ]);
-  const linhas = porCategoria.rows.map((x) => ({ id: x.id, rotulo: x.rotulo, tipo: x.tipo_dre, total: cent(x.total) }));
+  const enxuto = (r) => ({
+    faturamento: r.faturamento, custos: r.custos, despesas: r.despesas, lucroBruto: r.lucroBruto, resultado: r.resultado,
+    distribuicao: r.distribuicao, sobra: r.sobra, margemBruta: r.margemBruta, margem: r.margem,
+  });
+  const linhas = atual.categorias.filter((l) => l.total !== 0);
   return {
     periodo: p,
-    atual,
-    anterior,
+    atual: enxuto(atual),
+    anterior: enxuto(anterior),
     custos: linhas.filter((l) => l.tipo === 'custo'),
     despesas: linhas.filter((l) => l.tipo === 'despesa'),
     meses: seis,
-    total: atual,
-  };
-}
-
-async function resultadoDe(casaId, de, ate) {
-  const r = await consulta(
-    `SELECT c.tipo_dre, COALESCE(SUM(m.valor), 0) AS total
-       FROM movimento m JOIN categoria c ON c.id = m.categoria
-      WHERE m.casa_id = $1 AND m.bolso = 'negocio' AND m.cancelado_em IS NULL AND m.tipo <> 'transferencia'
-        AND ${competencia()} BETWEEN $2 AND $3
-      GROUP BY c.tipo_dre`, [casaId, de, ate]);
-  const por = Object.fromEntries(r.rows.map((x) => [x.tipo_dre, cent(x.total)]));
-  const faturamento = por.receita ?? 0, custos = por.custo ?? 0, despesas = por.despesa ?? 0;
-  const lucroBruto = cent(faturamento - custos);
-  const resultado = cent(lucroBruto - despesas);
-  return {
-    faturamento, custos, despesas, lucroBruto, resultado,
-    margemBruta: faturamento > 0 ? Math.round((lucroBruto / faturamento) * 1000) / 10 : null,
-    margem: faturamento > 0 ? Math.round((resultado / faturamento) * 1000) / 10 : null,
+    total: enxuto(atual),
   };
 }
 
