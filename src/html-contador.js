@@ -263,6 +263,9 @@ export function paginaContador({ dono = null, plano = null, f, ano, hoje, form =
   ${blocoPendencias(f, publico)}
   ${blocoFechamento(fechamento, { publico, base, form })}
   ${blocoResumo(f)}
+  <section class="cx"><h2 style="margin-top:0">Plano de contas</h2>
+    <div class="dica">Cada categoria já cai numa conta contábil, e o pacote sai com a conta débito e a crédito de cada lançamento (arquivo 06), pronto para importar. ${publico ? 'Você pode trocar as contas pelas do seu plano.' : 'O contador pode trocar as contas pelas do plano dele, pelo link.'}
+    <a href="${esc(base)}/mapa?mes=${esc(f.mes.chave)}">Ver e ajustar o plano de contas</a></div></section>
   ${especificos}
   ${publico ? '' : blocoConfig(f, form)}
   ${publico ? '' : blocoLinks(links, novoLink, f.cfg)}
