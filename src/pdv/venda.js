@@ -192,7 +192,7 @@ export async function vendePdv(casaId, p, ctx) {
         const ja = (await c.query('SELECT id, numero, total::float AS total FROM venda WHERE casa_id = $1 AND pdv_envio = $2', [casaId, envio])).rows[0];
         if (ja) return { ok: true, repetida: true, vendaId: ja.id, numero: ja.numero, total: ja.total, troco: v.troco };
       }
-      const sessao = (await c.query('SELECT id FROM caixa_sessao WHERE id = $1 AND casa_id = $2 AND fechado_em IS NULL', [ctx.sessaoId, casaId])).rows[0];
+      const sessao = (await c.query('SELECT id, deposito_id FROM caixa_sessao WHERE id = $1 AND casa_id = $2 AND fechado_em IS NULL', [ctx.sessaoId, casaId])).rows[0];
       if (!sessao) return { erro: 'O caixa está fechado. Abra o caixa para vender.' };
 
       // cliente: o escolhido na lista, ou um nome novo (cadastrado na hora)
@@ -261,7 +261,8 @@ export async function vendePdv(casaId, p, ctx) {
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
           [venda.id, casaId, prod?.id ?? null, prod?.nome ?? it.descricao, it.quantidade, it.preco, custo, cent(it.desconto + it.promo + dTotal), it.promocaoId, it.promo]);
         if (prod?.tipo === 'produto') {
-          const e = await baixaNaVenda(c, casaId, { produto: prod.nome, quantidade: it.quantidade, vendaId: venda.id });
+          // pelo id (não pelo nome) e do depósito do caixa
+          const e = await baixaNaVenda(c, casaId, { produtoId: prod.id, quantidade: it.quantidade, vendaId: venda.id, depositoId: sessao.deposito_id ?? null, hoje: ctx.hoje });
           if (e && (e.baixo || e.negativo)) avisos.push({ produto: prod.nome, restante: e.restante });
         }
       }

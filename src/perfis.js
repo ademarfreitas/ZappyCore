@@ -332,6 +332,10 @@ export function permissaoDaRota(metodo, caminho) {
   if (c === '/estoque') return 'estoque.ver';
   // entrada pela NF-e de compra: quem dá entrada de mercadoria (as contas a pagar, só com financeiro.lancar — conferido na rota)
   if (c === '/estoque/nota') return 'estoque.movimentar';
+  // devolução ao fornecedor: tira do estoque (a conta a receber, só com financeiro.lancar — conferido na rota)
+  if (c === '/compras/devolucao') return post ? 'estoque.movimentar' : 'estoque.ver';
+  // depósitos e lotes: ver é do estoque; criar depósito, transferir e dar entrada com lote, de quem movimenta
+  if (c === '/estoque/depositos' || c === '/estoque/lotes') return post ? 'estoque.movimentar' : 'estoque.ver';
   if (c === '/financeiro' || c.startsWith('/financeiro/')) return 'financeiro.ver';
   if (c.startsWith('/receber/') || c.startsWith('/pagar/')) return 'financeiro.lancar';
   if (c.startsWith('/cobrar/')) return 'cobrar';

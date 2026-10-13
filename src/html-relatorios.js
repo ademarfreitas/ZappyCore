@@ -260,8 +260,8 @@ function corpoEstoque(d) {
     baixo: '<span class="selo med">repor</span>',
     ok: '<span class="selo bom">ok</span>',
   };
-  const linhas = d.linhas.map((l) => `<tr>
-    ${td('Produto', `<b>${esc(l.nome)}</b>`)}
+  const linha = (l, variacao = false) => `<tr${variacao ? ' class="var"' : ''}>
+    ${td('Produto', variacao ? `<span class="cinza">↳</span> ${esc(l.nome)}` : `<b>${esc(l.nome)}</b>`)}
     ${td('Estoque', `<b class="n${l.estoque < 0 ? ' barro' : ''}">${qtd(l.estoque)}</b>`, 'd')}
     ${td('Mínimo', l.minimo !== null ? `<span class="n">${qtd(l.minimo)}</span>` : '<span class="cinza">—</span>', 'd')}
     ${td('Situação', SIT[l.situacao])}
@@ -271,7 +271,22 @@ function corpoEstoque(d) {
     ${td('Preço', l.preco > 0 ? `<span class="n">${reais(l.preco)}</span>` : '<span class="cinza">—</span>', 'd')}
     ${td('Margem', l.margem !== null ? `<span class="n">${l.margem}%</span>` : '<span class="cinza">—</span>', 'd')}
     ${td('Parado', `<span class="n">${reais(l.valorEmEstoque)}</span>`, 'd')}
-  </tr>`).join('');
+  </tr>`;
+  // produto com grade: uma linha com a soma do modelo, e as variações embaixo (na posição da pior delas)
+  const grades = new Map((d.grades ?? []).map((g) => [g.id, g]));
+  const feitas = new Set();
+  const linhas = d.linhas.map((l) => {
+    if (!l.gradeId || !grades.has(l.gradeId)) return linha(l);
+    if (feitas.has(l.gradeId)) return '';
+    feitas.add(l.gradeId);
+    const g = grades.get(l.gradeId);
+    return `<tr class="grade">${td('Produto', `<b>${esc(g.nome)}</b> <span class="cinza">· ${g.variacoes} variações</span> <a href="/produtos/grades/${esc(g.id)}">abrir a grade</a>`)}
+      ${td('Estoque', `<b class="n">${qtd(g.estoque)}</b>`, 'd')}${td('Mínimo', '<span class="cinza">—</span>', 'd')}
+      ${td('Situação', g.repor ? `<span class="selo med">${g.repor} para repor</span>` : '<span class="selo bom">ok</span>')}
+      ${td('Saiu em 30 dias', `<span class="n">${qtd(g.saiu30)}</span>`, 'd')}${td('Dá para', '', 'd')}${td('Custo', '', 'd')}${td('Preço', '', 'd')}${td('Margem', '', 'd')}
+      ${td('Parado', `<span class="n">${reais(g.valorEmEstoque)}</span>`, 'd')}</tr>
+      ${d.linhas.filter((x) => x.gradeId === l.gradeId).map((x) => linha(x, true)).join('')}`;
+  }).join('');
   return `<div class="tiles">
     ${tile('Produtos', t.produtos)}
     ${tile('Dinheiro parado em estoque', reais0(t.valor), t.semCusto ? `${t.semCusto} sem custo cadastrado não entram` : 'pelo custo de compra')}

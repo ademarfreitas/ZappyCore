@@ -13,6 +13,7 @@
 import { consulta, transacao } from '../banco.js';
 import { contasPdv, configPdv, recebiveisDoCartao } from './config.js';
 import { marcaOperacao, gravaOperacao, novaOperacao } from '../operacoes.js';
+import { normalizaDeposito } from '../deposito.js';
 import { registraBaixa } from '../baixas.js';
 
 const cent = (v) => Math.round((Number(v) || 0) * 100) / 100;
@@ -26,17 +27,20 @@ export async function caixaAberto(casaId, pessoaId) {
   return r.rows[0] ?? null;
 }
 
-export async function abreCaixa(casaId, { pessoaId = null, operador, fundo = 0 }) {
+export async function abreCaixa(casaId, { pessoaId = null, operador, fundo = 0, depositoId = null }) {
   const f = cent(fundo);
   if (!(f >= 0) || f > 100000) return { erro: 'Fundo de troco inválido.' };
   return transacao(async (c) => {
+    // o depósito de onde o caixa vende (vazio = o principal)
+    const dep = await normalizaDeposito(c, casaId, depositoId);
+    if (dep.erro) return { erro: dep.erro };
     const ja = (await c.query('SELECT id FROM caixa_sessao WHERE casa_id = $1 AND fechado_em IS NULL AND pessoa_id IS NOT DISTINCT FROM $2', [casaId, pessoaId])).rows[0];
     if (ja) return { erro: 'Você já tem um caixa aberto.', id: ja.id };
     await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 7))', [casaId]);
     const numero = (await c.query('SELECT COALESCE(MAX(numero), 0) + 1 AS n FROM caixa_sessao WHERE casa_id = $1', [casaId])).rows[0].n;
     const id = (await c.query(
-      'INSERT INTO caixa_sessao (casa_id, numero, pessoa_id, operador, fundo_troco) VALUES ($1, $2, $3, $4, $5) RETURNING id',
-      [casaId, numero, pessoaId, String(operador || 'Caixa').slice(0, 80), f])).rows[0].id;
+      'INSERT INTO caixa_sessao (casa_id, numero, pessoa_id, operador, fundo_troco, deposito_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
+      [casaId, numero, pessoaId, String(operador || 'Caixa').slice(0, 80), f, dep.id])).rows[0].id;
     return { ok: true, id, numero };
   });
 }

@@ -17,6 +17,9 @@
  * manda "comprei 50 camisetas a 20 cada" faz as duas coisas numa frase.
  */
 import { consulta, transacao } from './banco.js';
+import { saldoNoDeposito, mexeNoDeposito, temDepositos } from './deposito.js';
+import { consomeLotes } from './lote.js';
+import { aplicaEntradaDeCusto } from './custo.js';
 
 const semAcento = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '');
 const limpa = (t) => String(t ?? '').replace(/\s+/g, ' ').trim();
@@ -78,7 +81,7 @@ export async function achaProduto(casaId, nome, c = null) {
   const chaves = chavesPossiveis(nome);
   if (!chaves.length) return null;
   const r = await exec(c)(
-    `SELECT id, nome, chave, tipo, preco, custo, estoque, estoque_minimo
+    `SELECT id, nome, chave, tipo, preco, custo, estoque, estoque_minimo, controla_lote
        FROM produto WHERE casa_id = $1 AND ativo AND chave = ANY($2)
       ORDER BY (chave = $3) DESC LIMIT 1`,
     [casaId, chaves, chaveDoProduto(nome)],
@@ -114,6 +117,7 @@ function normaliza(p) {
     preco: Number(p.preco), custo: Number(p.custo),
     estoque: Number(p.estoque),
     minimo: p.estoque_minimo === null ? null : Number(p.estoque_minimo),
+    controlaLote: !!p.controla_lote,
   };
 }
 
@@ -164,16 +168,14 @@ export async function entradaDeEstoque(casaId, { produto: nome, quantidade, cust
       criado = true;
     }
     if (p.tipo !== 'produto') return { servico: true, produto: p };
-    const r = await c.query(
-      `UPDATE produto SET estoque = estoque + $2, custo = COALESCE($3, custo), atualizado_em = now()
-        WHERE id = $1 RETURNING estoque, custo`,
-      [p.id, quantidade, custoUnitario]);
-    const saldo = Number(r.rows[0].estoque);
+    // o custo da entrada passa por um lugar só (custo.js)
+    const r = await aplicaEntradaDeCusto(c, { casaId, produtoId: p.id, quantidade, custoUnitario });
+    const saldo = Number(r.estoque);
     await c.query(
       `INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, motivo)
        VALUES ($1, $2, 'entrada', $3, $4, $5)`,
       [casaId, p.id, quantidade, saldo, motivo]);
-    return { criado, produto: { ...p, estoque: saldo, custo: Number(r.rows[0].custo) }, quantidade: qtd3(quantidade) };
+    return { criado, produto: { ...p, estoque: saldo, custo: Number(r.custo) }, quantidade: qtd3(quantidade) };
   };
   return c ? faz(c) : transacao(faz);
 }
@@ -223,28 +225,48 @@ export class EstoqueInsuficiente extends Error {
  * — o dono registra a entrada ("chegaram 20") ou a contagem antes de vender.
  * A linha do produto fica travada até o fim da transação: duas vendas ao
  * mesmo tempo não conseguem, juntas, passar do que tem.
+ *
+ * `produtoId`: quem já sabe QUAL produto é (o PDV, o orçamento) baixa por ele.
+ * Pelo nome, "Camiseta M Preta" podia cair noutro produto de nome parecido.
+ * `depositoId`: o depósito do caixa (deposito.js). Com depósitos, a venda
+ * confere o saldo DELE, não o da empresa toda. Produto que controla lote
+ * consome o que vence primeiro (lote.js).
  */
-export async function baixaNaVenda(c, casaId, { produto: nome, quantidade, vendaId }) {
-  if (!nome || !quantidade) return null;
-  const p = await achaProduto(casaId, nome, c);
+export async function baixaNaVenda(c, casaId, { produto: nome, produtoId = null, quantidade, vendaId, depositoId = null, hoje = null }) {
+  if ((!nome && !produtoId) || !quantidade) return null;
+  const p = produtoId ? await produtoPorId(casaId, produtoId, c) : await achaProduto(casaId, nome, c);
   if (!p) return null;
   if (p.tipo !== 'produto') return { produto: p, servico: true };
   const tem = Number((await c.query('SELECT estoque FROM produto WHERE id = $1 FOR UPDATE', [p.id])).rows[0].estoque);
   if (tem - Number(quantidade) < -0.0005) throw new EstoqueInsuficiente(p, tem, Number(quantidade));
+  if (depositoId || await temDepositos(c, casaId)) {
+    const noDeposito = await saldoNoDeposito(c, casaId, p.id, depositoId, tem);
+    if (noDeposito - Number(quantidade) < -0.0005) throw new EstoqueInsuficiente(p, noDeposito, Number(quantidade));
+  }
   const r = await c.query(
     'UPDATE produto SET estoque = estoque - $2, atualizado_em = now() WHERE id = $1 RETURNING estoque',
     [p.id, quantidade]);
   const saldo = Number(r.rows[0].estoque);
-  await c.query(
-    `INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, venda_id, motivo)
-     VALUES ($1, $2, 'saida', $3, $4, $5, 'venda')`,
-    [casaId, p.id, -quantidade, saldo, vendaId]);
+  const mov = (await c.query(
+    `INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, venda_id, motivo, deposito_id)
+     VALUES ($1, $2, 'saida', $3, $4, $5, 'venda', $6) RETURNING id`,
+    [casaId, p.id, -quantidade, saldo, vendaId, depositoId])).rows[0];
+  await mexeNoDeposito(c, casaId, p.id, depositoId, -quantidade);
+  const lotes = p.controlaLote ? await consomeLotes(c, { casaId, produtoId: p.id, depositoId, quantidade, movimentoId: mov.id, vendaId, hoje }) : null;
   return {
     produto: { ...p, estoque: saldo },
     restante: saldo,
     negativo: saldo < 0,
     baixo: p.minimo !== null && saldo <= p.minimo,
+    lotes,
   };
+}
+
+/** O produto pelo id (da empresa, ativo ou não: a venda do PDV já o escolheu). */
+export async function produtoPorId(casaId, id, c = null) {
+  const r = await exec(c)(
+    'SELECT id, nome, chave, tipo, preco, custo, estoque, estoque_minimo, controla_lote FROM produto WHERE id = $1 AND casa_id = $2', [id, casaId]);
+  return r.rows[0] ? normaliza(r.rows[0]) : null;
 }
 
 /** Frase curta sobre o estoque depois de uma venda, para a confirmação. */

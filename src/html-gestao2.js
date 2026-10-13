@@ -8,6 +8,7 @@
 import { esc, moldura, topo, SCRIPT } from './html.js';
 import { ESTILO_CADASTRO } from './html-cadastro.js';
 import { textoParaHtml } from './html-perguntas.js';
+import { NOME_DA_SITUACAO, ABERTOS } from './reposicao.js';
 
 const reais = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const reais0 = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: 0 })}`;
@@ -343,19 +344,20 @@ export function paginaIntegracoes({ dono, plano, chaves, webhooks, eventos, form
 export function paginaReposicao({ dono, plano, s, pedidos, form, aviso = null, erro = null }) {
   const grupo = (g) => `<form class="cx tab" method="post" action="/compras/reposicao">${hid(form)}<input type="hidden" name="acao" value="pedido"><input type="hidden" name="fornecedor" value="${esc(g.fornecedorId ?? '')}">
     <h2 style="margin:0 0 8px">${esc(g.fornecedor)} <span class="dica">· ${reais(g.total)} a custo</span></h2>
-    <table class="rel"><thead><tr><th>Produto</th><th class="d">Estoque</th><th class="d">Vende/dia</th><th class="d">Dura</th><th class="d">Pedir</th></tr></thead><tbody>
-    ${g.itens.map((i) => `<tr><td data-r="Produto">${esc(i.nome)}</td><td data-r="Estoque" class="d">${String(i.estoque).replace('.', ',')}</td><td data-r="Vende/dia" class="d">${String(i.porDia).replace('.', ',')}</td>
+    <table class="rel"><thead><tr><th>Produto</th><th class="d">Estoque</th><th class="d">A caminho</th><th class="d">Vende/dia</th><th class="d">Dura</th><th class="d">Pedir</th></tr></thead><tbody>
+    ${g.itens.map((i) => `<tr><td data-r="Produto">${esc(i.nome)}</td><td data-r="Estoque" class="d">${String(i.estoque).replace('.', ',')}</td>
+      <td data-r="A caminho" class="d">${(i.transito ?? 0) + (i.pedido ?? 0) > 0 ? `${[i.pedido ? `${String(i.pedido).replace('.', ',')} em pedido` : '', i.transito ? `${String(i.transito).replace('.', ',')} em transferência` : ''].filter(Boolean).join(' · ')}` : '—'}</td><td data-r="Vende/dia" class="d">${String(i.porDia).replace('.', ',')}</td>
       <td data-r="Dura" class="d ${i.diasDeEstoque !== null && i.diasDeEstoque <= 7 ? 'neg' : ''}">${i.diasDeEstoque === null ? '—' : `${i.diasDeEstoque} dias`}</td>
       <td data-r="Pedir" class="d"><input type="hidden" name="produto" value="${esc(i.id)}"><input type="hidden" name="nome" value="${esc(i.nome)}"><input type="hidden" name="custo" value="${i.custo ?? 0}"><input name="qtd" value="${i.quantidade}" size="5"></td></tr>`).join('')}
     </tbody></table><div class="fim" style="margin-top:10px"><button class="bt3 forte" type="submit">Criar pedido de compra</button></div></form>`;
   return pagina(dono, plano, 'estoque', 'Reposição e pedidos de compra', `${avisoBox(aviso, erro)}
     ${s.porFornecedor.map(grupo).join('') || '<div class="cx">Nada para repor agora: o estoque cobre o prazo de entrega + 30 dias de venda.</div>'}
     <div class="cx tab"><h2 style="margin:0 0 8px">Pedidos</h2><table class="rel"><thead><tr><th>Nº</th><th>Fornecedor</th><th class="d">Total</th><th>Situação</th><th></th></tr></thead><tbody>
-    ${pedidos.map((p) => `<tr><td data-r="Nº">${p.numero}</td><td data-r="Fornecedor">${esc(p.fornecedor ?? '—')}</td><td data-r="Total" class="d">${reais(p.total)}</td><td data-r="Situação">${esc(p.situacao)} · ${quando(p.criado_em)}</td>
+    ${pedidos.map((p) => `<tr><td data-r="Nº">${p.numero}</td><td data-r="Fornecedor">${esc(p.fornecedor ?? '—')}</td><td data-r="Total" class="d">${reais(p.total)}</td><td data-r="Situação">${esc(NOME_DA_SITUACAO[p.situacao] ?? p.situacao)} · ${quando(p.criado_em)}</td>
       <td><form method="post" action="/compras/reposicao" style="display:flex;gap:6px;flex-wrap:wrap">${hid(form)}<input type="hidden" name="id" value="${esc(p.id)}">
         ${p.situacao === 'rascunho' ? `${p.fornecedor_tel ? `<button class="bt3" name="acao" value="whatsapp" type="submit">Mandar no WhatsApp</button>` : ''}<button class="bt3" name="acao" value="enviado" type="submit">Marcar enviado</button>` : ''}
-        ${p.situacao === 'enviado' ? '<button class="bt3 forte" name="acao" value="recebido" type="submit">Recebido</button>' : ''}${['rascunho', 'enviado'].includes(p.situacao) ? '<button class="bt3" name="acao" value="cancelado" type="submit">Cancelar</button>' : ''}</form></td></tr>`).join('') || '<tr><td colspan="5">Nenhum pedido ainda.</td></tr>'}
-    </tbody></table></div>`, { voltar: ['/estoque', 'Estoque'], sub: 'Giro dos últimos 60 dias × (prazo de entrega do fornecedor + 30 dias) + estoque mínimo − estoque atual.' });
+        ${['enviado', 'parcial'].includes(p.situacao) ? '<button class="bt3 forte" name="acao" value="recebido" type="submit">Encerrar como recebido</button>' : ''}${ABERTOS.includes(p.situacao) ? '<button class="bt3" name="acao" value="cancelado" type="submit">Cancelar</button>' : ''}</form></td></tr>`).join('') || '<tr><td colspan="5">Nenhum pedido ainda.</td></tr>'}
+    </tbody></table><div class="dica" style="margin-top:8px">O pedido muda sozinho para "chegou parte" ou "recebido" quando você dá entrada na nota do fornecedor (Estoque → Entrada pela nota).</div></div>`, { voltar: ['/estoque', 'Estoque'], sub: 'Giro dos últimos 60 dias × (prazo de entrega do fornecedor + 30 dias) + estoque mínimo − estoque atual − o que já está a caminho (pedidos abertos e transferências).' });
 }
 
 // ---------------------------------------------------------------- grade (tamanho e cor)
@@ -405,7 +407,14 @@ export function paginaGrade({ dono, plano, g, form, podeEditar, podeCusto, aviso
         <label>Preço de todas<input name="preco" inputmode="decimal" value="${g.precoUnico !== null ? esc(String(g.precoUnico).replace('.', ',')) : ''}" required size="8"></label>${podeCusto ? `<label>Custo de todas<input name="custo" inputmode="decimal" value="${g.custoUnico !== null ? esc(String(g.custoUnico).replace('.', ',')) : ''}" size="8"></label>` : ''}<button class="bt3" type="submit">Mudar o preço</button></form>
       ${g.eixos.map((e) => `<form method="post" action="/produtos/grades/${esc(g.id)}" class="linha-form" style="margin-top:10px">${hid(form)}<input type="hidden" name="acao" value="valor"><input type="hidden" name="eixo" value="${esc(e.nome)}">
         <label>Novo valor em ${esc(e.nome)}<input name="valor" placeholder="${e === e1 ? 'GG' : 'Verde'}" required size="12"></label><button class="bt3" type="submit">Adicionar</button></form>`).join('')}
-      <form method="post" action="/produtos/grades/${esc(g.id)}" class="linha-form" style="margin-top:10px">${hid(form)}<input type="hidden" name="acao" value="codigos"><button class="bt3" type="submit">Gerar códigos de barras que faltam</button> <a class="bt3" href="/pdv/etiquetas">Imprimir etiquetas</a></form></div>` : ''}`,
+      <form method="post" action="/produtos/grades/${esc(g.id)}" class="linha-form" style="margin-top:10px">${hid(form)}<input type="hidden" name="acao" value="codigos"><button class="bt3" type="submit">Gerar códigos de barras e SKUs que faltam</button> <a class="bt3" href="/pdv/etiquetas">Imprimir etiquetas</a></form></div>` : ''}
+    <div class="cx tab"><h2 style="margin:0 0 6px">Cada variação</h2><div class="dica" style="margin-bottom:8px">SKU, código de barras e preço próprio de cada uma (o PDV lê o código da variação e vende ela). Campo vazio fica como está.</div>
+      <table class="rel"><thead><tr><th>Variação</th><th>SKU</th><th>Código de barras</th><th class="d">Preço</th><th class="d">Estoque</th>${podeEditar ? '<th></th>' : ''}</tr></thead><tbody>
+      ${[...g.variacoes].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).map((v) => podeEditar
+    ? `<tr><td data-r="Variação">${esc(v.nome)}</td><td colspan="3"><form method="post" action="/produtos/grades/${esc(g.id)}" class="linha-form" style="margin:0">${hid(form)}<input type="hidden" name="acao" value="variacao"><input type="hidden" name="produto" value="${esc(v.id)}">
+        <input name="sku" value="${esc(v.sku ?? '')}" size="16" aria-label="SKU de ${esc(v.nome)}"><input name="codigo" value="${esc(v.codigo ?? '')}" inputmode="numeric" size="14" aria-label="Código de barras de ${esc(v.nome)}"><input name="preco" value="${esc(String(v.preco).replace('.', ','))}" inputmode="decimal" size="7" aria-label="Preço de ${esc(v.nome)}"><button class="bt3" type="submit">Salvar</button></form></td>
+        <td data-r="Estoque" class="d">${qtd(v.estoque)}</td><td></td></tr>`
+    : `<tr><td data-r="Variação">${esc(v.nome)}</td><td data-r="SKU">${esc(v.sku ?? '—')}</td><td data-r="Código">${esc(v.codigo ?? '—')}</td><td data-r="Preço" class="d">${reais(v.preco)}</td><td data-r="Estoque" class="d">${qtd(v.estoque)}</td></tr>`).join('')}</tbody></table></div>`,
   { voltar: ['/produtos/grades', 'Produtos com grade'], sub: g.categoria ? esc(g.categoria) : '' });
 }
 
@@ -432,8 +441,9 @@ export function paginaLojas({ dono, plano, casaId, e, transferencias, form, pode
       <div class="dica" style="margin-bottom:8px">Sai do estoque desta loja agora e entra na outra quando ela confirmar que recebeu. Entre CNPJs diferentes, emita a nota de transferência no módulo fiscal ou com o contador.</div>
       <div class="linha-form"><label>Para<select name="destino" required>${e.lojas.filter((l) => l.id !== casaId).map((l) => `<option value="${esc(l.id)}">${esc(l.nome)}</option>`).join('')}</select></label><label style="flex:1;min-width:220px">Observação<input name="observacao" maxlength="300"></label></div>
       ${[0, 1, 2, 3, 4].map(linhaForm).join('')}<div style="margin-top:10px"><button class="bt3 forte" type="submit">Enviar</button></div></form>` : ''}
-    <div class="cx tab"><h2 style="margin:0 0 8px">Estoque de cada loja</h2><table class="rel"><thead><tr><th>Produto</th>${e.lojas.map((l) => `<th class="d">${esc(l.nome)}</th>`).join('')}<th class="d">Total</th></tr></thead><tbody>
-      ${e.produtos.slice(0, 500).map((p) => `<tr><td data-r="Produto">${esc(p.nome)}</td>${e.lojas.map((l) => { const x = p.lojas[l.id]; return `<td data-r="${esc(l.nome)}" class="d ${x && x.minimo !== null && x.estoque < x.minimo ? 'neg' : ''}">${x ? qtd(x.estoque) : '<span class="dica">—</span>'}</td>`; }).join('')}<td class="d"><b>${qtd(p.total)}</b></td></tr>`).join('') || `<tr><td colspan="${e.lojas.length + 2}">Nenhum produto com estoque.</td></tr>`}</tbody></table></div>
+    <div class="cx tab"><h2 style="margin:0 0 8px">Estoque de cada loja</h2><table class="rel"><thead><tr><th>Produto</th>${e.lojas.map((l) => `<th class="d">${esc(l.nome)}</th>`).join('')}<th class="d">Em trânsito</th><th class="d">Total do grupo</th></tr></thead><tbody>
+      ${e.produtos.slice(0, 500).map((p) => `<tr><td data-r="Produto">${esc(p.nome)}</td>${e.lojas.map((l) => { const x = p.lojas[l.id]; return `<td data-r="${esc(l.nome)}" class="d ${x && x.minimo !== null && x.estoque < x.minimo ? 'neg' : ''}">${x ? `${qtd(x.estoque)}${x.chegando ? ` <span class="dica">+${qtd(x.chegando)} chegando</span>` : ''}` : '<span class="dica">—</span>'}</td>`; }).join('')}<td data-r="Em trânsito" class="d">${p.transito ? qtd(p.transito) : '<span class="dica">—</span>'}</td><td class="d"><b>${qtd(p.total)}</b></td></tr>`).join('') || `<tr><td colspan="${e.lojas.length + 3}">Nenhum produto com estoque.</td></tr>`}</tbody></table>
+      <div class="dica" style="margin-top:8px">O que foi enviado e a loja ainda não confirmou conta no total do grupo (está na estrada, mas é seu).</div></div>
     <div class="cx tab"><h2 style="margin:0 0 8px">Transferências</h2><table class="rel"><thead><tr><th>Nº</th><th>De → para</th><th class="d">Peças</th><th class="d">Valor (custo)</th><th>Situação</th></tr></thead><tbody>
       ${transferencias.map((t) => `<tr><td data-r="Nº"><a href="/estoque/transferencias/${esc(t.id)}">${t.numero}</a></td><td data-r="Lojas">${esc(t.origem)} → ${esc(t.destino)}</td><td data-r="Peças" class="d">${qtd(t.pecas)}</td><td data-r="Valor" class="d">${reais(t.valor)}</td><td data-r="Situação">${{ enviada: 'em trânsito', recebida: 'recebida', cancelada: 'cancelada' }[t.situacao]} · ${quando(t.fechada_em ?? t.criada_em)}</td></tr>`).join('') || '<tr><td colspan="5">Nenhuma ainda.</td></tr>'}</tbody></table></div>`,
   { voltar: ['/estoque', 'Estoque'], sub: 'O estoque de cada filial lado a lado, o que mandar de uma para outra, e as transferências.' });
@@ -445,4 +455,61 @@ export function paginaTransferencia({ dono, plano, t, nonce }) {
     <div class="dica" style="margin-top:10px">Conferido por: ______________________ &nbsp; Data: ____/____/______</div></div>
     <div><button class="bt3" type="button" data-imprimir>Imprimir a guia</button></div>`,
   { voltar: ['/estoque/lojas', 'Estoque nas lojas'], nonce, script: `document.querySelector('[data-imprimir]').addEventListener('click',function(){window.print();});` });
+}
+
+// ---------------------------------------------------------------- depósitos da empresa
+/** `e` = estoquePorDeposito (deposito.js). */
+export function paginaDepositos({ dono, plano, e, form, podeMover, aviso = null, erro = null }) {
+  const extras = e.depositos.filter((d) => !d.principal);
+  const ativos = e.depositos.filter((d) => d.ativo);
+  const opcoes = ativos.map((d) => `<option value="${esc(d.id ?? '')}">${esc(d.nome)}</option>`).join('');
+  const comSaldo = e.linhas.filter((l) => Object.values(l.em).some((x) => x !== 0));
+  return pagina(dono, plano, 'estoque', 'Depósitos', `${avisoBox(aviso, erro)}
+    ${podeMover ? `<form class="cx linha-form" method="post" action="/estoque/depositos">${hid(form)}<input type="hidden" name="acao" value="criar">
+      <label>Novo depósito<input name="nome" placeholder="Depósito dos fundos" maxlength="60" required></label>
+      ${extras.length ? '' : `<label>Nome do principal (onde está o estoque hoje)<input name="principal" value="Loja" maxlength="60"></label>`}
+      <button class="bt3 forte" type="submit">Criar</button></form>` : ''}
+    ${extras.length ? `${podeMover ? `<form class="cx linha-form" method="post" action="/estoque/depositos">${hid(form)}<input type="hidden" name="acao" value="transferir">
+      <label>Produto<select name="produto">${e.linhas.map((l) => `<option value="${esc(l.id)}">${esc(l.nome)}</option>`).join('')}</select></label>
+      <label>De<select name="de">${opcoes}</select></label><label>Para<select name="para">${opcoes}</select></label>
+      <label>Quantidade<input name="quantidade" inputmode="decimal" size="6" required></label>
+      <button class="bt3 forte" type="submit">Transferir</button><span class="dica">Entre depósitos da mesma empresa a mercadoria chega na hora (o lote vai junto).</span></form>` : ''}
+    <div class="cx tab"><table class="rel"><thead><tr><th>Produto</th>${e.depositos.map((d) => `<th class="d">${esc(d.nome)}${d.ativo ? '' : ' (desativado)'}</th>`).join('')}<th class="d">Total</th></tr></thead><tbody>
+      ${comSaldo.map((l) => `<tr><td data-r="Produto">${esc(l.nome)}</td>${e.depositos.map((d) => `<td data-r="${esc(d.nome)}" class="d${(l.em[d.chave] ?? 0) < 0 ? ' neg' : ''}">${qtd(l.em[d.chave] ?? 0)}</td>`).join('')}<td data-r="Total" class="d"><b>${qtd(l.estoque)}</b></td></tr>`).join('') || `<tr><td colspan="${e.depositos.length + 2}">Nenhum produto com estoque.</td></tr>`}
+    </tbody></table></div>
+    ${podeMover ? `<div class="cx"><h2 style="margin:0 0 8px">Desativar um depósito</h2><div class="dica" style="margin-bottom:8px">Só depósito vazio, sem caixa aberto vendendo dele.</div>
+      ${extras.filter((d) => d.ativo).map((d) => `<form method="post" action="/estoque/depositos" style="display:inline-block;margin:0 6px 6px 0">${hid(form)}<input type="hidden" name="acao" value="desativar"><input type="hidden" name="id" value="${esc(d.id)}"><button class="bt3" type="submit">Desativar ${esc(d.nome)}</button></form>`).join('')}</div>` : ''}`
+    : '<div class="cx">Tudo está num lugar só. Crie um depósito quando guardar mercadoria fora da loja (os fundos, um galpão): o caixa do PDV escolhe de qual depósito vende.</div>'}`,
+  { voltar: ['/estoque', 'Estoque'], sub: 'O estoque de cada produto em cada lugar. O total da empresa é a soma.' });
+}
+
+// ---------------------------------------------------------------- lote e validade
+/** `a` = alertasDeValidade, `l` = lotesDaCasa (lote.js). */
+export function paginaLotes({ dono, plano, a, l, depositos = [], form, podeMover, podeCusto, aviso = null, erro = null }) {
+  const dia = (iso) => (iso ? iso.split('-').reverse().join('/') : '—');
+  const linhaAlerta = (x) => `<tr><td data-r="Produto">${esc(x.produto)}</td><td data-r="Lote">${esc(x.lote)}</td><td data-r="Depósito">${esc(x.deposito)}</td>
+    <td data-r="Validade" class="${x.dias < 0 ? 'neg' : ''}">${dia(x.validade)} <span class="dica">(${x.dias < 0 ? `venceu há ${-x.dias} dia${x.dias === -1 ? '' : 's'}` : x.dias === 0 ? 'vence hoje' : `faltam ${x.dias} dia${x.dias === 1 ? '' : 's'}`})</span></td>
+    <td data-r="Saldo" class="d">${qtd(x.quantidade)}</td><td data-r="Valor" class="d">${reais(x.valor)}</td></tr>`;
+  const tabela = (titulo, lista, vazio) => `<div class="cx tab"><h2 style="margin:0 0 8px">${titulo}</h2><table class="rel"><thead><tr><th>Produto</th><th>Lote</th><th>Depósito</th><th>Validade</th><th class="d">Saldo</th><th class="d">Valor (custo)</th></tr></thead><tbody>
+    ${lista.map(linhaAlerta).join('') || `<tr><td colspan="6">${vazio}</td></tr>`}</tbody></table></div>`;
+  const controlam = l.produtos.filter((p) => p.controla_lote);
+  return pagina(dono, plano, 'estoque', 'Lote e validade', `${avisoBox(aviso, erro)}
+    <div class="kpis"><div class="kpi"><small>Vencidos com saldo</small><b class="${a.total.vencidos ? 'neg' : ''}">${a.total.vencidos}</b><span class="dica">${reais(a.total.valorVencido)} parados</span></div>
+      <div class="kpi"><small>Vencem em 30 dias</small><b>${a.total.vencendo}</b><span class="dica">${reais(a.total.valorVencendo)} até ${dia(a.ate)}</span></div>
+      <div class="kpi"><small>Produtos com lote</small><b>${controlam.length}</b><span class="dica">a venda tira o que vence primeiro</span></div></div>
+    ${tabela('Vencidos com saldo', a.vencidos, 'Nenhum lote vencido com saldo.')}
+    ${tabela('Vencem nos próximos 30 dias', a.vencendo, 'Nada vence nos próximos 30 dias.')}
+    ${podeMover ? `<form class="cx linha-form" method="post" action="/estoque/lotes">${hid(form)}<input type="hidden" name="acao" value="entrada">
+      <h2 style="margin:0 0 6px;width:100%">Entrada com lote</h2>
+      <label>Produto<select name="produto">${l.produtos.map((p) => `<option value="${esc(p.id)}">${esc(p.nome)}</option>`).join('')}</select></label>
+      <label>Quantidade<input name="quantidade" inputmode="decimal" size="6" required></label><label>Lote<input name="lote" maxlength="40" required size="10"></label>
+      <label>Validade<input name="validade" placeholder="dd/mm/aaaa" size="10"></label>${podeCusto ? '<label>Custo (un.)<input name="custo" inputmode="decimal" size="7"></label>' : ''}
+      ${depositos.length ? `<label>Depósito<select name="deposito">${depositos.map((d) => `<option value="${esc(d.id ?? '')}">${esc(d.nome)}</option>`).join('')}</select></label>` : ''}
+      <button class="bt3 forte" type="submit">Dar entrada</button></form>` : ''}
+    <div class="cx tab"><h2 style="margin:0 0 8px">Lotes com saldo</h2><table class="rel"><thead><tr><th>Produto</th><th>Lote</th><th>Depósito</th><th>Validade</th><th class="d">Saldo</th><th class="d">Entrou</th></tr></thead><tbody>
+      ${l.lotes.map((x) => `<tr><td data-r="Produto">${esc(x.produto)}</td><td data-r="Lote">${esc(x.lote)}</td><td data-r="Depósito">${esc(x.deposito)}</td><td data-r="Validade">${dia(x.validade)}</td><td data-r="Saldo" class="d">${qtd(x.quantidade)}</td><td data-r="Entrou" class="d">${qtd(x.entrou)}</td></tr>`).join('') || '<tr><td colspan="6">Nenhum lote ainda. A entrada pela nota do fornecedor traz o lote quando a nota informa.</td></tr>'}
+    </tbody></table></div>
+    ${podeMover && controlam.length ? `<div class="cx"><h2 style="margin:0 0 8px">Controla lote</h2><div class="dica" style="margin-bottom:8px">Desligar faz a venda parar de tirar dos lotes deste produto.</div>
+      ${controlam.map((p) => `<form method="post" action="/estoque/lotes" style="display:inline-block;margin:0 6px 6px 0">${hid(form)}<input type="hidden" name="acao" value="desligar"><input type="hidden" name="produto" value="${esc(p.id)}"><button class="bt3" type="submit">${esc(p.nome)}: desligar</button></form>`).join('')}</div>` : ''}`,
+  { voltar: ['/estoque', 'Estoque'], sub: 'A entrada registra o lote e a validade; a venda tira o que vence primeiro. Vencido com saldo: descarte ou devolva ao fornecedor.' });
 }

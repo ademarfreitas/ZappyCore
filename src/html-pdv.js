@@ -69,7 +69,7 @@ const ESTILO_CAIXA = `
 .qtd{width:90px;font:inherit;font-size:15px;padding:6px 8px;border:1px solid var(--borda);border-radius:8px}
 `;
 
-export function paginaAbrirCaixa({ dono, plano, form, nonce, recentes = [], erro = null, podeVerTurnos = false }) {
+export function paginaAbrirCaixa({ dono, plano, form, nonce, recentes = [], erro = null, podeVerTurnos = false, depositos = [] }) {
   const corpo = `${topo(dono, 'pdv', '', plano)}<style>${ESTILO_CAIXA}</style>
 <main class="env">
   <div class="secao" style="margin-top:0"><div><h1>PDV — frente de caixa</h1><div class="dica">Venda no balcão com leitor de código de barras, troco, Pix, cartão, caderneta, vale-troca e devolução.</div></div>
@@ -79,6 +79,7 @@ export function paginaAbrirCaixa({ dono, plano, form, nonce, recentes = [], erro
     <form method="post" action="/pdv/abrir"><input type="hidden" name="form" value="${esc(form)}">
       <label>Operador<input name="operador" value="${esc(dono.nome ?? '')}" maxlength="80" style="font-size:16px;font-weight:500"></label>
       <label>Fundo de troco (R$)<input name="fundo" inputmode="decimal" placeholder="0,00" autofocus autocomplete="off"></label>
+      ${depositos.length ? `<label>Vende do depósito<select name="deposito">${depositos.map((d) => `<option value="${esc(d.id ?? '')}">${esc(d.nome)}</option>`).join('')}</select></label>` : ''}
       <button class="bt" type="submit">Abrir o caixa</button>
     </form></section>
   ${podeVerTurnos && recentes.length ? `<section class="cx"><h2>Últimos caixas</h2><div style="overflow-x:auto"><table class="rel" style="margin-top:10px">
