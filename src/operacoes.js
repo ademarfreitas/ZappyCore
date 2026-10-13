@@ -156,8 +156,11 @@ export async function desfazOperacao(casaId, id, { doPdv = false } = {}) {
       // se nenhuma entrada DEPOIS dela mexeu no custo (aí o custo de hoje já não é o dela)
       if (e.custo_anterior !== null && e.custo_medio !== null && Math.abs(e.custo_medio - e.custo_anterior) > 0.00005) {
         const depois = (await c.query(
-          `SELECT 1 FROM estoque_movimento WHERE produto_id = $1 AND (criado_em, id) > ($2, $3) AND custo_medio IS DISTINCT FROM custo_anterior LIMIT 1`,
-          [e.produto_id, e.criado_em, e.id])).rowCount;
+          // a data vem do próprio banco (a do JavaScript perde os microssegundos e a linha se acharia "depois" dela mesma)
+          `SELECT 1 FROM estoque_movimento WHERE produto_id = $1 AND id <> $2
+              AND (criado_em, id) > (SELECT criado_em, id FROM estoque_movimento WHERE id = $2)
+              AND custo_medio IS DISTINCT FROM custo_anterior LIMIT 1`,
+          [e.produto_id, e.id])).rowCount;
         if (!depois) {
           await c.query('UPDATE produto SET custo = $3 WHERE id = $1 AND casa_id = $2 AND abs(custo - $4) < 0.00005',
             [e.produto_id, casaId, e.custo_anterior, e.custo_medio]);

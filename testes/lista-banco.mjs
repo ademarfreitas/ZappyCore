@@ -47,4 +47,5 @@ export const ARQUIVOS_COM_BANCO = [
   'livro-banco.test.mjs',
   'resultado-banco.test.mjs',
   'fechamento-banco.test.mjs',
+  'custo-devolucao-banco.test.mjs',
 ];
