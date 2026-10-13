@@ -125,6 +125,10 @@ try {
   x = await nota(n2);
   confere('corrigiu e emitiu: REAPROVEITA o nº 2 (rejeição não consome número)', x.status === 'autorizada' && x.numero === '2' && (await N.configDaCasa(casa)).proximo_nfce === 3, JSON.stringify({ s: x.status, n: x.numero, p: (await N.configDaCasa(casa)).proximo_nfce, m: x.mensagem }));
 
+  {
+    const cont = (await consulta('SELECT proximo_nfce, proximo_nfce_homologacao FROM fiscal_config WHERE casa_id = $1', [casa])).rows[0];
+    confere('numeração da homologação separada: o contador de produção continua no 1', Number(cont.proximo_nfce) === 1 && Number(cont.proximo_nfce_homologacao) === 3, JSON.stringify(cont));
+  }
   console.log('\ncontingência');
   modo = 'fora';
   const n3 = await venda();
@@ -132,6 +136,10 @@ try {
   x = await nota(n3);
   confere('sem SEFAZ: sai em contingência (tpEmis 9) e o cupom já imprime', r.contingencia && x.status === 'processando' && x.em_contingencia && x.chave[34] === '9'
     && /EMITIDA EM CONTINGÊNCIA/.test((await N.arquivoDaNota(casa, n3, 'pdf'))?.bytes.toString('utf8') ?? ''), JSON.stringify(r));
+  {
+    const i = await N.inutiliza(casa, { modelo: 'nfce', serie: x.serie, numero_inicial: x.numero, justificativa: 'Número pulado por falha do sistema na loja' });
+    confere('inutilizar o número da NFC-e em contingência: recusa', /contingência/.test(i.erro ?? ''), JSON.stringify(i));
+  }
   confere('cancelar antes de transmitir: avisa e não tenta', /contingência/.test((await N.cancela(casa, n3, 'Cliente desistiu da compra na loja')).erro ?? ''));
   modo = 'autoriza';
   let s = await N.sincroniza(casa, n3);

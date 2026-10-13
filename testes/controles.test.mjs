@@ -85,5 +85,15 @@ console.log('\n(14) permissões: relatórios sem financeiro; vendedor "só as pr
   confere('o gerente continua com elas', gerente.includes('cliente') && gerente.includes('funil'), J(gerente));
 }
 
+console.log('\n(15) nota editada: o pagamento nunca fica negativo');
+{
+  const { formasDoPdv } = await import('../src/fiscal/montagem.js');
+  const v = (f, t) => formasDoPdv(f, t).map((x) => x.valor_pagamento);
+  confere('sem edição: igual à venda (50 + 50)', J(v([{ meio: 'dinheiro', valor: 50 }, { meio: 'pix', valor: 50 }], 100)) === '[50,50]');
+  confere('nota baixou de 100 para 50 (90 dinheiro + 10 Pix): 45 + 5, nada negativo (antes 90 e −40)', J(v([{ meio: 'dinheiro', valor: 90 }, { meio: 'pix', valor: 10 }], 50)) === '[45,5]');
+  confere('nota subiu de 100 para 120: 60 + 60', J(v([{ meio: 'dinheiro', valor: 50 }, { meio: 'pix', valor: 50 }], 120)) === '[60,60]');
+  confere('o centavo fecha na última linha', J(v([{ meio: 'dinheiro', valor: 33.33 }, { meio: 'pix', valor: 33.33 }, { meio: 'pix', valor: 33.34 }], 100)) === '[33.33,33.33,33.34]');
+}
+
 console.log(`\n${passou} ok, ${falhou} falharam`);
 if (falhou) process.exit(1);

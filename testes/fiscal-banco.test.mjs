@@ -255,6 +255,9 @@ try {
   const nfeDev = focus.ultimo('POST', /\/v2\/nfe$/).corpo;
   confere('devolução emitida: finalidade 4, entrada, CFOP 1202, referência, sem pagamento', nfeDev.finalidade_emissao === 4 && nfeDev.tipo_documento === 0
     && nfeDev.items[0].cfop === '1202' && nfeDev.notas_referenciadas[0].chave_nfe === n2.chave && nfeDev.formas_pagamento[0].forma_pagamento === '90', JSON.stringify(nfeDev).slice(0, 300));
+  r = await posta(`/fiscal/notas/${idN2}/devolucao`, { form: S.tok }, S.ck);
+  const devs = Number((await consulta(`SELECT count(*) FROM nota_fiscal WHERE nota_origem_id = $1 AND status <> 'descartada'`, [idN2])).rows[0].count);
+  confere('a segunda devolução da mesma nota não nasce (antes duplicava com a quantidade cheia)', devs === 1, String(devs));
   r = await posta(`/fiscal/notas/${idN2}/cancelar`, { form: S.tok, justificativa: 'curta' }, S.ck);
   confere('cancelar com justificativa curta: recusado', /pelo menos 15/.test(await r.text()) && (await nota(idN2)).status === 'autorizada');
   r = await posta(`/fiscal/notas/${idN2}/cancelar`, { form: S.tok, justificativa: 'Mercadoria devolvida pelo cliente' }, S.ck);
