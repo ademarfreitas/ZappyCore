@@ -14,6 +14,7 @@ import { consulta, transacao } from '../banco.js';
 import { contasPdv, configPdv, recebiveisDoCartao } from './config.js';
 import { marcaOperacao, gravaOperacao, novaOperacao } from '../operacoes.js';
 import { normalizaDeposito } from '../deposito.js';
+import { registraBaixa } from '../baixas.js';
 
 const cent = (v) => Math.round((Number(v) || 0) * 100) / 100;
 export const FORMAS = { dinheiro: 'Dinheiro', pix: 'Pix', debito: 'Cartão de débito', credito: 'Cartão de crédito', caderneta: 'Caderneta (conta do cliente)', vale: 'Vale-troca' };
@@ -109,7 +110,8 @@ export async function recebeNoCaixa(casaId, sessaoId, { clienteId, valor, forma,
       sobra = cent(sobra - paga);
       antes.push({ id: m.id, valor_baixado: m.valor_baixado, situacao: m.situacao, baixado_em: m.baixado_em });
       const total = cent(m.valor_baixado + paga);
-      await c.query(`UPDATE movimento SET valor_baixado = $2, situacao = CASE WHEN $2 >= valor THEN 'baixado' ELSE 'pendente' END, baixado_em = $3::date WHERE id = $1`, [m.id, total, hoje]);
+      // uma linha no livro de pagamentos por conta paga (baixas.js), com a forma
+      await registraBaixa(c, { casaId, movimentoId: m.id, valor: paga, data: hoje, operacaoId: opId, meio: forma });
       if (total >= m.valor) quitadas++;
       // o dinheiro entrou na conta do PDV, não na que a conta foi anotada
       if (m.carteira_id && m.carteira_id !== destino) {

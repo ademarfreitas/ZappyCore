@@ -13,6 +13,7 @@
 import { consulta } from '../banco.js';
 import { regimeDa, irMensal, DEDUTIVEL_LIVRO_CAIXA, situacaoMei, parcelaIsentaMei, aliquotaEfetiva, ANEXO_DA_NATUREZA } from './regras.js';
 import { CATEGORIA } from '../relatorios.js';
+import { resultadoDoPeriodo } from '../resultado.js';
 
 const cent = (v) => Math.round((Number(v) || 0) * 100) / 100;
 const soma = (l, f) => cent(l.reduce((s, x) => s + (f(x) || 0), 0));
@@ -92,10 +93,11 @@ export async function despesasDoPeriodo(casaId, de, ate) {
 /** O que entrou e saiu DE VERDADE no período (caixa), com o tipo do cliente — base do carnê-leão. */
 export async function caixaDoPeriodo(casaId, de, ate) {
   const r = await consulta(
-    `SELECT m.tipo, m.categoria, m.valor_baixado::float AS pago, m.baixado_em::text AS dia, m.venda_id IS NOT NULL AS de_venda, cl.documento
-       FROM movimento m LEFT JOIN cliente cl ON cl.id = m.cliente_id
-      WHERE m.casa_id = $1 AND m.bolso = 'negocio' AND m.cancelado_em IS NULL AND m.tipo IN ('entrada', 'saida')
-        AND m.baixado_em BETWEEN $2::date AND $3::date AND m.valor_baixado > 0`, [casaId, de, ate]);
+    // pelo livro de pagamentos: cada pagamento no mês em que aconteceu (parcial incluído)
+    `SELECT m.tipo, m.categoria, b.valor::float AS pago, b.data::text AS dia, m.venda_id IS NOT NULL AS de_venda, cl.documento
+       FROM movimento_baixa b JOIN movimento m ON m.id = b.movimento_id LEFT JOIN cliente cl ON cl.id = m.cliente_id
+      WHERE b.casa_id = $1 AND m.bolso = 'negocio' AND m.cancelado_em IS NULL AND m.tipo IN ('entrada', 'saida')
+        AND b.data BETWEEN $2::date AND $3::date`, [casaId, de, ate]);
   const ent = r.rows.filter((x) => x.tipo === 'entrada');
   const sai = r.rows.filter((x) => x.tipo === 'saida');
   const porCategoria = {};
@@ -187,8 +189,9 @@ const mesDe = (chave) => {
 export async function fechamentoDoMes(casaId, chave) {
   const cfg = await configFiscal(casaId);
   const m = mesDe(chave);
-  const [vendas, despesas, caixa, aberto, fl] = await Promise.all([
-    vendasDoPeriodo(casaId, m.de, m.ate, cfg), despesasDoPeriodo(casaId, m.de, m.ate), caixaDoPeriodo(casaId, m.de, m.ate), emAbertoAte(casaId, m.ate), folha(casaId)]);
+  const [vendas, despesas, caixa, aberto, fl, res] = await Promise.all([
+    vendasDoPeriodo(casaId, m.de, m.ate, cfg), despesasDoPeriodo(casaId, m.de, m.ate), caixaDoPeriodo(casaId, m.de, m.ate), emAbertoAte(casaId, m.ate), folha(casaId),
+    resultadoDoPeriodo(casaId, m.de, m.ate)]);
   const receitas = somaReceitas(vendas);
   const porCategoria = {};
   for (const d of despesas) porCategoria[d.rotulo] = cent((porCategoria[d.rotulo] ?? 0) + d.valor);
@@ -198,7 +201,9 @@ export async function fechamentoDoMes(casaId, chave) {
   if (cfg.regime === 'autonomo') extra.carneLeao = carneLeao(caixa);
   return {
     cfg, mes: m, vendas, despesas, caixa, aberto, folha: fl, receitas, porCategoria,
-    totalDespesas, resultado: cent(receitas.total - totalDespesas),
+    // o resultado é o mesmo do painel e das DREs (resultado.js): transferência
+    // fora, estorno de fornecedor reduzindo o gasto e pró-labore abaixo dele
+    totalDespesas, resultado: res.resultado, prolaboreDoMes: res.distribuicao, sobra: res.sobra,
     pendencias: pendencias({ cfg, receitas, vendas, despesas, caixa, aberto }),
     ...extra,
   };

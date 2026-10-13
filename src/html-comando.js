@@ -84,6 +84,8 @@ export function tabelaDre(dre, { link = null, colunas = null } = {}) {
     ${total('= EBITDA', (d) => d.ebitda, 'forte', (d) => d.ebitdaPct)}
     ${grupo('financeiro', GRUPOS[4][1], '−')}
     ${total('= Resultado', (d) => d.resultado, 'forte', (d) => d.resultadoPct)}
+    ${cols.some((c) => c.d.distribuicao) ? `${total('− Pró-labore (retirada do dono)', (d) => -(d.distribuicao ?? 0), 'sub')}
+    ${total('= Sobra no negócio', (d) => d.sobra ?? d.resultado, 'sub')}` : ''}
   </tbody></table>`;
 }
 
