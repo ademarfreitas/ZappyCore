@@ -57,6 +57,7 @@ export async function movimentaCaixa(casaId, sessaoId, { tipo, valor, motivo = n
     if (v > r.esperado.dinheiro + 0.004) return { erro: `Não há tudo isso na gaveta: o esperado em dinheiro é R$ ${r.esperado.dinheiro.toFixed(2).replace('.', ',')}.` };
   }
   return transacao(async (c) => {
+    if (!(await c.query('SELECT 1 FROM caixa_sessao WHERE id = $1 AND casa_id = $2 AND fechado_em IS NULL FOR SHARE', [sessaoId, casaId])).rowCount) return { erro: 'O caixa não está aberto.' };
     const contas = await contasPdv(c, casaId);
     const [de, para] = tipo === 'sangria' ? [contas.gaveta, contas[outra]] : [contas[outra], contas.gaveta];
     const dia = hoje ?? (await c.query("SELECT (now() AT TIME ZONE 'America/Sao_Paulo')::date::text AS d")).rows[0].d;
@@ -83,7 +84,8 @@ export async function recebeNoCaixa(casaId, sessaoId, { clienteId, valor, forma,
   const cfg = await configPdv(casaId);
   const opId = novaOperacao();
   const r = await transacao(async (c) => {
-    const s = (await c.query('SELECT id FROM caixa_sessao WHERE id = $1 AND casa_id = $2 AND fechado_em IS NULL', [sessaoId, casaId])).rows[0];
+    // FOR SHARE: o fechamento (FOR UPDATE) espera este recebimento terminar
+    const s = (await c.query('SELECT id FROM caixa_sessao WHERE id = $1 AND casa_id = $2 AND fechado_em IS NULL FOR SHARE', [sessaoId, casaId])).rows[0];
     if (!s) return { erro: 'O caixa não está aberto.' };
     const cli = (await c.query('SELECT id, nome FROM cliente WHERE id = $1 AND casa_id = $2', [clienteId, casaId])).rows[0];
     if (!cli) return { erro: 'Cliente não encontrado.' };
@@ -139,20 +141,22 @@ export async function recebeNoCaixa(casaId, sessaoId, { clienteId, valor, forma,
  * entrou em cada forma, sangrias, suprimentos, cancelamentos e o dinheiro que
  * deveria estar na gaveta.
  */
-export async function resumoDoCaixa(casaId, sessaoId) {
-  const s = (await consulta(
+export async function resumoDoCaixa(casaId, sessaoId, c = null) {
+  // dentro do fechamento, lê pela mesma transação (a que travou o caixa)
+  const q = c ? (sql, p) => c.query(sql, p) : consulta;
+  const s = (await q(
     `SELECT id, numero, operador, aberto_em, fechado_em, fundo_troco::float AS fundo, contado, esperado AS esperado_gravado, diferenca::float AS diferenca, observacao
        FROM caixa_sessao WHERE id = $1 AND casa_id = $2`, [sessaoId, casaId])).rows[0];
   if (!s) return null;
   const [vendas, formas, ops, porOp, extras] = await Promise.all([
-    consulta(`SELECT count(*)::int AS n, COALESCE(sum(total), 0)::float AS total FROM venda WHERE casa_id = $1 AND caixa_sessao_id = $2 AND status = 'confirmada'`, [casaId, sessaoId]),
-    consulta(`SELECT p.forma, sum(p.valor)::float AS valor, sum(p.troco)::float AS troco, count(*)::int AS n
+    q(`SELECT count(*)::int AS n, COALESCE(sum(total), 0)::float AS total FROM venda WHERE casa_id = $1 AND caixa_sessao_id = $2 AND status = 'confirmada'`, [casaId, sessaoId]),
+    q(`SELECT p.forma, sum(p.valor)::float AS valor, sum(p.troco)::float AS troco, count(*)::int AS n
                 FROM venda_pagamento p JOIN venda v ON v.id = p.venda_id
                WHERE v.casa_id = $1 AND v.caixa_sessao_id = $2 AND v.status = 'confirmada' GROUP BY p.forma`, [casaId, sessaoId]),
-    consulta(`SELECT tipo, COALESCE(sum(valor), 0)::float AS valor, count(*)::int AS n FROM caixa_operacao WHERE casa_id = $1 AND sessao_id = $2 GROUP BY tipo`, [casaId, sessaoId]),
-    consulta(`SELECT tipo, forma, COALESCE(sum(valor), 0)::float AS valor FROM caixa_operacao
+    q(`SELECT tipo, COALESCE(sum(valor), 0)::float AS valor, count(*)::int AS n FROM caixa_operacao WHERE casa_id = $1 AND sessao_id = $2 GROUP BY tipo`, [casaId, sessaoId]),
+    q(`SELECT tipo, forma, COALESCE(sum(valor), 0)::float AS valor FROM caixa_operacao
                WHERE casa_id = $1 AND sessao_id = $2 AND tipo IN ('recebimento', 'devolucao') GROUP BY tipo, forma`, [casaId, sessaoId]),
-    consulta(`SELECT COALESCE(sum((SELECT sum(taxa) FROM venda_pagamento p WHERE p.venda_id = v.id)), 0)::float AS taxas,
+    q(`SELECT COALESCE(sum((SELECT sum(taxa) FROM venda_pagamento p WHERE p.venda_id = v.id)), 0)::float AS taxas,
                      COALESCE(sum(v.desconto), 0)::float AS descontos
                 FROM venda v WHERE v.casa_id = $1 AND v.caixa_sessao_id = $2 AND v.status = 'confirmada'`, [casaId, sessaoId]),
   ]);
@@ -182,35 +186,41 @@ export async function resumoDoCaixa(casaId, sessaoId) {
 /**
  * Fecha com o que foi CONTADO. Grava o esperado junto (o relatório Z não muda
  * depois, mesmo que alguém desfaça uma venda amanhã).
+ *
+ * O caixa fica travado (FOR UPDATE) do cálculo do esperado até gravar o
+ * fechamento. Vendas, recebimentos, sangrias e devoluções pegam a mesma linha
+ * com FOR SHARE: as que já estavam no meio terminam antes do cálculo, e as que
+ * chegam depois encontram o caixa fechado. Antes, com 12 vendas ao mesmo tempo
+ * do fechamento, o relatório Z contava 8 e as outras 4 ficavam fora da conta.
  */
 export async function fechaCaixa(casaId, sessaoId, { contado, observacao = null, hoje = null }) {
   const dinheiro = cent(contado?.dinheiro);
   if (!(dinheiro >= 0)) return { erro: 'Informe quanto dinheiro há na gaveta (pode ser zero).' };
-  const r = await resumoDoCaixa(casaId, sessaoId);
-  if (!r) return { erro: 'Caixa não encontrado.' };
-  if (r.sessao.fechado_em) return { erro: 'Este caixa já foi fechado.' };
   const contadoLimpo = Object.fromEntries(['dinheiro', 'pix', 'debito', 'credito'].map((k) => [k, contado?.[k] === '' || contado?.[k] === undefined || contado?.[k] === null ? null : cent(contado[k])]));
   contadoLimpo.dinheiro = dinheiro;
-  const diferenca = cent(dinheiro - r.esperado.dinheiro);
-  const fechou = await transacao(async (c) => {
-    const ok = await c.query(
+  return transacao(async (c) => {
+    const trava = (await c.query('SELECT fechado_em FROM caixa_sessao WHERE id = $1 AND casa_id = $2 FOR UPDATE', [sessaoId, casaId])).rows[0];
+    if (!trava) return { erro: 'Caixa não encontrado.' };
+    if (trava.fechado_em) return { erro: 'Este caixa já foi fechado.' };
+    const r = await resumoDoCaixa(casaId, sessaoId, c);
+    const diferenca = cent(dinheiro - r.esperado.dinheiro);
+    await c.query(
       `UPDATE caixa_sessao SET fechado_em = now(), contado = $3, esperado = $4, diferenca = $5, observacao = $6
-        WHERE id = $1 AND casa_id = $2 AND fechado_em IS NULL RETURNING id`,
+        WHERE id = $1 AND casa_id = $2`,
       [sessaoId, casaId, JSON.stringify(contadoLimpo), JSON.stringify({ ...r.esperado, vendas: r.vendas, porForma: r.porForma }), diferenca, observacao ? String(observacao).slice(0, 300) : null]);
-    if (!ok.rowCount) return false;
-    // a diferença vira lançamento: falta é despesa (diferença de caixa); sobra entra como venda não registrada
+    // a diferença vira lançamento: falta é despesa (diferença de caixa); sobra é
+    // "sobra de caixa" — dinheiro que entrou, mas não é faturamento (não conta
+    // no teto do MEI nem na receita da DRE; fica no resultado financeiro)
     if (Math.abs(diferenca) >= 0.01) {
       const contas = await contasPdv(c, casaId);
       const dia = hoje ?? (await c.query("SELECT (now() AT TIME ZONE 'America/Sao_Paulo')::date::text AS d")).rows[0].d;
       await c.query(
         `INSERT INTO movimento (casa_id, tipo, valor, data_fato, data_caixa, situacao, bolso, categoria, carteira_id, valor_baixado, baixado_em)
          VALUES ($1, $2, $3, $4, $4, 'baixado', 'negocio', $5, $6, $3, $4)`,
-        [casaId, diferenca < 0 ? 'saida' : 'entrada', Math.abs(diferenca), dia, diferenca < 0 ? 'quebra_caixa' : 'venda', contas.gaveta]);
+        [casaId, diferenca < 0 ? 'saida' : 'entrada', Math.abs(diferenca), dia, diferenca < 0 ? 'quebra_caixa' : 'sobra_caixa', contas.gaveta]);
     }
-    return true;
+    return { ok: true, diferenca, esperado: r.esperado, resumo: r };
   });
-  if (!fechou) return { erro: 'Este caixa já foi fechado.' };
-  return { ok: true, diferenca, esperado: r.esperado, resumo: r };
 }
 
 /** Os últimos caixas (para o dono conferir os turnos). */

@@ -217,7 +217,9 @@ export async function vendePdv(casaId, p, ctx) {
         const ja = (await c.query('SELECT id, numero, total::float AS total FROM venda WHERE casa_id = $1 AND pdv_envio = $2', [casaId, envio])).rows[0];
         if (ja) return { ok: true, repetida: true, vendaId: ja.id, numero: ja.numero, total: ja.total, troco: v.troco };
       }
-      const sessao = (await c.query('SELECT id FROM caixa_sessao WHERE id = $1 AND casa_id = $2 AND (fechado_em IS NULL OR $3)', [ctx.sessaoId, casaId, !!ctx.offline])).rows[0];
+      // FOR SHARE: vendas ao mesmo tempo não se travam entre si, mas o fechamento
+      // (FOR UPDATE) espera todas terminarem — e a que chega depois vê o caixa fechado
+      const sessao = (await c.query('SELECT id FROM caixa_sessao WHERE id = $1 AND casa_id = $2 AND (fechado_em IS NULL OR $3) FOR SHARE', [ctx.sessaoId, casaId, !!ctx.offline])).rows[0];
       if (!sessao) return { erro: 'O caixa está fechado. Abra o caixa para vender.' };
 
       // cliente: o escolhido na lista, ou um nome novo (cadastrado na hora)

@@ -92,6 +92,45 @@ try {
     const de = await vendePdv(casa, corpo, { sessaoId: cx.id, pessoaId: null, hoje: off.dia, offline: true });
     confere('reenviada da fila: não grava duas vezes', de.repetida === true && de.vendaId === r.vendaId, J(de));
   }
+
+  console.log('\n(7) fechamento do caixa com vendas ao mesmo tempo');
+  {
+    const { vendePdv } = await import('../src/pdv/venda.js');
+    const { abreCaixa, fechaCaixa } = await import('../src/pdv/caixa.js');
+    const casa = await novaCasa('Controles Fechamento', { plano: 'pdv' });
+    const cx = await abreCaixa(casa, { operador: 'Bia', fundo: 50 });
+    const venda = () => vendePdv(casa, { envio: crypto.randomUUID(), itens: [{ descricao: 'Café', quantidade: 1, preco: 10 }], pagamentos: [{ forma: 'dinheiro', valor: 10, recebido: 10 }] },
+      { sessaoId: cx.id, pessoaId: null, hoje: HOJE });
+    const antes = await Promise.all([venda(), venda()]);
+    // 12 vendas e o fechamento disparados juntos
+    const corrida = Array.from({ length: 12 }, venda);
+    corrida.splice(5, 0, fechaCaixa(casa, cx.id, { contado: { dinheiro: 0 } }));
+    const res = await Promise.all(corrida);
+    const fecho = res[5];
+    const vendas = res.filter((_, i) => i !== 5);
+    const aceitas = antes.filter((x) => x.ok).length + vendas.filter((x) => x.ok).length;
+    const recusadas = vendas.filter((x) => /fechado/.test(x.erro ?? '')).length;
+    confere('fechou', fecho.ok === true, J(fecho));
+    confere('cada venda ou entrou ou ouviu "caixa fechado"', aceitas + recusadas === 14, J({ aceitas, recusadas }));
+    const banco = await umaLinha(`SELECT count(*)::int AS n, COALESCE(sum(total), 0)::float AS t FROM venda WHERE caixa_sessao_id = $1 AND status = 'confirmada'`, [cx.id]);
+    const z = await umaLinha('SELECT esperado FROM caixa_sessao WHERE id = $1', [cx.id]);
+    confere('o relatório Z conta todas as vendas gravadas no caixa', z.esperado.vendas.quantas === banco.n && banco.n === aceitas && z.esperado.vendas.total === banco.t, J({ z: z.esperado.vendas, banco }));
+    confere('o esperado em dinheiro = fundo + vendas', z.esperado.dinheiro === 50 + banco.t, J(z.esperado));
+
+    console.log('\nsobra de caixa não é venda');
+    const { resultado } = await import('../src/consultas.js');
+    const cx2 = await abreCaixa(casa, { operador: 'Bia', fundo: 0 });
+    await vendePdv(casa, { envio: crypto.randomUUID(), itens: [{ descricao: 'Bolo', quantidade: 1, preco: 30 }], pagamentos: [{ forma: 'dinheiro', valor: 30, recebido: 30 }] }, { sessaoId: cx2.id, pessoaId: null, hoje: HOJE });
+    const fat0 = (await resultado(casa, '2026-01-01', '2099-12-31')).faturamento;
+    const f2 = await fechaCaixa(casa, cx2.id, { contado: { dinheiro: 35 }, hoje: HOJE });
+    confere('sobrou 5', f2.ok && f2.diferenca === 5, J(f2));
+    const sobra = await umaLinha(`SELECT tipo, categoria, valor::float AS valor FROM movimento WHERE casa_id = $1 AND categoria = 'sobra_caixa'`, [casa]);
+    confere('a sobra entra na gaveta como "sobra de caixa"', sobra?.tipo === 'entrada' && sobra.valor === 5, J(sobra));
+    const fat1 = (await resultado(casa, '2026-01-01', '2099-12-31')).faturamento;
+    confere('o faturamento não muda com a sobra', fat1 === fat0, J({ fat0, fat1 }));
+    const nVendas = await umaLinha(`SELECT count(*)::int AS n FROM movimento WHERE casa_id = $1 AND categoria = 'venda' AND venda_id IS NULL`, [casa]);
+    confere('nenhum lançamento de venda sem venda', nVendas.n === 0, J(nVendas));
+  }
 } catch (e) {
   falhou++;
   console.log('  FALHOU a suíte quebrou', e.stack ?? e.message);
