@@ -49,7 +49,7 @@ async function tabelas(casaId, chave, hoje) {
       ['   vendas para empresas (CNPJ)', f.receitas.porCliente.pj],
       ['Despesas do mês (pela data do gasto)', f.totalDespesas],
       ...Object.entries(f.porCategoria).map(([k, v]) => [`   ${k}`, v]),
-      ['Resultado (receita − despesas)', f.resultado],
+      ['Resultado (o mesmo do painel; pró-labore à parte)', f.resultado],
       ['Dinheiro que entrou no mês (caixa)', f.caixa.entrou],
       ['Dinheiro que saiu no mês (caixa)', f.caixa.saiu],
       ['Pró-labore pago no mês', f.caixa.prolabore],

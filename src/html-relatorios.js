@@ -311,6 +311,8 @@ function corpoDre(d) {
       ${linha('= Lucro bruto', a.lucroBruto, a.margemBruta === null ? '' : `<span class="cinza">margem bruta ${String(a.margemBruta).replace('.', ',')}%</span>`)}
       ${linha('− Contas do negócio', a.despesas)}
       ${linha('= Resultado do período', a.resultado, a.resultado < 0 ? '<span class="barro">no vermelho</span>' : '<span class="verde">no azul</span>')}
+      ${a.distribuicao ? `${linha('− Retirada do dono (pró-labore)', a.distribuicao, '<span class="cinza">o que o dono tirou do que o negócio gerou</span>')}
+      ${linha('= Sobra no negócio', a.sobra)}` : ''}
     </tbody></table>
     ${grupo('Custo do que foi vendido', d.custos)}
     ${a.compraParaEstoque ? `<div class="dica" style="margin-top:6px">Compras de mercadoria no período: ${reais(a.compraParaEstoque)}. Elas viram estoque e entram no custo quando a mercadoria é vendida.</div>` : ''}

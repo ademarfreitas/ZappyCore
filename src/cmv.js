@@ -22,9 +22,10 @@
  *     receita do mês da VENDA; o abatimento a devolve àquele mês, e a dedução
  *     fica no mês da devolução.
  *
- * Este módulo dá esses números por empresa e por mês; quem monta a DRE
- * (relatorios.js, gerencial.js, consultas.js) soma. É o ponto de encaixe do
- * CMV no módulo único de "resultado do mês".
+ * Este módulo dá esses números por empresa e por mês. O resultado do mês
+ * (resultado.js, a regra única do painel, das DREs e do contador) pega o CMV
+ * pelo gancho cmvDoPeriodo → cmvParaResultado e soma as linhas de
+ * linhasDeAjuste; nenhuma tela calcula isso por conta própria.
  */
 import { consulta } from './banco.js';
 
@@ -113,23 +114,38 @@ export async function ajustesDoPeriodo(casaIds, de, ate) {
 }
 
 /**
- * Aplica os ajustes ao resultado simples ({ faturamento, custos, despesas }
- * por tipo_dre). Pura. Devolve a receita bruta (vendas do caixa + vale-troca
- * + abatimentos), as devoluções, a receita líquida e o custo com o CMV no
- * lugar da compra de mercadoria (quem controla estoque).
+ * O CMV para o resultado do mês (o gancho de resultado.js → cmvDoPeriodo):
+ * o número quando a empresa controla estoque, null quando não controla (aí a
+ * compra de mercadoria continua sendo o custo).
  */
-export function ajustaResultado(base, a) {
-  const x = a ?? { cmv: 0, compraMercadoria: 0, devolucoes: 0, valeTroca: 0, abatimentos: 0, controlaEstoque: false };
-  const receitaBruta = cent((base.faturamento ?? 0) + x.valeTroca + x.abatimentos);
-  const devolucoes = cent(x.devolucoes);
-  const receitaLiquida = cent(receitaBruta - devolucoes);
-  const custos = x.controlaEstoque ? cent((base.custos ?? 0) - x.compraMercadoria + x.cmv) : cent(base.custos ?? 0);
-  return {
-    receitaBruta, devolucoes, receitaLiquida, custos,
-    cmv: x.controlaEstoque ? x.cmv : null,
-    compraParaEstoque: x.controlaEstoque ? x.compraMercadoria : 0,
-    controlaEstoque: !!x.controlaEstoque,
-  };
+export async function cmvParaResultado(casaId, de, ate) {
+  const a = (await ajustesDoPeriodo([casaId], de, ate)).porCasa[casaId];
+  return a?.controlaEstoque ? a.cmv : null;
+}
+
+/**
+ * As linhas do resultado que não estão nos movimentos, no formato de
+ * resultado.js (linhasDoResultado): a devolução (dedução: tipo_dre receita,
+ * grupo dedução — o DRE simples tira do faturamento, o gerencial mostra entre
+ * a receita bruta e a líquida), a venda paga com vale-troca e o abatimento da
+ * conta a receber (de volta à receita do mês da venda). Com `porMes`, uma
+ * linha por mês.
+ */
+export async function linhasDeAjuste(casaIds, de, ate, { porMes = false } = {}) {
+  const a = await ajustesDoPeriodo(casaIds, de, ate);
+  const out = [];
+  for (const [casa, x] of Object.entries(a.porCasa)) {
+    const fontes = porMes ? Object.values(x.meses) : [{ ...x, mes: null }];
+    for (const m of fontes) {
+      const l = (categoria, rotulo, tipoDre, grupo, tipo, total) => {
+        if (total) out.push({ casa_id: casa, centro_id: null, categoria, rotulo, tipo_dre: tipoDre, grupo, tipo, mes: m.mes, total: cent(total) });
+      };
+      l('devolucao_venda', ROTULO_DEVOLUCOES, 'receita', 'deducao', 'saida', m.devolucoes);
+      l('venda_vale', ROTULO_VALE, 'receita', 'receita', 'entrada', m.valeTroca);
+      l('venda', 'Venda', 'receita', 'receita', 'entrada', m.abatimentos);
+    }
+  }
+  return out;
 }
 
 /**

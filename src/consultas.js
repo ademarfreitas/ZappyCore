@@ -7,8 +7,8 @@
 import { consulta } from './banco.js';
 import { analisa } from './analise.js';
 import { decifra } from './cifra.js';
-import { LIVRO_DO_CAIXA } from './caixa.js';
-import { ajustesDoPeriodo, ajustaResultado } from './cmv.js';
+import { BAIXAS, LIVRO_DO_CAIXA, MEXE_NO_CAIXA } from './caixa.js';
+import { resultadoDoPeriodo, resultadoPorMes } from './resultado.js';
 
 const num = (v) => Number(v ?? 0);
 const cent = (v) => Math.round(Number(v ?? 0) * 100) / 100;
@@ -26,92 +26,29 @@ export function mesAnterior(data) {
   return mes(m === 1 ? `${a - 1}-12-01` : `${a}-${String(m - 1).padStart(2, '0')}-01`);
 }
 
-/**
- * O mês a que um lançamento pertence no RESULTADO. Gasto parcelado (IPTU em
- * 10x, compra em 3x) conta no mês de cada parcela — como o dono sente no
- * bolso; antes as 10 parcelas caíam todas no mês da compra e o lucro do mês
- * despencava. Venda parcelada continua no mês da venda (é quando se vendeu).
- */
-export const competencia = (m = 'm') =>
-  `(CASE WHEN ${m}.tipo = 'saida' AND ${m}.parcela_total IS NOT NULL THEN ${m}.data_caixa ELSE ${m}.data_fato END)`;
+// A regra do resultado mora em resultado.js (uma só para painel, tendência e
+// DREs). `competencia` e `resultadoPorMes` continuam exportados daqui para quem
+// já os importava.
+export { competencia, resultadoPorMes } from './resultado.js';
 
 /**
- * Faturamento, custos, despesas e resultado de um período.
+ * Faturamento, custos, despesas e resultado de um período — resultado.js.
  * A classificação vem da categoria — o usuário nunca separa custo de despesa.
  */
 export async function resultado(casaId, de, ate, bolso = 'negocio') {
-  const r = await consulta(
-    `SELECT c.tipo_dre, COALESCE(SUM(m.valor), 0) AS total
-       FROM movimento m
-       JOIN categoria c ON c.id = m.categoria
-      WHERE m.casa_id = $1 AND m.bolso = $2
-        AND m.tipo <> 'transferencia'
-        AND m.cancelado_em IS NULL
-        AND ${competencia()} BETWEEN $3 AND $4
-      GROUP BY c.tipo_dre`,
-    [casaId, bolso, de, ate],
-  );
-
-  const por = Object.fromEntries(r.rows.map((x) => [x.tipo_dre, num(x.total)]));
-  // negócio: CMV no lugar da compra de mercadoria e devolução deduzindo a receita (cmv.js)
-  const aj = bolso === 'negocio'
-    ? ajustaResultado({ faturamento: por.receita ?? 0, custos: por.custo ?? 0 }, (await ajustesDoPeriodo([casaId], de, ate)).porCasa[casaId])
-    : { receitaBruta: por.receita ?? 0, receitaLiquida: por.receita ?? 0, devolucoes: 0, custos: por.custo ?? 0 };
-  const faturamento = aj.receitaLiquida;
-  const custos = aj.custos;
-  const despesas = por.despesa ?? 0;
-  const lucroBruto = faturamento - custos;
-  const resultado = lucroBruto - despesas;
-
+  const r = await resultadoDoPeriodo(casaId, de, ate, { bolso });
   return {
-    // faturamento = receita líquida (já sem as devoluções do período)
-    faturamento,
-    receitaBruta: aj.receitaBruta,
-    devolucoes: aj.devolucoes,
-    custos,
-    despesas,
-    lucroBruto,
-    resultado,
+    faturamento: r.faturamento,
+    custos: r.custos,
+    despesas: r.despesas,
+    lucroBruto: r.lucroBruto,
+    resultado: r.resultado,
+    // pró-labore e retirada do sócio: abaixo do resultado (resultado.js)
+    distribuicao: r.distribuicao,
+    sobra: r.sobra,
     // "de cada R$ 100 vendidos, sobraram R$ X" — mais claro que percentual
-    sobraPorCem: faturamento > 0 ? Math.round((resultado / faturamento) * 100) : null,
+    sobraPorCem: r.sobraPorCem,
   };
-}
-
-/** Os últimos N meses de resultado, para as barrinhas de tendência. */
-export async function resultadoPorMes(casaId, ate, meses = 6, bolso = 'negocio') {
-  const r = await consulta(
-    `SELECT to_char(date_trunc('month', ${competencia()}), 'YYYY-MM') AS competencia,
-            COALESCE(SUM(CASE WHEN c.tipo_dre = 'receita' THEN m.valor ELSE -m.valor END), 0) AS total
-       FROM movimento m
-       JOIN categoria c ON c.id = m.categoria
-      WHERE m.casa_id = $1 AND m.bolso = $2
-        AND m.tipo <> 'transferencia' AND m.cancelado_em IS NULL
-        AND ${competencia()} >= (date_trunc('month', $3::date) - interval '${meses - 1} months')
-        AND ${competencia()} < (date_trunc('month', $3::date) + interval '1 month')
-      GROUP BY 1 ORDER BY 1`,
-    [casaId, bolso, ate],
-  );
-
-  const achado = Object.fromEntries(r.rows.map((x) => [x.competencia, num(x.total)]));
-  // negócio: os mesmos ajustes do resultado do mês (cmv.js), mês a mês
-  if (bolso === 'negocio') {
-    const [a0, m0] = ate.split('-').map(Number);
-    const ini = new Date(Date.UTC(a0, m0 - meses, 1)).toISOString().slice(0, 10);
-    const fim = new Date(Date.UTC(a0, m0, 0)).toISOString().slice(0, 10);
-    const aj = (await ajustesDoPeriodo([casaId], ini, fim)).porCasa[casaId];
-    for (const [k, x] of Object.entries(aj?.meses ?? {})) {
-      const delta = x.valeTroca + x.abatimentos - x.devolucoes + (aj.controlaEstoque ? x.compraMercadoria - x.cmv : 0);
-      achado[k] = cent((achado[k] ?? 0) + delta);
-    }
-  }
-  const saida = [];
-  const [a, m] = ate.split('-').map(Number);
-  for (let i = meses - 1; i >= 0; i--) {
-    const d = new Date(Date.UTC(a, m - 1 - i, 1));
-    const chave = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
-    saida.push({ competencia: chave, total: achado[chave] ?? 0 });
-  }
-  return saida;
 }
 
 /** Contas em aberto: vencidas e a vencer, por sentido. */
@@ -492,11 +429,11 @@ export async function analitico(casaId, hoje, semanas = 13) {
     // Saída por semana completa, últimas 12. Semana e não dia: dia tem zero
     // demais e a mediana de zeros não diz nada.
     consulta(
-      `SELECT date_trunc('week', baixado_em)::date AS semana, SUM(valor) AS total
-         FROM movimento
-        WHERE casa_id = $1 AND bolso = 'negocio' AND tipo = 'saida' AND cancelado_em IS NULL
-          AND baixado_em >= date_trunc('week', $2::date) - interval '12 weeks'
-          AND baixado_em <  date_trunc('week', $2::date)
+      `SELECT date_trunc('week', b.data)::date AS semana, SUM(b.valor) AS total
+         FROM ${BAIXAS}
+        WHERE ${MEXE_NO_CAIXA} AND m.tipo = 'saida'
+          AND b.data >= date_trunc('week', $2::date) - interval '12 weeks'
+          AND b.data <  date_trunc('week', $2::date)
         GROUP BY 1`,
       [casaId, hoje]),
 
