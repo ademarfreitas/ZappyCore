@@ -30,7 +30,7 @@
  */
 import { textoCobranca } from './negocio.js';
 import { EXEMPLOS } from './perguntas.js';
-import { pode, PLANOS, PLANO_DO_TESTE } from './planos.js';
+import { pode, PLANOS, PLANO_DO_TESTE, textoDoAtraso } from './planos.js';
 import { NOME, FAVICON, logotipo } from './marca.js';
 
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -757,6 +757,7 @@ export function seloDoPlano(plano, destino = '/planos') {
     return `<a class="plano teste" href="${destino}" title="Teste grátis até ${ddmm(plano.testeAte)}">${esc(plano.nome)}${prazo(d === 0 ? 'último dia de teste' : `teste · ${d} ${d === 1 ? 'dia' : 'dias'}`)}</a>`;
   }
   if (plano.venceu) return `<a class="plano venceu" href="${destino}">${esc(plano.nome)}${prazo('plano vencido')}</a>`;
+  if (plano.emAtraso) return `<a class="plano venceu" href="${destino}" title="Pagamento atrasado">${esc(plano.nome)}${prazo('pagamento atrasado')}</a>`;
   if (plano.restam === null || plano.restam === undefined) return `<a class="plano" href="${destino}">${esc(plano.nome)}</a>`;
   const d = plano.restam;
   const texto = d === 0 ? 'vence hoje' : d === 1 ? 'vence amanhã' : `${d} dias`;
@@ -885,7 +886,8 @@ export function topo(dono, ativo = 'painel', busca = '', plano = null) {
     ${conta}
   </div>
 </header>${pl?.leitura ? `
-<div class="so-leitura" role="status">🔒 <b>Somente leitura.</b> ${pl.venceu ? 'O plano venceu' : 'A conta ainda não tem um plano ativo'} — nada é apagado; você vê e exporta tudo. Para lançar, <a href="${assinar}">escolha um plano</a> (a partir de R$ ${PLANOS.essencial.mensal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/mês) — libera na hora do pagamento.</div>` : ''}
+<div class="so-leitura" role="status">🔒 <b>Somente leitura.</b> ${pl.venceu ? 'O plano venceu' : 'A conta ainda não tem um plano ativo'} — nada é apagado; você vê e exporta tudo. Para lançar, <a href="${assinar}">escolha um plano</a> (a partir de R$ ${PLANOS.essencial.mensal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/mês) — libera na hora do pagamento.</div>` : ''}${pl?.emAtraso ? `
+<div class="so-leitura" role="status">⚠️ ${esc(textoDoAtraso(pl))} ${titular ? '<a href="/assinatura#pix">Pagar com Pix agora</a>' : 'Avise o responsável pela conta.'}</div>` : ''}
 ${tabbar}`;
 }
 
@@ -992,7 +994,8 @@ function blocoCobranca(c, dono) {
     : '';
 
   return `<div class="secao"><div><h1>Cobrar</h1>
-      <div class="dica">A mensagem já vai escrita. Você confere e aperta enviar — nada sai sozinho.</div></div></div>
+      <div class="dica">A mensagem já vai escrita. Você confere e aperta enviar — nada sai sozinho.</div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><a class="bt2" href="/cobranca/regua">Cobrança automática</a><a class="bt2" href="/cobranca/boletos">Boletos</a></div></div>
   <div class="duas">
     ${grupo('Vencidas', c.vencidas, c.totalVencido, true, 'Ninguém em atraso. 👏')}
     ${grupo(`Vencem em até ${c.dias} dias`, c.aVencer, c.totalAVencer, false, 'Nada vencendo nesta semana.')}

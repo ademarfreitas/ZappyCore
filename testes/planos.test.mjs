@@ -4,7 +4,7 @@
 import {
   PLANOS, ORDEM, RECURSOS, planoEfetivo, pode, planoQueTem, noLimite, fimDoTeste,
   textoTrancado, textoDosPlanos, DIAS_DE_TESTE, podeLancar, textoSemPlano,
-  CICLOS, diasAte, vencimentoDoCiclo, frasePrazo,
+  CICLOS, diasAte, vencimentoDoCiclo, frasePrazo, DIAS_DE_TOLERANCIA, textoDoAtraso,
 } from '../src/planos.js';
 import { seloDoPlano } from '../src/html.js';
 
@@ -125,6 +125,30 @@ confere('selo do vencido avisa', /class="plano venceu"/.test(seloDoPlano(venceu)
 confere('selo sem plano é vazio', seloDoPlano(null) === '');
 confere('selo sem vencimento não fala de dias', !seloDoPlano(essencial).includes('dias'));
 confere('nenhum selo tem undefined', ![mensal, anual, venceu, essencial, depois].some((p) => /undefined|NaN/.test(seloDoPlano(p))));
+
+console.log('\ntolerância do atraso (5 dias)');
+{
+  // venceu em 01/10; a assinatura está viva (tolerancia vem do banco)
+  const viva = { plano: 'empresa', plano_ciclo: 'mensal', plano_ate: '2026-10-01', tolerancia: true };
+  const dia = (d) => planoEfetivo(viva, `2026-10-${String(d).padStart(2, '0')}`);
+  confere('são 5 dias, e o teste grátis continua zerado', DIAS_DE_TOLERANCIA === 5 && DIAS_DE_TESTE === 0);
+  const d4 = dia(5);
+  confere('dia 4 de atraso: continua liberado, em atraso', d4.codigo === 'empresa' && !d4.leitura && podeLancar(d4) && d4.emAtraso && d4.diasDeAtraso === 4 && !d4.venceu, JSON.stringify(d4));
+  confere('dia 4: até 06/10, falta 1 dia de tolerância', d4.toleranciaAte === '2026-10-06' && d4.toleranciaRestam === 1);
+  const d5 = dia(6);
+  confere('dia 5 de atraso: ainda liberado (último dia)', !d5.leitura && d5.emAtraso && d5.toleranciaRestam === 0);
+  const d6 = dia(7);
+  confere('dia 6 de atraso: somente leitura, "venceu"', d6.leitura && !podeLancar(d6) && d6.venceu && !d6.emAtraso && d6.codigo === 'nenhum');
+  confere('no dia do vencimento não é atraso', !dia(1).emAtraso && !dia(1).leitura && dia(1).restam === 0);
+  const semAss = planoEfetivo({ ...viva, tolerancia: false }, '2026-10-02');
+  confere('sem assinatura viva (cancelou, estornou): sem tolerância — leitura no dia seguinte', semAss.leitura && semAss.venceu);
+  const t = textoDoAtraso(d4);
+  confere('o aviso diz há quantos dias, até quando e que o Pix libera na hora', /atrasado há 4 dias/.test(t) && /até 06\/10/.test(t) && /Pix/.test(t) && /na hora/.test(t), t);
+  confere('no último dia, o aviso diz que é o último', /Hoje é o último dia/.test(textoDoAtraso(d5)));
+  confere('"planos" no WhatsApp leva o aviso do atraso', textoDosPlanos(d4, 'https://x.test').includes('atrasado há 4 dias'));
+  confere('selo em atraso avisa, sem dias negativos', /pagamento atrasado/.test(seloDoPlano(d4)) && !/-\d/.test(seloDoPlano(d4)));
+  confere('sem undefined no atraso', !/undefined|NaN/.test(t + seloDoPlano(d4) + textoDosPlanos(d4)));
+}
 
 console.log(`\n${passou} ok, ${falhou} falharam\n`);
 process.exitCode = falhou ? 1 : 0;

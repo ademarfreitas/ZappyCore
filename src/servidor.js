@@ -89,6 +89,8 @@ import { expiraCobrancas } from './pdv/maquininha.js';
 import { rotasDoCrm, crmDaFicha } from './crm/web.js';
 import { respostaCrm } from './crm/zap.js';
 import { rotasDaEmpresaConfig } from './empresa-config.js';
+import { rotasDaCobranca } from './cobranca/web.js';
+import { rodaRegua, ehSair, descadastraPorTelefone, textoDoDescadastro } from './cobranca/regua.js';
 import { rotasDeCompras } from './compras/web.js';
 import { rotasDeEstoque } from './estoque-web.js';
 import { registraAviso, avisosRecentes, naoLidos, marcaLidos, preferenciaDeAvisos, salvaPreferenciaDeAvisos, PREFERENCIAS } from './avisos.js';
@@ -292,6 +294,9 @@ function entradaDe(mensagem) {
     const escolha = mensagem.interactive?.button_reply ?? mensagem.interactive?.list_reply;
     if (escolha) return { tipo: 'escolha', id: escolha.id, texto: escolha.title };
   }
+  // botão de resposta rápida de uma mensagem-modelo (o "SAIR" da cobrança
+  // automática): chega como type 'button' e vale como o texto escrito
+  if (mensagem.type === 'button' && mensagem.button?.text) return { tipo: 'texto', texto: mensagem.button.text };
   return null;
 }
 
@@ -361,6 +366,19 @@ async function responde(mensagem, valor) {
 
 async function conversa(de, entrada, origem = 'texto') {
   let estado = await carregaConversa(de);
+
+  // SAIR de quem recebeu cobrança automática (cobranca/regua.js): o cliente
+  // da empresa para de receber cobrança e campanha. Só quando o número já foi
+  // cobrado pelo Zappy — senão o "sair" é de outra conversa — e nunca no meio
+  // das perguntas da empresa, onde "sair" é parar de responder.
+  if (temBanco() && entrada?.tipo === 'texto' && ehSair(entrada.texto) && !estado?.empresa?.campo) {
+    const empresas = await descadastraPorTelefone(de).catch((e) => { console.error('descadastro:', e.message); return []; });
+    if (empresas.length) {
+      console.log(`descadastro da cobrança: ${mascara(de)}`);
+      await enviaTexto(de, textoDoDescadastro(empresas));
+      return;
+    }
+  }
 
   // Direitos do titular: valem em qualquer ponto, até sem aceite dos termos
   // novos — ninguém pode ficar preso sem conseguir sair.
@@ -3985,6 +4003,13 @@ function empresaConfigWeb() {
   return rotasDeEmpresaConfig;
 }
 
+/** Cobrança automática e boletos (cobranca/web.js). */
+let rotasDeCobrancaMontadas = null;
+function cobrancaWeb() {
+  rotasDeCobrancaMontadas ??= rotasDaCobranca({ donoOuEntrar, html, tokenDoForm, corpoCru, corpoRecusado, cabecalhosSeguros, hojeISO, envia: { texto: enviaTexto, modelo: enviaModelo } });
+  return rotasDeCobrancaMontadas;
+}
+
 /** A entrada pela NF-e de compra (compras/web.js). */
 let rotasDeComprasMontadas = null;
 function comprasWeb() {
@@ -4113,6 +4138,8 @@ const servidor = http.createServer(async (req, res) => {
     if (temBanco() && await estoqueWeb()(req, res, url)) return;
     // Minha Empresa: recebimentos/maquininha e código de barras/balança
     if (temBanco() && await empresaConfigWeb()(req, res, url)) return;
+    // cobrança automática (régua) e boletos
+    if (temBanco() && await cobrancaWeb()(req, res, url)) return;
     // CRM: hoje, clientes por segmento, funil e campanhas
     if (temBanco() && await crmWeb()(req, res, url)) return;
 
@@ -4258,6 +4285,21 @@ servidor.listen(PORTA, () => {
       .catch((e) => console.error('lembretes falharam:', e.message));
     setTimeout(lembra, 60_000).unref();
     setInterval(lembra, 60 * 60 * 1000).unref();
+  }
+  // Régua de cobrança dos clientes das empresas (cobranca/regua.js): de hora
+  // em hora, só onde REGUA_COBRANCA=1 (produção) — pelo mesmo motivo do
+  // lembrete do teste. O horário comercial é conferido lá dentro.
+  if (temBanco() && process.env.REGUA_COBRANCA === '1') {
+    const cobra = () => rodaRegua(hojeISO(), { modelo: enviaModelo }, {
+      appUrl: APP_URL,
+      avisa: async (casaId, texto) => {
+        const t = (await consulta("SELECT telefone FROM pessoa WHERE casa_id = $1 AND papel = 'titular' AND telefone IS NOT NULL LIMIT 1", [casaId])).rows[0]?.telefone;
+        if (t) await enviaTexto(t, texto);
+      },
+    }).then((r) => { if (r.enviadas || r.aguardando || r.falharam) console.log(`régua de cobrança: ${r.enviadas} enviadas, ${r.aguardando} para aprovar, ${r.falharam} falharam`); })
+      .catch((e) => console.error('régua de cobrança falhou:', e.message));
+    setTimeout(cobra, 150_000).unref();
+    setInterval(cobra, 60 * 60 * 1000).unref();
   }
   // Zappy Diário e alertas proativos (diario.js): a cada 15 min, só onde
   // RESUMO_DIARIO=1 (produção) — pelo mesmo motivo do lembrete do teste.

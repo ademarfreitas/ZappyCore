@@ -179,9 +179,11 @@ export const fechoDaCobranca = (negocio) =>
   `Agradecemos,\n${negocio}`;
 
 const dataBR = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
-const prazo = (vencimento, diasAtraso) => (diasAtraso > 0
+const prazo = (vencimento, diasAtraso, diasAteVencer = null) => (diasAtraso > 0
   ? `venceu em ${dataBR(vencimento)}, há ${diasAtraso} ${diasAtraso === 1 ? 'dia' : 'dias'}`
-  : `vence em ${dataBR(vencimento)}`);
+  : diasAteVencer === 0 ? `vence hoje (${dataBR(vencimento)})` : `vence em ${dataBR(vencimento)}`);
+/** "venceu em 10/10/2026, há 3 dias" · "vence hoje (13/10/2026)" — a régua manda isso na mensagem-modelo. */
+export { prazo as prazoDaCobranca };
 
 /**
  * A mensagem de cobrança.
@@ -192,29 +194,35 @@ const prazo = (vencimento, diasAtraso) => (diasAtraso > 0
  *
  * O total aparece UMA vez só, e só quando há mais de uma conta: com uma conta
  * só, o valor já está na frase, e repetir logo abaixo parece cobrança dobrada.
+ *
+ * `pix` (a chave da empresa, já com o tipo: "CNPJ 11.222…") entra antes do
+ * fecho: quem tem a chave na mão paga na hora. `fecho` troca o pedido de
+ * comprovante quando a mensagem sai pelo Zappy (cobrança automática): a
+ * resposta cairia no Zappy, não com o dono.
  */
-export function textoCobranca({ cliente, valor, vencimento, diasAtraso, negocio, itens = null }) {
+export function textoCobranca({ cliente, valor, vencimento, diasAtraso, negocio, itens = null, pix = null, fecho = null }) {
   const lista = Array.isArray(itens) ? itens : [];
   const abertura = `Oi, ${cliente}! Tudo bem?\n\n`;
+  const fim = (pix ? `Para pagar por Pix, a chave é: ${pix}\n\n` : '') + (fecho ?? fechoDaCobranca(negocio));
 
   if (lista.length > 1) {
     const linhas = lista.map((x) => {
       const oque = x.oQueE ? `${x.oQueE}\n  ` : '';
-      return `• ${oque}${reais(x.valor)} — ${prazo(x.vencimento, x.diasAtraso)}`;
+      return `• ${oque}${reais(x.valor)} — ${prazo(x.vencimento, x.diasAtraso, x.diasAteVencer)}`;
     }).join('\n');
     const soma = lista.reduce((s, x) => s + Number(x.valor), 0);
     return abertura +
       'Passando para lembrar dos valores que estão em aberto:\n\n' +
       `${linhas}\n\n` +
       `Total: ${reais(cent(soma))}\n\n` +
-      fechoDaCobranca(negocio);
+      fim;
   }
 
   const uma = lista[0] ?? null;
   const oque = uma?.oQueE ? `\nReferente a: ${uma.oQueE}.\n` : '';
   return abertura +
-    `Passando para lembrar do valor de ${reais(uma?.valor ?? valor)}, que ${prazo(uma?.vencimento ?? vencimento, uma?.diasAtraso ?? diasAtraso)}.\n${oque}\n` +
-    fechoDaCobranca(negocio);
+    `Passando para lembrar do valor de ${reais(uma?.valor ?? valor)}, que ${prazo(uma?.vencimento ?? vencimento, uma?.diasAtraso ?? diasAtraso, uma?.diasAteVencer)}.\n${oque}\n` +
+    fim;
 }
 
 // --------------------------------------------------------------- DRE

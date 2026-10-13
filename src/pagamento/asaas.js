@@ -75,6 +75,11 @@ export const assinatura = (id) => chama('GET', `/subscriptions/${q(id)}`);
 export const atualizaAssinatura = (id, dados) => chama('PUT', `/subscriptions/${q(id)}`, dados);
 export const removeAssinatura = (id) => chama('DELETE', `/subscriptions/${q(id)}`);
 export const cobranca = (id) => chama('GET', `/payments/${q(id)}`);
+/**
+ * O Pix de uma cobrança em aberto: { payload (copia e cola), encodedImage, expirationDate }.
+ * É o que vai no aviso do atraso — pagar sem sair da tela libera o plano na hora.
+ */
+export const pixDaCobranca = (id) => chama('GET', `/payments/${q(id)}/pixQrCode`);
 /** Cobrança avulsa (fora da assinatura) — a diferença de quem sobe de plano no meio do período. */
 export const criaCobranca = (dados) => chama('POST', '/payments', dados);
 /** As cobranças da assinatura, da mais nova para a mais velha (o provedor devolve em páginas; 20 bastam). */

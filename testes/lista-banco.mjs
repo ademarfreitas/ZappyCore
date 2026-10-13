@@ -53,4 +53,6 @@ export const ARQUIVOS_COM_BANCO = [
   'maquininha2-banco.test.mjs',
   'conciliacao2-banco.test.mjs',
   'estoque2-banco.test.mjs',
+  'regua-banco.test.mjs',
+  'boleto-banco.test.mjs',
 ];

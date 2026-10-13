@@ -339,6 +339,8 @@ export function permissaoDaRota(metodo, caminho) {
   if (c === '/financeiro' || c.startsWith('/financeiro/')) return 'financeiro.ver';
   if (c.startsWith('/receber/') || c.startsWith('/pagar/')) return 'financeiro.lancar';
   if (c.startsWith('/cobrar/')) return 'cobrar';
+  // cobrança automática e boletos (cobranca/web.js): é cobrar; ligar a régua é conferido lá ("empresa")
+  if (c === '/cobranca' || c.startsWith('/cobranca/')) return 'cobrar';
   if (c === '/historico') return 'historico';
   if (c === '/historico/desfazer') return 'historico';
   if (c === '/perguntar') return 'relatorios';
