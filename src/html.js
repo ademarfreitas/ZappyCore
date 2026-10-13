@@ -991,7 +991,8 @@ function blocoCobranca(c, dono) {
     : '';
 
   return `<div class="secao"><div><h1>Cobrar</h1>
-      <div class="dica">A mensagem já vai escrita. Você confere e aperta enviar — nada sai sozinho.</div></div></div>
+      <div class="dica">A mensagem já vai escrita. Você confere e aperta enviar — nada sai sozinho.</div></div>
+      <a class="bt2" href="/cobranca/regua">Cobrança automática</a></div>
   <div class="duas">
     ${grupo('Vencidas', c.vencidas, c.totalVencido, true, 'Ninguém em atraso. 👏')}
     ${grupo(`Vencem em até ${c.dias} dias`, c.aVencer, c.totalAVencer, false, 'Nada vencendo nesta semana.')}

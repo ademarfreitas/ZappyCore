@@ -106,6 +106,8 @@ export function mede(linhas, hoje) {
     c.maior = c.total > 0 && c.total >= corte;
     c.aniversarioEm = diasParaAniversario(c.aniversario, hoje);
     c.ofertas = !!c.ofertas_aceite_em;
+    // respondeu SAIR a uma cobrança do Zappy (cobranca/regua.js): não recebe campanha nenhuma
+    c.descadastrado = !!c.descadastrado_em;
   }
   return { clientes: base, ritmoLoja: loja };
 }
@@ -123,7 +125,7 @@ export async function clientesComMedidas(casaId, hoje) {
          GROUP BY cliente_id),
       e AS (SELECT cliente_id, array_agg(etiqueta ORDER BY etiqueta) AS etiquetas FROM cliente_etiqueta WHERE casa_id = $1 GROUP BY cliente_id)
      SELECT c.id, c.nome, c.telefone, c.cidade, c.uf, c.aniversario::text AS aniversario, c.origem,
-            c.ofertas_aceite_em, c.proximo_contato::text AS proximo_contato, c.proximo_passo, c.criado_em::date::text AS desde,
+            c.ofertas_aceite_em, c.descadastrado_em, c.proximo_contato::text AS proximo_contato, c.proximo_passo, c.criado_em::date::text AS desde,
             COALESCE(a.compras, 0) AS compras, COALESCE(a.total, 0) AS total, a.primeira, a.ultima, COALESCE(a.dias, 0) AS dias,
             COALESCE(d.deve, 0) AS deve, COALESCE(e.etiquetas, '{}') AS etiquetas
        FROM cliente c LEFT JOIN a ON a.cliente_id = c.id LEFT JOIN d ON d.cliente_id = c.id LEFT JOIN e ON e.cliente_id = c.id

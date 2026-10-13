@@ -279,6 +279,21 @@ export async function proximasAVencer(casaId, hoje, dias = 7, bolso = 'negocio')
 }
 
 /**
+ * O que a conta é, em uma linha, para o CLIENTE entender — não para o dono.
+ * `x` é uma linha com venda, data_venda, itens, descrição cifrada e parcela
+ * (a consulta de paraCobrar; a régua de cobrança usa a mesma).
+ */
+export function oQueEDaConta(x) {
+  const desc = x.descricao_cifrada ? decifra(x.descricao_cifrada, x.descricao_chave) : null;
+  const partes = [];
+  if (x.venda) partes.push(`venda #${x.venda}${x.data_venda ? ` de ${x.data_venda.slice(8, 10)}/${x.data_venda.slice(5, 7)}` : ''}`);
+  if (x.itens) partes.push(x.itens);
+  else if (desc) partes.push(desc);
+  if (x.parcela_total) partes.push(`parcela ${x.parcela_n}/${x.parcela_total}`);
+  return partes.join(' · ') || null;
+}
+
+/**
  * A carteira de cobrança: por CLIENTE, não por título.
  *
  * Cobrança se manda para uma pessoa, não para uma nota. Quem deve três
@@ -320,21 +335,13 @@ export async function paraCobrar(casaId, hoje, dias = 7, bolso = 'negocio') {
       WHERE m.casa_id = $1 AND m.bolso = $2 AND m.tipo = 'entrada'
         AND m.situacao = 'pendente' AND m.cancelado_em IS NULL
         AND m.valor > m.valor_baixado AND m.data_caixa <= $4::date
+        -- parcela da maquininha é a operadora pagando a loja, não dívida do cliente
+        AND m.auto_liquida IS NOT TRUE
       ORDER BY m.data_caixa, m.criado_em`,
     [casaId, bolso, hoje, ate],
   );
   const dia = (a, b) => Math.round((Date.parse(`${a}T12:00:00Z`) - Date.parse(`${b}T12:00:00Z`)) / 86400000);
-
-  /** O que a conta é, em uma linha, para o CLIENTE entender — não para o dono. */
-  const oQueE = (x) => {
-    const desc = x.descricao_cifrada ? decifra(x.descricao_cifrada, x.descricao_chave) : null;
-    const partes = [];
-    if (x.venda) partes.push(`venda #${x.venda}${x.data_venda ? ` de ${x.data_venda.slice(8, 10)}/${x.data_venda.slice(5, 7)}` : ''}`);
-    if (x.itens) partes.push(x.itens);
-    else if (desc) partes.push(desc);
-    if (x.parcela_total) partes.push(`parcela ${x.parcela_n}/${x.parcela_total}`);
-    return partes.join(' · ') || null;
-  };
+  const oQueE = oQueEDaConta;
 
   const porCliente = new Map();
   for (const x of r.rows) {
