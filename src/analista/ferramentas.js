@@ -68,7 +68,7 @@ async function numerosDeVendas(ctx, de, ate) {
   const [fv, pv] = filtroDeVendedor(ctx, 4);
   const p = [ctx.casaId, de, ate, ...pv];
   const base = `v.casa_id = $1 AND v.data BETWEEN $2 AND $3${fv}`;
-  const [v, i, c] = await Promise.all([
+  const [v, i, c, vl] = await Promise.all([
     consulta(`SELECT count(*)::int AS vendas, COALESCE(sum(total), 0)::float AS faturamento, COALESCE(sum(desconto), 0)::float AS desc_venda,
                      count(DISTINCT cliente_id)::int AS clientes, count(DISTINCT data)::int AS dias_com_venda
                 FROM venda v WHERE ${base} AND v.status = 'confirmada'`, p),
@@ -77,12 +77,21 @@ async function numerosDeVendas(ctx, de, ate) {
                      COALESCE(sum(vi.total - vi.custo) FILTER (WHERE vi.custo_unitario > 0), 0)::float AS lucro
                 FROM venda_item vi JOIN venda v ON v.id = vi.venda_id WHERE ${base} AND v.status = 'confirmada'`, p),
     consulta(`SELECT count(*)::int AS n, COALESCE(sum(total), 0)::float AS valor FROM venda v WHERE ${base} AND v.status = 'cancelada'`, p),
+    // pago com vale-troca ou cashback: não é dinheiro novo e o painel não conta
+    // como faturamento (venda de 200 com 10 de cashback = 190 no painel). Sem
+    // isto a IA dizia 200 e o painel 190. O crédito de quem pagou a mais
+    // (origem 'credito') já entrou como receita na venda (credito-cliente.js).
+    consulta(`SELECT COALESCE(sum(pg.valor), 0)::float AS valor FROM venda_pagamento pg JOIN venda v ON v.id = pg.venda_id JOIN vale vl ON vl.id = pg.vale_id
+               WHERE ${base} AND v.status = 'confirmada' AND pg.forma = 'vale' AND vl.origem <> 'credito'`, p),
   ]);
   const x = v.rows[0], y = i.rows[0];
+  const comVale = cent(vl.rows[0].valor);
+  const fat = cent(x.faturamento - comVale);
   const r = {
-    de, ate, vendas: x.vendas, faturamento: cent(x.faturamento),
-    ticket_medio: x.vendas ? cent(x.faturamento / x.vendas) : 0,
-    media_por_dia: cent(x.faturamento / (diasEntre(de, ate) + 1)),
+    de, ate, vendas: x.vendas, faturamento: fat,
+    ...(comVale > 0 ? { vendido_bruto: cent(x.faturamento), pago_com_vale_ou_cashback: comVale } : {}),
+    ticket_medio: x.vendas ? cent(fat / x.vendas) : 0,
+    media_por_dia: cent(fat / (diasEntre(de, ate) + 1)),
     dias_com_venda: x.dias_com_venda, clientes_identificados: x.clientes,
     itens_vendidos: cent(y.itens), descontos: cent(x.desc_venda + y.desc_itens),
     canceladas: { vendas: c.rows[0].n, valor: cent(c.rows[0].valor) },

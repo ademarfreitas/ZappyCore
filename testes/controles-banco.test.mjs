@@ -304,6 +304,25 @@ try {
     confere('mesmosNumeros: tom diferente com os mesmos números passa', mesmosNumeros('Faturou R$ 10,00 (5%)', 'Você faturou R$ 10,00, alta de 5%') && !mesmosNumeros('R$ 10', 'R$ 11'));
     await consulta('DELETE FROM uso WHERE telefone = $1', [tel]).catch(() => {});
   }
+
+  console.log('\n(13) faturamento da IA = o do painel, com cashback/vale');
+  {
+    const { FERRAMENTAS } = await import('../src/analista/ferramentas.js');
+    const { acessoDoPerfil } = await import('../src/perfis.js');
+    const { resultado } = await import('../src/consultas.js');
+    const { vendePdv } = await import('../src/pdv/venda.js');
+    const { abreCaixa } = await import('../src/pdv/caixa.js');
+    const casa = await novaCasa('Controles IA Painel', { plano: 'crm' });
+    const cli = (await umaLinha(`INSERT INTO cliente (casa_id, nome) VALUES ($1, 'Lia') RETURNING id`, [casa])).id;
+    await consulta(`INSERT INTO vale (casa_id, codigo, cliente_id, valor, saldo, origem) VALUES ($1, 'CASH2345', $2, 10, 10, 'cashback')`, [casa, cli]);
+    const cx = await abreCaixa(casa, { operador: 'Ana', fundo: 0 });
+    const v = await vendePdv(casa, { envio: crypto.randomUUID(), itens: [{ descricao: 'Kit', quantidade: 1, preco: 200 }], cliente: { id: cli },
+      pagamentos: [{ forma: 'vale', valor: 10, vale: 'CASH2345' }, { forma: 'dinheiro', valor: 190, recebido: 190 }] }, { sessaoId: cx.id, pessoaId: null, hoje: HOJE });
+    confere('venda de 200 com 10 de cashback', v.ok === true, J(v));
+    const painel = (await resultado(casa, '2026-10-01', '2026-10-31')).faturamento;
+    const ia = await FERRAMENTAS.find((f) => f.nome === 'vendas_resumo').roda({ casaId: casa, hoje: HOJE, acesso: acessoDoPerfil({ titular: true }) }, { de: '2026-10-01', ate: '2026-10-31', comparar: false });
+    confere('IA e painel dizem 190 (a IA mostra o bruto 200 e os 10 de cashback à parte)', painel === 190 && ia.atual.faturamento === 190 && ia.atual.vendido_bruto === 200 && ia.atual.pago_com_vale_ou_cashback === 10, J({ painel, ia: ia.atual }));
+  }
 } catch (e) {
   falhou++;
   console.log('  FALHOU a suíte quebrou', e.stack ?? e.message);
