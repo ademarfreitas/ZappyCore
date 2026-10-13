@@ -224,13 +224,14 @@ export class EstoqueInsuficiente extends Error {
  * A linha do produto fica travada até o fim da transação: duas vendas ao
  * mesmo tempo não conseguem, juntas, passar do que tem.
  */
-export async function baixaNaVenda(c, casaId, { produto: nome, quantidade, vendaId }) {
+export async function baixaNaVenda(c, casaId, { produto: nome, quantidade, vendaId, permiteNegativo = false }) {
   if (!nome || !quantidade) return null;
   const p = await achaProduto(casaId, nome, c);
   if (!p) return null;
   if (p.tipo !== 'produto') return { produto: p, servico: true };
   const tem = Number((await c.query('SELECT estoque FROM produto WHERE id = $1 FOR UPDATE', [p.id])).rows[0].estoque);
-  if (tem - Number(quantidade) < -0.0005) throw new EstoqueInsuficiente(p, tem, Number(quantidade));
+  // venda feita sem internet já saiu da loja: grava e deixa o negativo à mostra (avisoDeEstoque)
+  if (!permiteNegativo && tem - Number(quantidade) < -0.0005) throw new EstoqueInsuficiente(p, tem, Number(quantidade));
   const r = await c.query(
     'UPDATE produto SET estoque = estoque - $2, atualizado_em = now() WHERE id = $1 RETURNING estoque',
     [p.id, quantidade]);

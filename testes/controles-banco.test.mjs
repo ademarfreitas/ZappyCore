@@ -61,6 +61,37 @@ try {
     const set = await umaLinha(`SELECT count(*)::int AS n FROM venda WHERE casa_id = $1 AND data < '2026-10-01'`, [casa]);
     confere('setembro continua sem venda nova', set.n === 0, J(set));
   }
+
+  console.log('\n(2) venda feita sem internet: entra com estoque negativo e no caixa original');
+  {
+    const { vendePdv, vendaOffline } = await import('../src/pdv/venda.js');
+    const { abreCaixa, fechaCaixa } = await import('../src/pdv/caixa.js');
+    const { criaProduto } = await import('../src/cadastro.js');
+    const casa = await novaCasa('Controles Offline', { plano: 'pdv' });
+    const sal = (await criaProduto(casa, { nome: 'Salgado Off', preco: 10, custo: 4, estoque: 1, estoque_minimo: 0 })).produto;
+    const cx = await abreCaixa(casa, { operador: 'Ana', fundo: 0 });
+    await fechaCaixa(casa, cx.id, { contado: { dinheiro: 0 } });
+    const corpo = { envio: crypto.randomUUID(), itens: [{ produtoId: sal.id, quantidade: 3, preco: 10 }], pagamentos: [{ forma: 'dinheiro', valor: 30, recebido: 30 }] };
+    // venda normal (online) com o caixa fechado e sem estoque: recusada
+    const online = await vendePdv(casa, corpo, { sessaoId: cx.id, pessoaId: null, hoje: HOJE });
+    confere('online: caixa fechado recusa', /fechado/.test(online.erro ?? ''), J(online));
+    const ontem = new Date(Date.now() - 86400000);
+    const off = await vendaOffline(casa, { ...corpo, offline: true, sessao: cx.id, feitaEm: ontem.toISOString() });
+    confere('vendaOffline acha o caixa (fechado) e o dia da venda', off?.sessao.id === cx.id && off.sessao.fechado_em && off.dia === ontem.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }), J(off));
+    confere('sem offline: true não vale como venda offline', (await vendaOffline(casa, { ...corpo, sessao: cx.id })) === null);
+    const outra = await novaCasa('Controles Offline 2', { plano: 'pdv' });
+    confere('caixa de outra empresa não vale', (await vendaOffline(outra, { ...corpo, offline: true, sessao: cx.id })) === null);
+    const futura = await vendaOffline(casa, { ...corpo, offline: true, sessao: cx.id, feitaEm: new Date(Date.now() + 86400000 * 3).toISOString() });
+    confere('hora do aparelho no futuro: fica hoje', futura.dia === new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }), J(futura));
+    const r = await vendePdv(casa, corpo, { sessaoId: cx.id, pessoaId: null, hoje: off.dia, offline: true });
+    confere('offline: grava mesmo com o caixa fechado e só 1 em estoque', r.ok === true, J(r));
+    const v = await umaLinha('SELECT caixa_sessao_id AS sessao_id, data::text AS data, total::float AS total FROM venda WHERE id = $1', [r.vendaId]);
+    confere('no caixa original, no dia em que foi feita, R$ 30', v.sessao_id === cx.id && v.data === off.dia && v.total === 30, J(v));
+    const est = await umaLinha('SELECT estoque::float AS e FROM produto WHERE id = $1', [sal.id]);
+    confere('estoque fica negativo (1 - 3 = -2), à mostra', est.e === -2, J(est));
+    const de = await vendePdv(casa, corpo, { sessaoId: cx.id, pessoaId: null, hoje: off.dia, offline: true });
+    confere('reenviada da fila: não grava duas vezes', de.repetida === true && de.vendaId === r.vendaId, J(de));
+  }
 } catch (e) {
   falhou++;
   console.log('  FALHOU a suíte quebrou', e.stack ?? e.message);

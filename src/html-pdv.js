@@ -178,6 +178,7 @@ body:has(.pdv){padding:0!important;background:#EEF1F5;overflow:hidden}
 .leitor.bip i{background:#F5C450;box-shadow:0 0 0 4px rgba(245,196,80,.35)}
 .fila{display:none;background:#F5C450!important;color:#3B2A00!important;border-color:#F5C450!important}
 .fila.tem{display:inline-flex}
+.recusada{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--borda)}.recusada>span{flex:1 1 180px}
 .pdv-corpo{display:grid;grid-template-columns:minmax(0,1fr) 430px;min-height:0}
 .lado-prod{display:flex;flex-direction:column;min-height:0;padding:14px;gap:12px}
 .busca{display:flex;gap:8px}
@@ -590,7 +591,9 @@ function conclui(pin){var bt=$('#p-add');if(bt.disabled)return;bt.disabled=true;
     if(r.precisaAprovacao){return pedePin(r.motivo,r.errado,function(p){conclui(p);});}
     conclui.envio=null;if(r.erro){E.pagos=[];guarda();pinta2();escolhe(forma,true);msg(r.erro,true);return;}fim(r,troco,tel);})
   .catch(function(e){libera();if(e&&e.recusada){conclui.envio=null;E.pagos=[];guarda();pinta2();msg(e.message,true);return;}
-    conclui.envio=null;var f=fila();delete corpo.aprovacao;f.push(corpo);salvaFila(f);fim({numero:null,offline:true,total:total(),corpo:corpo,troco:troco},troco,tel);});}
+    conclui.envio=null;var f=fila();delete corpo.aprovacao;
+    // sem internet: leva o caixa e a hora em que a venda aconteceu (o servidor grava nesse caixa, mesmo que já fechado)
+    corpo.offline=true;corpo.sessao=D.sessao;corpo.feitaEm=new Date().toISOString();f.push(corpo);salvaFila(f);fim({numero:null,offline:true,total:total(),corpo:corpo,troco:troco},troco,tel);});}
 // resposta que não é JSON: 5xx ou queda = sem internet (vai para a fila); 4xx = recusada (não adianta repetir)
 function envia(corpo){return fetch('/pdv/venda',{method:'POST',headers:{'content-type':'application/json','x-form':D.form},body:JSON.stringify(corpo)}).then(function(r){
   if(r.status>=500)throw new Error('servidor');return r.json().catch(function(){if(r.status>=400){var e=new Error(r.status===403?'Sessão expirada. Recarregue a página.':'O servidor recusou a venda.');e.recusada=true;throw e;}throw new Error('resposta');});});}
@@ -685,11 +688,31 @@ sondaAgente();setInterval(sondaAgente,60000);
 $('#ok-nova').addEventListener('click',function(){fecha('#m-ok');busca.focus();});
 var fila=function(){try{return JSON.parse(localStorage.getItem(FILA)||'[]');}catch(e){return [];}};
 var salvaFila=function(f){try{localStorage.setItem(FILA,JSON.stringify(f));}catch(e){}var b=$('#fila');b.textContent=f.length+(f.length===1?' venda':' vendas')+' sem internet';b.classList.toggle('tem',f.length>0);};
+// A venda da fila que o servidor recusa (desconto sem PIN, caderneta acima do
+// limite, sessão expirada) NUNCA é descartada: o cliente já pagou e levou. Ela
+// passa para "para o gerente resolver" — reenviar (com o PIN, se for o caso)
+// ou apagar com confirmação. Antes ela sumia com um aviso de 3 segundos.
+var RECUSADAS='pdv-recusadas-'+D.casa;
+var recusadas=function(){try{return JSON.parse(localStorage.getItem(RECUSADAS)||'[]');}catch(e){return [];}};
+var salvaRecusadas=function(l){try{localStorage.setItem(RECUSADAS,JSON.stringify(l));}catch(e){}var b=$('#recusadas');b.textContent=l.length+(l.length===1?' venda':' vendas')+' para o gerente';b.classList.toggle('tem',l.length>0);};
+var guardaRecusada=function(x,motivo,pin){var l=recusadas().filter(function(y){return y.corpo.envio!==x.envio;});l.push({corpo:x,motivo:motivo,pin:!!pin,quando:Date.now()});salvaRecusadas(l);};
 function sobeFila(){var f=fila();if(!f.length||sobeFila.ocupado)return;sobeFila.ocupado=true;var x=f[0];
   var tira=function(){var g=fila().filter(function(y){return y.envio!==x.envio;});salvaFila(g);sobeFila.ocupado=false;return g;};
-  envia(x).then(function(r){var g=tira();if(r.erro||r.precisaAprovacao)msg('Uma venda guardada não subiu: '+(r.erro||r.motivo+' (refaça com o gerente)'),true);if(g.length)sobeFila();})
-  .catch(function(e){if(e&&e.recusada){tira();msg('Uma venda guardada foi recusada: '+e.message,true);return;}sobeFila.ocupado=false;});}
-salvaFila(fila());setInterval(sobeFila,15000);window.addEventListener('online',sobeFila);sobeFila();
+  envia(x).then(function(r){if(r.erro||r.precisaAprovacao){guardaRecusada(x,r.erro||r.motivo,r.precisaAprovacao);msg('Uma venda guardada precisa do gerente: '+(r.erro||r.motivo),true);}var g=tira();if(g.length)sobeFila();})
+  .catch(function(e){if(e&&e.recusada){guardaRecusada(x,e.message,false);tira();msg('Uma venda guardada precisa do gerente: '+e.message,true);return;}sobeFila.ocupado=false;});}
+salvaFila(fila());salvaRecusadas(recusadas());setInterval(sobeFila,15000);window.addEventListener('online',sobeFila);sobeFila();
+function abreRecusadas(){var l=recusadas(),box=$('#l-recusadas');box.textContent='';if(!l.length){fecha('#m-recusadas');return;}
+  l.forEach(function(x){var tot=r2((x.corpo.pagamentos||[]).reduce(function(s,p){return s+(Number(p.valor)||0);},0));
+    var tira=function(){salvaRecusadas(recusadas().filter(function(y){return y.corpo.envio!==x.corpo.envio;}));abreRecusadas();};
+    var manda=function(pin){var c=Object.assign({},x.corpo);if(pin)c.aprovacao={pin:pin};envia(c).then(function(r){
+      if(r.precisaAprovacao)return pedePin(r.motivo,r.errado,manda);if(r.erro){x.motivo=r.erro;guardaRecusada(x.corpo,r.erro,false);abreRecusadas();return msg(r.erro,true);}
+      tira();msg('Venda nº '+r.numero+' registrada.');}).catch(function(e){msg(e&&e.message?e.message:'Sem internet. Tente de novo depois.',true);});};
+    box.appendChild(el('div',{class:'recusada'},[el('span',{},[brl(tot)+' · '+(x.corpo.itens||[]).length+' itens'+(x.corpo.cliente?' · '+x.corpo.cliente.nome:''),el('br'),
+      el('small',{text:new Date(x.quando).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+' · '+(x.motivo||'recusada')})]),
+      el('button',{type:'button',class:'bp ok',onclick:function(){if(x.pin)pedePin(x.motivo,false,manda);else manda(null);},text:x.pin?'Aprovar com PIN':'Enviar de novo'}),
+      el('button',{type:'button',class:'bp',onclick:function(){if(confirm('Apagar esta venda do aparelho? Ela não vai para o caixa nem baixa o estoque. Só faça isso se o cliente não levou a mercadoria.'))tira();},text:'Apagar'})]));});
+  abre('#m-recusadas');}
+$('#recusadas').addEventListener('click',abreRecusadas);
 
 // ---------------- câmera (código de barras pelo celular)
 var cam=$('#cam');if(!('BarcodeDetector' in window))cam.style.display='none';
@@ -754,6 +777,7 @@ export function paginaPdv({ dono, sessao, produtos, clientes, vendedores = [], o
     <span class="leitor" id="leitor" title="Passe o código de barras a qualquer momento — até com o pagamento aberto"><i></i>leitor pronto</span>
     <div class="acs">
       <button class="fila" id="fila" type="button"></button>
+      <button class="fila" id="recusadas" type="button" title="Vendas feitas sem internet que o servidor não aceitou"></button>
       <a href="/pdv/impressora" class="esconde-cel" id="imp-status" title="Impressora e gaveta">🖨 navegador</a>
       <button type="button" class="esconde-cel" id="abre-gaveta" title="Abrir a gaveta sem venda (fica registrado)">Abrir gaveta</button>
       <a href="/pdv/vendas" class="esconde-cel">Vendas do caixa</a>
@@ -843,6 +867,11 @@ export function paginaPdv({ dono, sessao, produtos, clientes, vendedores = [], o
 <div class="modal" id="m-espera" role="dialog" aria-modal="true" aria-label="Vendas em espera"><div class="caixa-m">
   <h3>Vendas em espera</h3><div class="dica">Toque para retomar. O carrinho atual (se houver) vai para a espera.</div>
   <div class="lista-cli" id="l-espera"></div><div class="acoes-m"><button class="bp" type="button" data-fecha>Fechar</button></div>
+</div></div>
+
+<div class="modal" id="m-recusadas" role="dialog" aria-modal="true" aria-label="Vendas para o gerente resolver"><div class="caixa-m">
+  <h3>Vendas para o gerente resolver</h3><div class="dica">Feitas sem internet e não aceitas pelo servidor. O cliente já pagou: aprove ou envie de novo. Ficam guardadas neste aparelho até alguém resolver.</div>
+  <div class="lista-cli" id="l-recusadas"></div><div class="acoes-m"><button class="bp" type="button" data-fecha>Fechar</button></div>
 </div></div>
 
 <div class="modal" id="m-vend" role="dialog" aria-modal="true" aria-label="Vendedor"><div class="caixa-m">

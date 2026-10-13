@@ -143,7 +143,29 @@ export async function valePorCodigo(casaId, codigo, hoje) {
   return { ok: true, ...v };
 }
 
-/** Registra a venda. `p` vem do PDV; `ctx` = { sessaoId, pessoaId, vendedorId, acesso, hoje }. */
+/**
+ * A venda que chega da fila do aparelho (feita sem internet): `{ sessao, dia }`
+ * — o caixa em que ela foi feita (aberto ou já fechado) e o dia, pela hora do
+ * aparelho. Hora no futuro ou de mais de 30 dias atrás não vale: fica hoje.
+ * null quando não é venda offline ou o caixa não é desta empresa.
+ */
+export async function vendaOffline(casaId, corpo, agora = new Date()) {
+  if (corpo?.offline !== true || !/^[0-9a-f-]{36}$/i.test(corpo?.sessao ?? '')) return null;
+  const sessao = (await consulta('SELECT id, fechado_em FROM caixa_sessao WHERE id = $1 AND casa_id = $2', [corpo.sessao, casaId])).rows[0];
+  if (!sessao) return null;
+  const quando = Date.parse(corpo.feitaEm ?? '');
+  const valeHora = Number.isFinite(quando) && quando <= agora.getTime() + 5 * 60000 && quando >= agora.getTime() - 30 * 86400000;
+  const dia = new Date(valeHora ? quando : agora.getTime()).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+  return { sessao, dia };
+}
+
+/**
+ * Registra a venda. `p` vem do PDV; `ctx` = { sessaoId, pessoaId, vendedorId, acesso, hoje, offline }.
+ * `offline`: a venda já aconteceu sem internet. Ela entra mesmo com o estoque
+ * ficando negativo e no caixa original já fechado — recusar não desfaz a venda,
+ * só a esconde. Desconto acima do limite e caderneta acima do limite continuam
+ * pedindo o gerente: a fila do aparelho guarda a venda até ele resolver.
+ */
 export async function vendePdv(casaId, p, ctx) {
   // o preço de tabela vem do CADASTRO, nunca do navegador: é ele que mede o desconto
   // (sem isso, mexer na requisição dava desconto acima do limite sem o PIN)
@@ -195,7 +217,7 @@ export async function vendePdv(casaId, p, ctx) {
         const ja = (await c.query('SELECT id, numero, total::float AS total FROM venda WHERE casa_id = $1 AND pdv_envio = $2', [casaId, envio])).rows[0];
         if (ja) return { ok: true, repetida: true, vendaId: ja.id, numero: ja.numero, total: ja.total, troco: v.troco };
       }
-      const sessao = (await c.query('SELECT id FROM caixa_sessao WHERE id = $1 AND casa_id = $2 AND fechado_em IS NULL', [ctx.sessaoId, casaId])).rows[0];
+      const sessao = (await c.query('SELECT id FROM caixa_sessao WHERE id = $1 AND casa_id = $2 AND (fechado_em IS NULL OR $3)', [ctx.sessaoId, casaId, !!ctx.offline])).rows[0];
       if (!sessao) return { erro: 'O caixa está fechado. Abra o caixa para vender.' };
 
       // cliente: o escolhido na lista, ou um nome novo (cadastrado na hora)
@@ -264,7 +286,7 @@ export async function vendePdv(casaId, p, ctx) {
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
           [venda.id, casaId, prod?.id ?? null, prod?.nome ?? it.descricao, it.quantidade, it.preco, custo, cent(it.desconto + it.promo + dTotal), it.promocaoId, it.promo]);
         if (prod?.tipo === 'produto') {
-          const e = await baixaNaVenda(c, casaId, { produto: prod.nome, quantidade: it.quantidade, vendaId: venda.id });
+          const e = await baixaNaVenda(c, casaId, { produto: prod.nome, quantidade: it.quantidade, vendaId: venda.id, permiteNegativo: !!ctx.offline });
           if (e && (e.baixo || e.negativo)) avisos.push({ produto: prod.nome, restante: e.restante });
         }
       }
