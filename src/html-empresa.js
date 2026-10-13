@@ -198,8 +198,10 @@ const SCRIPT_LOGO = `
 // =================================================================== recebimentos e maquininha
 
 const PROVEDORES_TELA = [
-  ['nenhum', 'Sem integração', 'Qualquer maquininha (Stone, PagBank, Cielo, Getnet, Rede, Mercado Pago…). O operador cobra nela e digita a bandeira e a autorização no PDV.'],
+  ['nenhum', 'Sem integração', 'Qualquer maquininha (PagBank, Getnet, Rede…). O operador cobra nela e digita a bandeira e a autorização no PDV.'],
   ['mercadopago', 'Mercado Pago Point + Pix', 'O PDV manda o valor para a maquininha Point e a aprovação volta sozinha. O Pix sai com QR do Mercado Pago e conclui a venda quando cai.'],
+  ['stone', 'Stone (Smart POS)', 'O PDV manda o pedido para a maquininha Stone pelo Stone Connect e ela abre a tela de pagamento sozinha. Precisa da Secret Key, do código de parceiro e do número de série.'],
+  ['cielo', 'Cielo LIO', 'O PDV cria o pedido na Cielo e ele aparece na LIO da loja: o operador abre o pedido e o cliente paga. Precisa do Client-Id, Access-Token e Merchant-Id.'],
   ['simulada', 'Maquininha simulada', 'Para treinar a equipe sem cobrar ninguém: aprova em 3 segundos; valor terminado em ,13 é recusado.'],
 ];
 
@@ -217,7 +219,9 @@ export function paginaRecebimentos({ dono, plano, nonce, form, r, aviso = null, 
   const estadoMaq = m.provedor === 'nenhum'
     ? '<div class="estado"><span class="ic">💳</span><div><b>Sem integração</b>Funciona com qualquer maquininha: o operador digita a bandeira e a autorização no PDV.</div></div>'
     : m.integrada
-      ? `<div class="estado ok"><span class="ic">✅</span><div><b>${esc(m.provedor === 'simulada' ? 'Maquininha simulada ligada' : 'Mercado Pago Point integrado')}</b>${m.provedor === 'simulada' ? 'Use para treinar. Nada é cobrado de verdade.' : `Maquininha ${esc(m.deviceId)} no modo PDV. Débito, crédito e Pix com confirmação automática.`}</div></div>`
+      ? `<div class="estado ok"><span class="ic">✅</span><div><b>${esc({ simulada: 'Maquininha simulada ligada', mercadopago: 'Mercado Pago Point integrado', stone: 'Stone integrada', cielo: 'Cielo LIO integrada' }[m.provedor])}</b>${m.provedor === 'simulada' ? 'Use para treinar. Nada é cobrado de verdade.'
+        : m.provedor === 'stone' ? `Maquininha ${esc(m.deviceId)}: débito e crédito com aprovação automática.` : m.provedor === 'cielo' ? `Estabelecimento ${esc(m.merchantId ?? '')}${m.ambiente === 'sandbox' ? ' (sandbox)' : ''}: débito e crédito com aprovação automática.`
+        : `Maquininha ${esc(m.deviceId)} no modo PDV. Débito, crédito e Pix com confirmação automática.`}</div></div>`
       : `<div class="estado falta"><span class="ic">⚠️</span><div><b>Falta ${!m.temToken ? 'o token' : 'escolher a maquininha'}</b>${m.pixIntegrado ? 'O Pix com confirmação já funciona; o cartão, ainda não.' : 'Sem o token, nada é integrado ainda.'}</div></div>`;
 
   const corpo = `${topo(dono, 'empresa', '', plano)}
@@ -245,6 +249,15 @@ export function paginaRecebimentos({ dono, plano, nonce, form, r, aviso = null, 
         <label class="todo">Maquininha Point${r.dispositivos ? `<select name="device"><option value="">— escolha —</option>${r.dispositivos.map((d) => `<option value="${esc(d.id)}"${m.deviceId === d.id ? ' selected' : ''}>${esc(d.id)}${d.modo === 'PDV' ? ' · modo PDV' : ''}</option>`).join('')}</select>`
           : `<input name="device" value="${esc(m.deviceId ?? '')}" placeholder="salve o token: as maquininhas da conta aparecem aqui">`}</label>
         ${r.erroDispositivos ? `<div class="aviso todo">${esc(r.erroDispositivos)}</div>` : ''}
+        <div class="todo t">Stone</div>
+        <label>Secret Key (Pagar.me)${m.provedor === 'stone' && m.temToken ? ' — guardada, cifrada' : ''}<input name="stone_chave" type="password" autocomplete="off" placeholder="${m.provedor === 'stone' && m.temToken ? 'deixe em branco para manter' : 'sk_…'}"></label>
+        <label>Código de parceiro (ServiceRefererName)<input name="stone_parceiro" value="${esc(m.parceiro ?? '')}" autocomplete="off"></label>
+        <label>Número de série da maquininha<input name="stone_serial" value="${esc(m.provedor === 'stone' ? m.deviceId ?? '' : '')}" placeholder="6C582505"></label>
+        <div class="todo t">Cielo LIO</div>
+        <label>Client-Id${m.provedor === 'cielo' && m.temToken ? ' — guardado, cifrado' : ''}<input name="cielo_client" type="password" autocomplete="off"></label>
+        <label>Access-Token<input name="cielo_token" type="password" autocomplete="off"></label>
+        <label>Merchant-Id<input name="cielo_merchant" value="${esc(m.merchantId ?? '')}" autocomplete="off"></label>
+        <label>Ambiente<select name="cielo_ambiente"><option value="producao">Produção</option><option value="sandbox"${m.ambiente === 'sandbox' ? ' selected' : ''}>Sandbox (teste)</option></select></label>
         <div class="todo"><button class="bt" type="submit">Salvar a maquininha</button></div>
       </div>
     </form>

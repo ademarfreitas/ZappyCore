@@ -113,7 +113,9 @@ import { trilha, audita } from './auditoria.js';
 import { ehMesFechado, mensagemMesFechado } from './fechamento.js';
 import { validaContrato, criaContrato, contratosDaCasa, receitaRecorrente, aplicaReajustes, encerraContrato } from './contratos.js';
 import { comissoesDoMes, defineRegra, defineMeta, lancaComissoes } from './comissoes.js';
-import { importaExtrato, pendentesComSugestao, concilia as conciliaExtrato, conciliaAutomatico } from './conciliacao.js';
+import { importaExtrato, importaCsv, formatoDaCasa, pendentesComSugestao, concilia as conciliaExtrato, conciliaAutomatico } from './conciliacao.js';
+import { sugestoesPontuadas, aceitaEmLote, regrasDaCasa, criaRegra, apagaRegra } from './conciliacao-regras.js';
+import { taxasContratadas, salvaTaxaContratada, apagaTaxaContratada } from './pdv/recebiveis.js';
 import { sugestoesDoExtrato, sugereRepasse, confirmaRepasse, desfazRepasse, repassesRecentes, aReceberPorDia } from './pdv/repasse.js';
 import { criaChave, chavesDaCasa, revogaChave, autentica as autenticaApi, respondeApi, criaWebhook, webhooksDaCasa, apagaWebhook, disparaEvento, entregaFila, EVENTOS as EVENTOS_API } from './api-publica.js';
 import { sugestoes, criaPedido, pedidosDaCasa, pedidoDaCasa, mudaSituacao, textoDoPedido as textoDoPedidoCompra } from './reposicao.js';
@@ -3797,6 +3799,20 @@ async function gestao2Web(req, res, url) {
         const ofx = String(campos.get('ofx') ?? '');
         if (!/<STMTTRN>/i.test(ofx)) erro = 'Esse arquivo não parece um extrato OFX.';
         else { const r = await importaExtrato(dono.casaId, ofx); return volta(`/conciliacao?feito=importou&n=${r.novas}&rep=${r.repetidas}`); }
+      } else if (acao === 'csv') {
+        // o CSV do banco ou da operadora, no formato que a empresa diz (e que fica lembrado)
+        const f = Object.fromEntries(['separador', 'data', 'valor', 'descricao', 'documento', 'saida', 'formatoData', 'decimal', 'conta'].map((k) => [k, campos.get(k)]));
+        const r = await importaCsv(dono.casaId, String(campos.get('csv') ?? ''), { ...f, cabecalho: campos.get('cabecalho') === '1' });
+        if (r.erro) erro = r.erro; else return volta(`/conciliacao?feito=importou&n=${r.novas}&rep=${r.repetidas}`);
+      } else if (acao === 'lote') {
+        const r = await aceitaEmLote(dono.casaId, { pessoaId: dono.pessoaId });
+        return volta(`/conciliacao?feito=lote&n=${r.feitas}&c=${r.criadas}`);
+      } else if (acao === 'regra') {
+        const r = await criaRegra(dono.casaId, { contem: campos.get('contem'), sentido: campos.get('sentido') ?? 'qualquer', categoria: campos.get('categoria'), pessoaId: dono.pessoaId });
+        if (r.erro) erro = r.erro; else return volta('/conciliacao?feito=regra');
+      } else if (acao === 'apagar_regra') {
+        await apagaRegra(dono.casaId, campos.get('id'), { pessoaId: dono.pessoaId });
+        return volta('/conciliacao?feito=regra_apagada');
       } else if (acao === 'auto') {
         const r = await conciliaAutomatico(dono.casaId, { pessoaId: dono.pessoaId });
         return volta(`/conciliacao?feito=auto&n=${r.feitas}`);
@@ -3813,10 +3829,14 @@ async function gestao2Web(req, res, url) {
     const [p, categorias] = await Promise.all([pendentesComSugestao(dono.casaId),
       consulta(`SELECT id, rotulo FROM categoria WHERE escopo = 'negocio' AND grupo_gerencial IS NOT NULL ORDER BY rotulo`).then((r) => r.rows)]);
     const cartao = await sugestoesDoExtrato(dono.casaId, p.linhas);
+    // a nota de confiança e as regras (conciliacao-regras.js), para as linhas que não são depósito da maquininha
+    const [notas, regras, formatoCsv] = await Promise.all([sugestoesPontuadas(dono.casaId, p.linhas.filter((l) => !cartao.has(l.id))), regrasDaCasa(dono.casaId), formatoDaCasa(dono.casaId)]);
     const nonce = randomBytes(16).toString('base64');
     const aviso = feito === 'importou' ? `${url.searchParams.get('n')} linha(s) nova(s) do extrato${Number(url.searchParams.get('rep')) ? ` (${url.searchParams.get('rep')} já estavam aqui)` : ''}.` : feito === 'auto' ? `${url.searchParams.get('n')} conciliada(s) automaticamente.`
-      : feito === 'cartao' ? `Depósito da maquininha conciliado: ${url.searchParams.get('n')} venda(s) no cartão recebidas.` : null;
-    return mostra(paginaConciliacao({ dono, plano, p, cartao, categorias, form, nonce, aviso, erro }), nonce);
+      : feito === 'cartao' ? `Depósito da maquininha conciliado: ${url.searchParams.get('n')} venda(s) no cartão recebidas.`
+      : feito === 'lote' ? `${url.searchParams.get('n')} linha(s) aceita(s) em lote${Number(url.searchParams.get('c')) ? `, ${url.searchParams.get('c')} com lançamento novo pelas regras` : ''}.`
+      : feito === 'regra' ? 'Regra salva: vale para as linhas pendentes e as próximas.' : feito === 'regra_apagada' ? 'Regra apagada.' : null;
+    return mostra(paginaConciliacao({ dono, plano, p, cartao, notas, regras, formatoCsv, categorias, form, nonce, aviso, erro }), nonce);
   }
   if (c === '/conciliacao/maquininha') {
     let erro = null, sugestao = null, pedido = null;
@@ -3827,7 +3847,13 @@ async function gestao2Web(req, res, url) {
         if (r.erro) erro = r.erro; else return volta('/conciliacao/maquininha?feito=desfeito');
       } else if (acao === 'confirmar') {
         const r = await confirmaRepasse(dono.casaId, { dia: campos.get('dia'), depositado: numeroDito(campos.get('valor') ?? ''), chaves: campos.getAll('chave'), pessoaId: dono.pessoaId });
-        if (r.erro) erro = r.erro; else return volta(`/conciliacao/maquininha?feito=ok&n=${r.vendas}&d=${r.diferenca}`);
+        if (r.erro) erro = r.erro; else return volta(`/conciliacao/maquininha?feito=ok&n=${r.vendas}&d=${r.diferenca}&a=${r.acima}`);
+      } else if (acao === 'taxa') {
+        const r = await salvaTaxaContratada(dono.casaId, { bandeira: campos.get('bandeira'), modalidade: campos.get('modalidade'), de: campos.get('de'), ate: campos.get('ate'), pct: campos.get('pct') });
+        if (r.erro) erro = r.erro; else return volta('/conciliacao/maquininha?feito=taxa');
+      } else if (acao === 'apagar_taxa') {
+        await apagaTaxaContratada(dono.casaId, campos.get('id'));
+        return volta('/conciliacao/maquininha?feito=taxa');
       } else {
         // "caiu um depósito": acha as vendas que ele paga
         pedido = { valor: campos.get('valor') ?? '', dia: /^\d{4}-\d{2}-\d{2}$/.test(campos.get('dia') ?? '') ? campos.get('dia') : hoje };
@@ -3839,11 +3865,11 @@ async function gestao2Web(req, res, url) {
         }
       }
     }
-    const [aReceber, repasses] = await Promise.all([aReceberPorDia(dono.casaId, hoje), repassesRecentes(dono.casaId)]);
-    const d = Number(url.searchParams.get('d'));
-    const aviso = feito === 'desfeito' ? 'Repasse desfeito: as vendas voltaram para "a receber".'
-      : feito === 'ok' ? `Conciliado: ${url.searchParams.get('n')} venda(s) no cartão recebidas.${d < -0.004 ? ` A operadora cobrou R$ ${(-d).toFixed(2).replace('.', ',')} a mais que a taxa contratada (lançado como taxa).` : d > 0.004 ? ` A taxa saiu R$ ${d.toFixed(2).replace('.', ',')} menor que a prevista.` : ''}` : null;
-    return mostra(paginaMaquininha({ dono, plano, aReceber, repasses, sugestao, pedido, form, hoje, aviso, erro }));
+    const [aReceber, repasses, taxas] = await Promise.all([aReceberPorDia(dono.casaId, hoje), repassesRecentes(dono.casaId), taxasContratadas(dono.casaId)]);
+    const d = Number(url.searchParams.get('d')), acima = Number(url.searchParams.get('a'));
+    const aviso = feito === 'desfeito' ? 'Repasse desfeito: as vendas voltaram para "a receber".' : feito === 'taxa' ? 'Taxas contratadas salvas.'
+      : feito === 'ok' ? `Conciliado: ${url.searchParams.get('n')} venda(s) no cartão recebidas.${d < -0.004 ? ` A taxa cobrada passou R$ ${(-d).toFixed(2).replace('.', ',')} da prevista (lançado como taxa).` : d > 0.004 ? ` A taxa saiu R$ ${d.toFixed(2).replace('.', ',')} menor que a prevista.` : ''}${acima > 0 ? ` ⚠️ A operadora cobrou R$ ${acima.toFixed(2).replace('.', ',')} acima da taxa contratada.` : ''}` : null;
+    return mostra(paginaMaquininha({ dono, plano, aReceber, repasses, taxas, sugestao, pedido, form, hoje, aviso, erro }));
   }
   if (c === '/integracoes') {
     let erro = null, tokenNovo = null, segredoNovo = null;

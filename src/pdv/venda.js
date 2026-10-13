@@ -304,7 +304,7 @@ export async function vendePdv(casaId, p, ctx) {
           `INSERT INTO venda_pagamento (casa_id, venda_id, forma, valor, recebido, troco, parcelas, bandeira, autorizacao, taxa, liquida_em, vale_id, cobranca_id)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
           [casaId, venda.id, x.forma, x.valor, x.forma === 'dinheiro' ? (x.recebido ?? x.valor) : null, x.troco, x.parcelas, x.bandeira, x.autorizacao, taxa, liquidaEm, x.valeId ?? null, x.cobranca ?? null]);
-        if (x.cobranca) await c.query('UPDATE pdv_cobranca SET venda_id = $3, atualizado_em = now() WHERE id = $1 AND casa_id = $2 AND venda_id IS NULL', [x.cobranca, casaId, venda.id]);
+        if (x.cobranca) await c.query('UPDATE pdv_cobranca SET venda_id = $3, usada_em = now(), atualizado_em = now() WHERE id = $1 AND casa_id = $2 AND venda_id IS NULL AND usada_em IS NULL', [x.cobranca, casaId, venda.id]);
       }
       // veio de um orçamento: ele fica aprovado, ligado a esta venda
       if (v.propostaId) {

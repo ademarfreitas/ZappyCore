@@ -12,6 +12,11 @@
  *   · mercadopago  — Mercado Pago Point (maquininha em "modo PDV") pela
  *                    Integration API, e Pix pela API de pagamentos. Cada
  *                    empresa usa o próprio access token (cifrado no banco).
+ *   · stone        — Stone Connect 2.0 (Smart POS), pela API da Pagar.me
+ *                    (maquininha-stone.js, com a documentação citada lá).
+ *   · cielo        — Cielo LIO, integração remota (maquininha-cielo.js).
+ *   Stone e Cielo: as credenciais da empresa vão juntas, num JSON cifrado
+ *   (pdv_config.maquininha.credencial); a tela só sabe se existem.
  *
  * Endereços do Mercado Pago (MERCADOPAGO_API troca a base, para o simulador):
  *   POST   /point/integration-api/devices/{device}/payment-intents
@@ -20,19 +25,33 @@
  *   GET    /point/integration-api/devices · PATCH …/devices/{id} {operating_mode:'PDV'}
  *   POST   /v1/payments (pix) · GET /v1/payments/{id} · PUT /v1/payments/{id} {status:'cancelled'}
  *
- * Stone, PagBank, Cielo e Getnet integram por app no próprio terminal (SDK),
- * não por API aberta — ficam para quando houver o app Android do Zappy.
+ * PagBank e Getnet integram só por app no próprio terminal (SDK PlugPag no
+ * PagBank: "o fluxo é iniciado pela aplicação do integrador, que aciona o
+ * SDK" — developer.pagbank.com.br/docs/faq-smartpos), não por API do
+ * servidor — ficam para quando houver o app Android do Zappy.
+ *
+ * Uma cobrança paga UMA venda, para sempre (achado 12 da auditoria de 07/10):
+ * `usada_em` fica marcado quando a venda a toma e não volta a nulo quando a
+ * venda é cancelada — se o estorno falhou, a mesma aprovação não paga outra.
  */
 import { randomUUID, randomInt } from 'node:crypto';
 import { consulta } from '../banco.js';
 import { cifra, decifra } from '../cifra.js';
 import { payloadPix, qrSvg } from '../pix.js';
+import { STONE, pedidoDoAvisoStone } from './maquininha-stone.js';
+import { CIELO } from './maquininha-cielo.js';
 
 export const PROVEDORES = {
   nenhum: 'Sem integração (o operador digita a bandeira e a autorização)',
   simulada: 'Maquininha simulada (teste e demonstração)',
   mercadopago: 'Mercado Pago Point + Pix',
+  stone: 'Stone (Smart POS, Stone Connect)',
+  cielo: 'Cielo LIO (integração remota)',
 };
+/** Os provedores que seguem a interface de adaptador (cria, consulta, cancela, estorna). */
+const ADAPTADORES = { stone: STONE, cielo: CIELO };
+/** A Stone pede que a consulta do pedido seja só de resiliência: no máximo uma a cada 10 s (o aviso dela adianta). */
+const INTERVALO_CONSULTA_MS = { stone: 10000, cielo: 0 };
 const ESTADOS_FINAIS = new Set(['aprovado', 'recusado', 'cancelado', 'erro']);
 const cent = (v) => Math.round(Number(v ?? 0) * 100) / 100;
 const base = () => (process.env.MERCADOPAGO_API || 'https://api.mercadopago.com').replace(/\/+$/, '');
@@ -69,23 +88,72 @@ const motivoMp = (d) => ({
 export function resumoMaquininha(cfg) {
   const m = cfg?.maquininha ?? {};
   const provedor = PROVEDORES[m.provedor] ? m.provedor : 'nenhum';
-  return { provedor, deviceId: m.deviceId ?? null, temToken: !!m.token, integrada: provedor === 'simulada' || (provedor === 'mercadopago' && !!m.token && !!m.deviceId),
-    pixIntegrado: provedor === 'simulada' || (provedor === 'mercadopago' && !!m.token) };
+  const temCredencial = !!m.credencial;
+  return { provedor, deviceId: m.deviceId ?? null, temToken: !!m.token || temCredencial,
+    integrada: provedor === 'simulada' || (provedor === 'mercadopago' && !!m.token && !!m.deviceId)
+      || (provedor === 'stone' && temCredencial && !!m.deviceId) || (provedor === 'cielo' && temCredencial),
+    // Pix com QR na tela do PDV: só simulada e Mercado Pago (na Stone e na Cielo o Pix é no próprio terminal)
+    pixIntegrado: provedor === 'simulada' || (provedor === 'mercadopago' && !!m.token),
+    // o que a tela pode mostrar das credenciais (nunca os segredos)
+    parceiro: m.publico?.parceiro ?? null, merchantId: m.publico?.merchantId ?? null, ambiente: m.publico?.ambiente ?? null };
 }
 
-/** Grava provedor, maquininha e (se veio) o token, cifrado. Token em branco mantém o atual. */
-export async function salvaMaquininha(casaId, { provedor, deviceId = null, token = null, pixEmail = null }) {
+const guardaCifrado = (texto, max) => {
+  const c = cifra(texto, max);
+  return c ? { dado: c.dado.toString('base64'), versao: c.versao } : null;
+};
+
+/**
+ * As credenciais de Stone ou Cielo, conferidas. `f` = o formulário; em branco
+ * mantém o que já estava guardado (`antes`). Devolve { cred } ou { erro }.
+ */
+export function credenciaisDoForm(provedor, f, antes = {}) {
+  const t = (k, max = 200) => String(f?.[k] ?? '').trim().slice(0, max);
+  if (provedor === 'stone') {
+    const chave = t('stone_chave') || antes.chave || '';
+    const parceiro = t('stone_parceiro', 80) || antes.parceiro || process.env.STONE_PARCEIRO || '';
+    if (!/^sk_[A-Za-z0-9_]{8,120}$/.test(chave)) return { erro: 'Essa não parece uma Secret Key da Stone/Pagar.me (começa com sk_).' };
+    if (!/^[A-Za-z0-9_-]{6,80}$/.test(parceiro)) return { erro: 'Digite o código de parceiro Stone (ServiceRefererName), que vem do Partner Hub.' };
+    return { cred: { chave, parceiro } };
+  }
+  if (provedor === 'cielo') {
+    const clientId = t('cielo_client') || antes.clientId || '';
+    const accessToken = t('cielo_token') || antes.accessToken || '';
+    const merchantId = t('cielo_merchant', 80) || antes.merchantId || '';
+    const ambiente = f?.cielo_ambiente === 'sandbox' ? 'sandbox' : 'producao';
+    if (![clientId, accessToken, merchantId].every((x) => /^[A-Za-z0-9._-]{6,200}$/.test(x))) return { erro: 'Preencha o Client-Id, o Access-Token e o Merchant-Id da Cielo LIO (cadastro de desenvolvedor da Cielo).' };
+    return { cred: { clientId, accessToken, merchantId, ambiente } };
+  }
+  return { cred: null };
+}
+
+/**
+ * Grava provedor, maquininha e (se vieram) as credenciais, cifradas. Segredo
+ * em branco mantém o atual. `extra` = o resto do formulário (Stone e Cielo).
+ */
+export async function salvaMaquininha(casaId, { provedor, deviceId = null, token = null, pixEmail = null, extra = {} }) {
   if (!PROVEDORES[provedor]) return { erro: 'Escolha o provedor.' };
   const atual = (await consulta('SELECT pdv_config FROM casa WHERE id = $1', [casaId])).rows[0]?.pdv_config ?? {};
   const m = { ...(atual.maquininha ?? {}), provedor, deviceId: deviceId ? String(deviceId).trim().slice(0, 80) : null, pixEmail: pixEmail ? String(pixEmail).trim().slice(0, 120) : (atual.maquininha?.pixEmail ?? null) };
   const t = String(token ?? '').trim();
-  if (t) {
+  if (provedor === 'mercadopago' && t) {
     if (!/^(APP_USR|TEST)-[A-Za-z0-9-]{20,190}$/.test(t)) return { erro: 'Esse não parece um access token do Mercado Pago (começa com APP_USR- ou TEST-).' };
-    const c = cifra(t, 200);
-    if (!c) return { erro: 'O servidor está sem a chave de cifra: não dá para guardar o token com segurança.' };
-    m.token = { dado: c.dado.toString('base64'), versao: c.versao };
+    m.token = guardaCifrado(t, 200);
+    if (!m.token) return { erro: 'O servidor está sem a chave de cifra: não dá para guardar o token com segurança.' };
   }
-  if (provedor !== 'mercadopago') { delete m.token; m.deviceId = null; }
+  if (ADAPTADORES[provedor]) {
+    // trocou de provedor: o que estava guardado era de outro, não serve
+    const antes = atual.maquininha?.provedor === provedor ? (credenciaisDe({ maquininha: atual.maquininha }) ?? {}) : {};
+    const r = credenciaisDoForm(provedor, extra, antes);
+    if (r.erro) return r;
+    if (provedor === 'stone' && !/^[A-Za-z0-9-]{4,40}$/.test(m.deviceId ?? '')) return { erro: 'Digite o número de série da maquininha Stone (atrás dela ou em Configurações → Sobre).' };
+    m.credencial = guardaCifrado(JSON.stringify(r.cred), 1000);
+    if (!m.credencial) return { erro: 'O servidor está sem a chave de cifra: não dá para guardar as credenciais com segurança.' };
+    m.publico = provedor === 'stone' ? { parceiro: r.cred.parceiro } : { merchantId: r.cred.merchantId, ambiente: r.cred.ambiente };
+    if (provedor === 'cielo') m.deviceId = null;
+  } else { delete m.credencial; delete m.publico; }
+  if (provedor !== 'mercadopago') delete m.token;
+  if (!['mercadopago', 'stone'].includes(provedor)) m.deviceId = null;
   await consulta(`UPDATE casa SET pdv_config = jsonb_set(pdv_config, '{maquininha}', $2::jsonb) WHERE id = $1`, [casaId, JSON.stringify(m)]);
   return { ok: true };
 }
@@ -93,6 +161,19 @@ export async function salvaMaquininha(casaId, { provedor, deviceId = null, token
 function tokenDe(cfg) {
   const t = cfg?.maquininha?.token;
   return t ? decifra(Buffer.from(t.dado, 'base64'), t.versao) : null;
+}
+
+/** As credenciais de Stone/Cielo, decifradas (com o número de série da maquininha Stone). */
+function credenciaisDe(cfg) {
+  const c = cfg?.maquininha?.credencial;
+  const txt = c ? decifra(Buffer.from(c.dado, 'base64'), c.versao) : null;
+  if (!txt) return null;
+  try { return { ...JSON.parse(txt), serial: cfg.maquininha.deviceId ?? null }; } catch { return null; }
+}
+function credenciaisOuErro(cfg) {
+  const cred = credenciaisDe(cfg);
+  if (!cred) throw Object.assign(new Error('Sem as credenciais da maquininha (PDV → Configurar).'), { amigavel: true });
+  return cred;
 }
 
 async function mp(cfg, metodo, caminho, corpo = null, extra = {}) {
@@ -150,6 +231,8 @@ export async function cobra(casaId, cfg, p) {
         const pp = casa?.pix_chave ? payloadPix({ chave: casa.pix_chave, nome: casa.negocio_nome, cidade: casa.pix_cidade, valor, txid: ext.replace(/-/g, '') }) : null;
         pixCopia = pp?.ok ? pp.payload : `00020126SIMULADO${ext}5204000053039865406${valor.toFixed(2)}5802BR6304ABCD`;
       }
+    } else if (ADAPTADORES[r.provedor]) {
+      ext = (await ADAPTADORES[r.provedor].cria(credenciaisOuErro(cfg), { valor, forma, parcelas, ref, empresa: p.empresa ?? null })).ext;
     } else if (forma === 'pix') {
       const pg = await mp(cfg, 'POST', '/v1/payments', {
         transaction_amount: valor, payment_method_id: 'pix', description: `${p.empresa ?? 'Venda'} — PDV`.slice(0, 60), external_reference: ref,
@@ -178,17 +261,29 @@ export async function cobra(casaId, cfg, p) {
 }
 
 const publico = (x) => ({ id: x.id, forma: x.forma, valor: Number(x.valor), parcelas: x.parcelas, estado: x.estado, motivo: x.motivo, etapa: x.etapa ?? null,
-  bandeira: x.bandeira, autorizacao: x.autorizacao, final: x.final_cartao, usada: !!x.venda_id });
+  bandeira: x.bandeira, autorizacao: x.autorizacao, final: x.final_cartao, usada: !!(x.venda_id || x.usada_em) });
 
 /** O estado de agora (pergunta ao provedor enquanto está aguardando). */
-export async function acompanha(casaId, cfg, id, { agora = null } = {}) {
+export async function acompanha(casaId, cfg, id, { agora = null, forcar = false } = {}) {
   // o tempo que passou é medido no relógio do banco (o do servidor pode estar adiantado ou atrasado)
-  const x = (await consulta('SELECT *, extract(epoch FROM now() - criado_em) * 1000 AS passou_ms FROM pdv_cobranca WHERE id = $1 AND casa_id = $2', [id, casaId])).rows[0];
+  const x = (await consulta(`SELECT *, extract(epoch FROM now() - criado_em) * 1000 AS passou_ms,
+                                    extract(epoch FROM now() - COALESCE(consultado_em, criado_em)) * 1000 AS desde_consulta_ms
+                               FROM pdv_cobranca WHERE id = $1 AND casa_id = $2`, [id, casaId])).rows[0];
   if (!x) return null;
   if (ESTADOS_FINAIS.has(x.estado)) return publico(x);
   let novo = null;
   try {
-    if (x.provedor === 'simulada') {
+    if (ADAPTADORES[x.provedor]) {
+      // Stone: a consulta é de resiliência — espaçada; o aviso (webhook) dela chega com `forcar`
+      const intervalo = INTERVALO_CONSULTA_MS[x.provedor] ?? 0;
+      if (!forcar && intervalo && x.consultado_em && Number(x.desde_consulta_ms) < intervalo) {
+        return { ...publico(x), etapa: 'Na maquininha: peça para passar ou aproximar o cartão.' };
+      }
+      await consulta('UPDATE pdv_cobranca SET consultado_em = now() WHERE id = $1', [id]);
+      const e = await ADAPTADORES[x.provedor].consulta(credenciaisOuErro(cfg), x);
+      if (e.estado === 'aguardando') return { ...publico(x), etapa: e.etapa };
+      novo = e;
+    } else if (x.provedor === 'simulada') {
       const passou = agora === null ? Number(x.passou_ms) : agora - new Date(x.criado_em).getTime();
       if (passou >= 3000) {
         novo = Math.round(Number(x.valor) * 100) % 100 === 13
@@ -225,13 +320,14 @@ export async function cancelaCobranca(casaId, cfg, id) {
   const x = (await consulta('SELECT * FROM pdv_cobranca WHERE id = $1 AND casa_id = $2', [id, casaId])).rows[0];
   if (!x) return { erro: 'Cobrança não encontrada.' };
   if (x.estado !== 'aguardando') return { erro: x.estado === 'aprovado' ? 'Já foi aprovada: para devolver, cancele a venda (estorno).' : 'Essa cobrança já terminou.' };
-  if (x.provedor === 'mercadopago' && x.ext_id) {
+  if ((x.provedor === 'mercadopago' || ADAPTADORES[x.provedor]) && x.ext_id) {
     try {
-      if (x.forma === 'pix') await mp(cfg, 'PUT', `/v1/payments/${encodeURIComponent(x.ext_id)}`, { status: 'cancelled' });
+      if (ADAPTADORES[x.provedor]) await ADAPTADORES[x.provedor].cancela(credenciaisOuErro(cfg), x);
+      else if (x.forma === 'pix') await mp(cfg, 'PUT', `/v1/payments/${encodeURIComponent(x.ext_id)}`, { status: 'cancelled' });
       else await mp(cfg, 'DELETE', `/point/integration-api/devices/${encodeURIComponent(cfg.maquininha.deviceId)}/payment-intents/${encodeURIComponent(x.ext_id)}`);
     } catch (e) {
       // o cliente pode ter acabado de pagar: confere antes de dar como cancelada
-      const agora = await acompanha(casaId, cfg, id);
+      const agora = await acompanha(casaId, cfg, id, { forcar: true });
       if (agora?.estado === 'aprovado') return { erro: 'O pagamento acabou de ser aprovado — não dá mais para cancelar.', aprovado: true };
       if (e.status !== 404) return { erro: e.amigavel ? e.message : 'Não consegui cancelar na maquininha. Cancele nela.' };
     }
@@ -253,9 +349,9 @@ export async function expiraCobrancas(minutos = 30) {
   let encerradas = 0;
   for (const x of velhas) {
     const cfg = { maquininha: x.pdv_config?.maquininha ?? {} };
-    const agora = await acompanha(x.casa_id, cfg, x.id).catch(() => null);
+    const agora = await acompanha(x.casa_id, cfg, x.id, { forcar: true }).catch(() => null);
     if (agora && agora.estado !== 'aguardando') continue;
-    if (x.pdv_config?.maquininha?.provedor === 'mercadopago') await cancelaCobranca(x.casa_id, cfg, x.id).catch(() => {});
+    if (['mercadopago', 'stone', 'cielo'].includes(x.pdv_config?.maquininha?.provedor)) await cancelaCobranca(x.casa_id, cfg, x.id).catch(() => {});
     const r = await consulta(`UPDATE pdv_cobranca SET estado = 'cancelado', motivo = 'Expirou: ninguém concluiu no PDV.', atualizado_em = now()
                                 WHERE id = $1 AND estado = 'aguardando'`, [x.id]);
     encerradas += r.rowCount;
@@ -281,7 +377,8 @@ export async function estornaCobrancas(casaId, cfg, lista) {
   const falhas = [];
   for (const x of lista) {
     try {
-      if (x.provedor === 'mercadopago') {
+      if (ADAPTADORES[x.provedor]) await ADAPTADORES[x.provedor].estorna(credenciaisOuErro(cfg), x);
+      else if (x.provedor === 'mercadopago') {
         const pg = x.pagamento_ext ?? (x.forma === 'pix' ? x.ext_id : null);
         if (!pg) throw Object.assign(new Error('sem o número do pagamento'), { amigavel: true });
         await mp(cfg, 'POST', `/v1/payments/${encodeURIComponent(pg)}/refunds`, {}, { 'x-idempotency-key': `estorno-${x.id}` });
@@ -305,6 +402,24 @@ export async function cobrancaParaVenda(c, casaId, id, { forma, valor }) {
   if (!x) return { erro: 'Cobrança da maquininha não encontrada.' };
   if (x.estado !== 'aprovado') return { erro: 'A cobrança da maquininha não foi aprovada.' };
   if (x.venda_id) return { erro: 'Essa cobrança da maquininha já pagou outra venda.' };
+  // achado 12: a venda que ela pagou foi cancelada (venda_id voltou a nulo) e o estorno não saiu
+  if (x.usada_em) return { erro: 'Essa cobrança da maquininha já pagou uma venda que foi cancelada. Faça o estorno na maquininha e cobre de novo.' };
   if (x.forma !== forma || Math.abs(Number(x.valor) - valor) > 0.009) return { erro: 'O pagamento não bate com a cobrança aprovada na maquininha.' };
   return x;
+}
+
+/**
+ * O aviso (webhook) do provedor: só diz "olhe o pedido tal". O corpo não é
+ * tomado como verdade — a cobrança aguardando com aquele pedido é consultada
+ * na hora no provedor, com as credenciais da empresa dona dela. Devolve
+ * quantas cobranças foram conferidas (0 quando o pedido não é nosso).
+ */
+export async function avisoDoProvedor(provedor, corpo) {
+  const ext = provedor === 'stone' ? pedidoDoAvisoStone(corpo) : null;
+  if (!ext) return 0;
+  const xs = (await consulta(
+    `SELECT c.id, c.casa_id, k.pdv_config FROM pdv_cobranca c JOIN casa k ON k.id = c.casa_id
+      WHERE c.provedor = $1 AND c.ext_id = $2 AND c.estado = 'aguardando' LIMIT 3`, [provedor, ext])).rows;
+  for (const x of xs) await acompanha(x.casa_id, { maquininha: x.pdv_config?.maquininha ?? {} }, x.id, { forcar: true }).catch(() => null);
+  return xs.length;
 }
