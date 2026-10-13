@@ -223,9 +223,11 @@ export async function concilia(casaId, extratoId, { movimentoId = null, categori
     } else {
       if (!categoria) return { erro: 'Escolha a categoria para criar o lançamento.' };
       const v = Math.abs(Number(e.valor));
+      // nasce em aberto e o pagamento entra pelo livro (baixas.js), na data do extrato
       movId = (await c.query(
-        `INSERT INTO movimento (casa_id, tipo, valor, data_fato, data_caixa, situacao, bolso, categoria, valor_baixado, baixado_em)
-         VALUES ($1,$2,$3,$4,$4,'baixado','negocio',$5,$3,$4) RETURNING id`, [casaId, Number(e.valor) > 0 ? 'entrada' : 'saida', v, e.data, categoria])).rows[0].id;
+        `INSERT INTO movimento (casa_id, tipo, valor, data_fato, data_caixa, situacao, bolso, categoria, valor_baixado)
+         VALUES ($1,$2,$3,$4,$4,'pendente','negocio',$5,0) RETURNING id`, [casaId, Number(e.valor) > 0 ? 'entrada' : 'saida', v, e.data, categoria])).rows[0].id;
+      await registraBaixa(c, { casaId, movimentoId: movId, valor: v, data: e.data, meio: 'extrato' });
     }
     await c.query(`UPDATE extrato_bancario SET situacao = 'conciliado', movimento_id = $2 WHERE id = $1`, [extratoId, movId]);
     return { ok: true, movimentoId: movId };

@@ -24,6 +24,7 @@ import { consulta } from './banco.js';
 import { concilia } from './conciliacao.js';
 import { audita } from './auditoria.js';
 import { sugestoesDoExtrato } from './pdv/repasse.js';
+import { ehMesFechado, mensagemMesFechado } from './fechamento.js';
 
 const cent = (v) => Math.round(Number(v ?? 0) * 100) / 100;
 export const LOTE_MINIMO = 90;
@@ -182,14 +183,16 @@ export async function aceitaEmLote(casaId, { minimo = LOTE_MINIMO, pessoaId = nu
   const fila = linhas.map((l) => ({ l, s: sug.get(l.id)?.sugestao })).filter((x) => x.s && x.s.confianca >= minimo && !(x.s.tipo === 'regra' && cartao.has(x.l.id)))
     .sort((a, b) => b.s.confianca - a.s.confianca);
   let feitas = 0, criadas = 0;
+  // linha de mês fechado (fechamento.js): o banco recusa; o lote pula ela e segue com as outras
+  const tenta = (f) => f().catch((e) => { if (ehMesFechado(e)) return { erro: mensagemMesFechado(e) }; throw e; });
   const usados = new Set();
   for (const { l, s } of fila) {
     if (s.tipo === 'movimento') {
       if (usados.has(s.id)) continue;
-      const r = await concilia(casaId, l.id, { movimentoId: s.id, pessoaId });
+      const r = await tenta(() => concilia(casaId, l.id, { movimentoId: s.id, pessoaId }));
       if (r.ok) { feitas++; usados.add(s.id); }
     } else {
-      const r = await concilia(casaId, l.id, { categoria: s.categoria, pessoaId });
+      const r = await tenta(() => concilia(casaId, l.id, { categoria: s.categoria, pessoaId }));
       if (r.ok) { feitas++; criadas++; }
     }
   }

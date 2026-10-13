@@ -109,6 +109,9 @@ try {
   const liq1 = (await consulta(`SELECT count(*) FILTER (WHERE situacao = 'baixado')::int b, count(*)::int n FROM movimento WHERE venda_id = ANY($1::uuid[]) AND tipo = 'entrada'`, [lote1])).rows[0];
   confere('as 3 vendas ficam pagas', liq1.n === 3 && liq1.b === 3, JSON.stringify(liq1));
   confere('a taxa que fica lançada em "taxas_cartao" é a real: R$ 8,25', (await taxasDe(lote1)) === 8.25, await taxasDe(lote1));
+  const livro1 = (await consulta(`SELECT count(*)::int n, COALESCE(sum(b.valor), 0)::float s, bool_and(b.data = $2::date) dia FROM movimento_baixa b JOIN movimento m ON m.id = b.movimento_id
+      WHERE m.venda_id = ANY($1::uuid[]) AND m.tipo = 'entrada'`, [lote1, amanha])).rows[0];
+  confere('o pagamento das 3 vendas entra no livro de pagamentos, R$ 450 no dia do depósito', livro1.n === 3 && livro1.s === 450 && livro1.dia, JSON.stringify(livro1));
   confere('o líquido passa para o banco e a linha fica conciliada', (await consulta(`SELECT count(*)::int n FROM movimento WHERE repasse_id = $1 AND tipo = 'transferencia' AND valor = 441.75`, [rep1.id])).rows[0].n === 1
     && (await consulta('SELECT situacao FROM extrato_bancario WHERE id = $1', [ext1.id])).rows[0].situacao === 'conciliado');
   let al = await alertasDaMaquininha(casa, hoje);
@@ -187,6 +190,10 @@ ${stmt('C1', '-55.00', 'COMPRA DIVERSA')}
   const mt = await movDe(ext.T1.movimento_id), ma = await movDe(ext.A1.movimento_id);
   confere('a tarifa vira despesa de R$ 39,90 em Juros e tarifas, já paga', mt?.tipo === 'saida' && mt.valor === 39.9 && mt.categoria === 'juros_tarifas' && mt.situacao === 'baixado', JSON.stringify(mt));
   confere('o aluguel vira despesa de R$ 2.000 em Estrutura', ma?.tipo === 'saida' && ma.valor === 2000 && ma.categoria === 'estrutura', JSON.stringify(ma));
+  const livroDe = async (id) => (await consulta(`SELECT valor::float AS valor, data::text AS data, meio FROM movimento_baixa WHERE movimento_id = $1`, [id])).rows;
+  const lp = await livroDe(aReceber), lt = await livroDe(ext.T1.movimento_id);
+  confere('livro de pagamentos: uma linha cada, no dia do extrato, meio "extrato"', lp.length === 1 && lp[0].valor === 350 && lp[0].data === D && lp[0].meio === 'extrato'
+    && lt.length === 1 && lt[0].valor === 39.9 && lt[0].data === D && lt[0].meio === 'extrato', JSON.stringify([lp, lt]));
   confere('o boleto (85) e a compra (sem par) continuam pendentes', ext.B1.situacao === 'pendente' && ext.C1.situacao === 'pendente');
   confere('o depósito da maquininha não foi tocado pelo lote', (await consulta(`SELECT count(*)::int n FROM extrato_bancario WHERE casa_id = $1 AND origem = 'csv' AND situacao = 'conciliado'`, [casa])).rows[0].n === 1);
 

@@ -19,6 +19,7 @@ import { consulta, transacao } from '../banco.js';
 import { contasPdv } from './config.js';
 import { audita } from '../auditoria.js';
 import { taxaContratadaDoRepasse, MARGEM_ALERTA } from './recebiveis.js';
+import { registraBaixa, sincronizaComLivro } from '../baixas.js';
 
 const cent = (v) => Math.round((Number(v) || 0) * 100) / 100;
 const somaDias = (iso, n) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
@@ -143,17 +144,24 @@ export async function confirmaRepasse(casaId, { dia, depositado, chaves, extrato
     const rep = (await c.query(
       `INSERT INTO repasse_cartao (casa_id, data, depositado, bruto, taxa_prevista, diferenca, vendas, extrato_id, pessoa_id, taxa_contratada, taxa_cobrada)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`, [casaId, dia, depositado, bruto, taxa, diferenca, us.length, extratoId, pessoaId, contratada, cobrada])).rows[0];
-    // o que ainda estava "a cair" fica pago no dia do depósito
-    const baixados = (await c.query(
-      `UPDATE movimento SET situacao = 'baixado', valor_baixado = valor, baixado_em = $2 WHERE id = ANY($1::uuid[]) AND situacao = 'pendente' RETURNING id`, [ids, dia])).rows.map((x) => x.id);
+    // o que ainda estava "a cair" fica pago no dia do depósito, pelo livro de pagamentos (baixas.js)
+    const abertos = (await c.query(
+      `SELECT id, (valor - COALESCE(valor_baixado, 0))::float AS falta FROM movimento WHERE id = ANY($1::uuid[]) AND situacao = 'pendente' ORDER BY id`, [ids])).rows;
+    const baixados = [];
+    for (const m of abertos) {
+      if (m.falta > 0.004) await registraBaixa(c, { casaId, movimentoId: m.id, valor: cent(m.falta), data: dia, meio: 'cartão' });
+      baixados.push(m.id);
+    }
     await c.query('UPDATE movimento SET repasse_id = $2 WHERE id = ANY($1::uuid[])', [ids, rep.id]);
     const efeitos = { baixados, taxas: [], ajuste: null, transferencia: null };
     if (diferenca < -0.004) {
       // a operadora cobrou mais que o contratado: a diferença é taxa também
+      // (nasce em aberto e é paga pelo livro, no dia do depósito)
       efeitos.ajuste = (await c.query(
-        `INSERT INTO movimento (casa_id, tipo, valor, data_fato, data_caixa, situacao, bolso, categoria, carteira_id, valor_baixado, baixado_em, repasse_id)
-         VALUES ($1, 'saida', $2, $3, $3, 'baixado', 'negocio', 'taxas_cartao', $4, $2, $3, $5) RETURNING id`,
+        `INSERT INTO movimento (casa_id, tipo, valor, data_fato, data_caixa, situacao, bolso, categoria, carteira_id, valor_baixado, repasse_id)
+         VALUES ($1, 'saida', $2, $3, $3, 'pendente', 'negocio', 'taxas_cartao', $4, 0, $5) RETURNING id`,
         [casaId, -diferenca, dia, contas.maquininha, rep.id])).rows[0].id;
+      await registraBaixa(c, { casaId, movimentoId: efeitos.ajuste, valor: -diferenca, data: dia, meio: 'cartão' });
     } else if (diferenca > 0.004) {
       // cobrou menos: a taxa prevista diminui (da maior para a menor)
       let resta = diferenca;
@@ -192,7 +200,12 @@ export async function desfazRepasse(casaId, id, { pessoaId = null } = {}) {
     for (const t of ef.taxas ?? []) {
       await c.query(`UPDATE movimento SET valor = $2, cancelado_em = NULL, valor_baixado = CASE WHEN situacao = 'baixado' THEN $2 ELSE valor_baixado END WHERE id = $1 AND casa_id = $3`, [t.id, t.valor, casaId]);
     }
-    if (ef.baixados?.length) await c.query(`UPDATE movimento SET situacao = 'pendente', valor_baixado = 0, baixado_em = NULL WHERE id = ANY($1::uuid[]) AND casa_id = $2`, [ef.baixados, casaId]);
+    if (ef.baixados?.length) {
+      // tira do livro os pagamentos que o repasse fez (no dia do depósito, meio 'cartão') e o movimento volta ao que o livro diz;
+      // outro pagamento da mesma conta no mesmo dia (feito à mão) fica onde está
+      await c.query(`DELETE FROM movimento_baixa WHERE casa_id = $2 AND movimento_id = ANY($1::uuid[]) AND data = $3::date AND meio = 'cartão'`, [ef.baixados, casaId, rep.data]);
+      await sincronizaComLivro(c, ef.baixados);
+    }
     await c.query('UPDATE movimento SET repasse_id = NULL WHERE repasse_id = $1 AND casa_id = $2', [id, casaId]);
     if (rep.extrato_id) await c.query(`UPDATE extrato_bancario SET situacao = 'pendente', movimento_id = NULL WHERE id = $1 AND casa_id = $2`, [rep.extrato_id, casaId]);
     await c.query('DELETE FROM repasse_cartao WHERE id = $1', [id]);
