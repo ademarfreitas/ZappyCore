@@ -248,7 +248,7 @@ export function textoDaLeitura(x) {
     const r = x.recebimento;
     return `📄 Li um *Pix recebido*: ${dinheiro(r.recebido)} de ${r.cliente}.\n` +
       (r.aindaDeve > 0 ? `Ainda falta ${dinheiro(r.aindaDeve)}.` : 'Conta quitada.') +
-      (r.excedente > 0 ? `\nSobraram ${dinheiro(r.excedente)} além do que devia.` : '');
+      (r.excedente > 0 ? `\nSobraram ${dinheiro(r.excedente)} além do que devia: ficaram de crédito para ${r.cliente}${r.credito ? ` (código ${r.credito.codigo})` : ''}.` : '');
   }
   if (x.natureza === 'fatura_cartao') {
     const n = x.criados.movimentos.length;

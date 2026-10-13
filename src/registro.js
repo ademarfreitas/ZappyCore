@@ -15,6 +15,7 @@ export class CreditoRecusado extends Error {
 }
 import { cifra, decifra } from './cifra.js';
 import { marcaOperacao } from './operacoes.js';
+import { creditaExcedente } from './credito-cliente.js';
 import { paraWhats, bonito, nacional, variacoes } from './telefone.js';
 
 const DIAS_PADRAO_PARA_PAGAR = 30;
@@ -70,29 +71,6 @@ function vencimento(hoje, dia) {
   const noMes = `${a}-${String(m).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
   // dia que já passou neste mês cai no mês que vem
   return noMes >= hoje ? noMes : somaMeses(noMes, 1);
-}
-
-/**
- * Dinheiro que entrou e não baixa conta nenhuma (cliente pagou a mais): vira
- * venda recebida, na mesma transação. Sem isto, o dinheiro entrava no bolso
- * e sumia do caixa.
- */
-async function entradaAVista(c, casaId, { clienteId, valor, hoje, descricao }) {
-  await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [casaId]);
-  const numero = (await c.query('SELECT COALESCE(MAX(numero), 0) + 1 AS n FROM venda WHERE casa_id = $1', [casaId])).rows[0].n;
-  const { rows: [venda] } = await c.query(
-    `INSERT INTO venda (casa_id, numero, cliente_id, data, status, total, custo_total)
-     VALUES ($1, $2, $3, $4, 'confirmada', $5, 0) RETURNING id`, [casaId, numero, clienteId, hoje, valor]);
-  await c.query(
-    `INSERT INTO venda_item (venda_id, casa_id, descricao, quantidade, preco_unitario) VALUES ($1, $2, $3, 1, $4)`,
-    [venda.id, casaId, descricao, valor]);
-  const carteira = await carteiraPadrao(c, casaId);
-  await c.query(
-    `INSERT INTO movimento (casa_id, tipo, valor, data_fato, data_caixa, situacao, bolso, categoria,
-                            cliente_id, carteira_id, venda_id, valor_baixado, baixado_em)
-     VALUES ($1, 'entrada', $2, $3, $3, 'baixado', 'negocio', 'venda', $4, $5, $6, $2, $3)`,
-    [casaId, valor, hoje, clienteId, carteira, venda.id]);
-  return numero;
 }
 
 /**
@@ -544,10 +522,12 @@ export async function registraRecebimento(casaId, r, hoje = null) {
       sobra = cent(sobra - paga);
     }
 
-    // Pagou mais do que devia (ou não devia nada): o dinheiro entrou mesmo
-    // assim. Só quando havia conta — sem conta, o servidor pergunta antes.
+    // Pagou mais do que devia: o dinheiro entrou, mas não é venda — fica de
+    // crédito do cliente para a próxima compra (credito-cliente.js). Só quando
+    // havia conta — sem conta, o servidor pergunta antes.
+    let credito = null;
     if (sobra > 0 && abertas.length) {
-      await entradaAVista(c, casaId, { clienteId: cliente.id, valor: sobra, hoje: hoje ?? new Date().toISOString().slice(0, 10), descricao: 'Recebido além do que devia' });
+      credito = await creditaExcedente(c, casaId, { clienteId: cliente.id, valor: sobra, hoje: hoje ?? new Date().toISOString().slice(0, 10), carteira: await carteiraPadrao(c, casaId) });
       await marcaOperacao(c, casaId, r.operacaoId);
     }
 
@@ -563,8 +543,9 @@ export async function registraRecebimento(casaId, r, hoje = null) {
       quitadas,
       semConta: abertas.length === 0,
       aindaDeve: Number(resto.falta),
-      // pagou mais do que devia: o troco não vira crédito, então tem que ser dito
+      // pagou mais do que devia: ficou de crédito (tem que ser dito)
       excedente: sobra > 0 ? sobra : 0,
+      credito,
       // o nome como está cadastrado ("Ana"), não como foi digitado ("ana")
       cliente: cliente.nome ?? r.cliente,
       antes,
@@ -836,7 +817,9 @@ export function confirmaRecebimento(x) {
     ? `Ainda falta ${dinheiro(x.aindaDeve)}.`
     : 'Conta quitada.');
   if (x.excedente > 0) {
-    p.push(`Os ${dinheiro(x.excedente)} a mais entraram no caixa como venda recebida de ${x.cliente}. Se era outra coisa, mande _desfazer_.`);
+    p.push(x.credito
+      ? `Os ${dinheiro(x.excedente)} a mais ficaram de *crédito* para ${x.cliente} usar na próxima compra (código ${x.credito.codigo}, saldo ${dinheiro(x.credito.saldo)}). Se era outra coisa, mande _desfazer_.`
+      : `Sobraram ${dinheiro(x.excedente)} além do que devia.`);
   }
   return p.join('\n');
 }

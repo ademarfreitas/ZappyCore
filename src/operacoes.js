@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { consulta, transacao } from './banco.js';
 import { cifra, decifra } from './cifra.js';
 import { estornaDaVenda } from './crm/cashback.js';
+import { estornaCredito } from './credito-cliente.js';
 
 export const novaOperacao = () => randomUUID();
 
@@ -136,6 +137,10 @@ export async function desfazOperacao(casaId, id, { doPdv = false } = {}) {
         [casaId, id, op.criada_em, ids]);
       if (depois.rowCount) return { ok: false, motivo: 'depende', op };
     }
+
+    // recebimento a mais que virou crédito do cliente: o crédito sai junto — se
+    // ele já usou parte numa compra, não dá para desfazer só o recebimento
+    if (op.efeitos?.credito && !(await estornaCredito(c, casaId, op.efeitos.credito))) return { ok: false, motivo: 'depende', op };
 
     const estoque = (await c.query('SELECT produto_id, tipo, quantidade FROM estoque_movimento WHERE casa_id = $1 AND operacao_id = $2', [casaId, id])).rows;
     if (estoque.some((e) => e.tipo === 'contagem')) return { ok: false, motivo: 'contagem', op };

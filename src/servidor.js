@@ -907,7 +907,8 @@ async function lancamento(telefone, texto, estado, { origem = 'texto', pronto = 
           [{ id: 'lanc_ok', titulo: 'Sim, registrar' }, { id: 'lanc_nao', titulo: 'Não registrar' }]);
         return;
       }
-      efeitos = { antes: x.antes ?? [] };
+      // o crédito que o excedente gerou: o desfazer tira do saldo do cliente
+      efeitos = { antes: x.antes ?? [], ...(x.credito ? { credito: { valeId: x.credito.valeId, valor: x.credito.valor } } : {}) };
       resposta = confirmaRecebimento(x);
     }
     // diário: de onde veio, como entendi, o que mudou (auditoria, desfazer, corrigir)

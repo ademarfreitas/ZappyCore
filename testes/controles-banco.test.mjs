@@ -131,6 +131,52 @@ try {
     const nVendas = await umaLinha(`SELECT count(*)::int AS n FROM movimento WHERE casa_id = $1 AND categoria = 'venda' AND venda_id IS NULL`, [casa]);
     confere('nenhum lançamento de venda sem venda', nVendas.n === 0, J(nVendas));
   }
+
+  console.log('\n(9) recebeu a mais: o excedente vira crédito do cliente, não venda');
+  {
+    const { registraRecebimento, confirmaRecebimento } = await import('../src/registro.js');
+    const { resultado } = await import('../src/consultas.js');
+    const { desfazOperacao, gravaOperacao, novaOperacao } = await import('../src/operacoes.js');
+    const { vendePdv } = await import('../src/pdv/venda.js');
+    const { abreCaixa } = await import('../src/pdv/caixa.js');
+    const casa = await novaCasa('Controles Excedente', { plano: 'pdv' });
+    await registraVenda(casa, interpreta('vendi 100 fiado pra Ana', HOJE), HOJE);
+    const fat0 = (await resultado(casa, '2026-01-01', '2099-12-31')).faturamento;
+    const vendas0 = (await umaLinha('SELECT count(*)::int AS n FROM venda WHERE casa_id = $1', [casa])).n;
+    const opId = novaOperacao();
+    const r = await registraRecebimento(casa, { valor: 150, cliente: 'Ana', operacaoId: opId }, HOJE);
+    await gravaOperacao({ id: opId, casaId: casa, acao: 'recebimento', interpretacao: { valor: 150 }, efeitos: { antes: r.antes, credito: { valeId: r.credito.valeId, valor: r.credito.valor } } });
+    confere('quitou a conta e sobraram 50 de crédito', r.quitadas === 1 && r.excedente === 50 && r.credito?.saldo === 50, J(r));
+    confere('a resposta diz que ficou de crédito', /crédito/.test(confirmaRecebimento(r)) && !/venda/.test(confirmaRecebimento(r)), confirmaRecebimento(r));
+    const fat1 = (await resultado(casa, '2026-01-01', '2099-12-31')).faturamento;
+    const vendas1 = (await umaLinha('SELECT count(*)::int AS n FROM venda WHERE casa_id = $1', [casa])).n;
+    confere('faturamento continua 100 e nenhuma venda nova', fat0 === 100 && fat1 === 100 && vendas1 === vendas0, J({ fat0, fat1, vendas0, vendas1 }));
+    const caixa = await umaLinha(`SELECT COALESCE(sum(valor_baixado) FILTER (WHERE tipo = 'entrada'), 0)::float AS entrou FROM movimento WHERE casa_id = $1 AND cancelado_em IS NULL`, [casa]);
+    confere('os 150 entraram no caixa', caixa.entrou === 150, J(caixa));
+    const vale = await umaLinha(`SELECT v.saldo::float AS saldo, v.origem, c.nome FROM vale v JOIN cliente c ON c.id = v.cliente_id WHERE v.id = $1`, [r.credito.valeId]);
+    confere('vale de crédito no nome da Ana', vale.origem === 'credito' && vale.nome === 'Ana' && vale.saldo === 50, J(vale));
+
+    console.log('\n  desfazer o recebimento tira o crédito junto');
+    const d = await desfazOperacao(casa, opId);
+    const some = await umaLinha('SELECT count(*)::int AS n FROM vale WHERE id = $1', [r.credito.valeId]);
+    const deve = await umaLinha(`SELECT sum(valor - valor_baixado)::float AS deve FROM movimento WHERE casa_id = $1 AND situacao = 'pendente'`, [casa]);
+    confere('desfeito: o crédito some e a Ana volta a dever 100', d.ok && some.n === 0 && deve.deve === 100, J({ d: d.motivo, some, deve }));
+
+    console.log('\n  usar o crédito no PDV: a receita entra na compra');
+    const r2 = await registraRecebimento(casa, { valor: 130, cliente: 'Ana' }, HOJE);
+    const cliente = (await umaLinha(`SELECT id FROM cliente WHERE casa_id = $1 AND nome = 'Ana'`, [casa])).id;
+    const cx = await abreCaixa(casa, { operador: 'Ana', fundo: 0 });
+    const fatAntes = (await resultado(casa, '2026-01-01', '2099-12-31')).faturamento;
+    const v = await vendePdv(casa, { envio: crypto.randomUUID(), itens: [{ descricao: 'Pão', quantidade: 1, preco: 40 }], cliente: { id: cliente },
+      pagamentos: [{ forma: 'vale', valor: 30, vale: r2.credito.codigo }, { forma: 'dinheiro', valor: 10, recebido: 10 }] }, { sessaoId: cx.id, pessoaId: null, hoje: HOJE });
+    confere('vendeu com 30 de crédito + 10 em dinheiro', v.ok === true, J(v));
+    const fatDepois = (await resultado(casa, '2026-01-01', '2099-12-31')).faturamento;
+    confere('o faturamento sobe os 40 da venda (não 10)', fatDepois - fatAntes === 40, J({ fatAntes, fatDepois }));
+    const saldo = await umaLinha('SELECT saldo::float AS s FROM vale WHERE id = $1', [r2.credito.valeId]);
+    confere('o crédito acabou (30 - 30)', saldo.s === 0, J(saldo));
+    const r3 = await registraRecebimento(casa, { valor: 0.01, cliente: 'Ana' }, HOJE);
+    confere('sem conta em aberto: não vira crédito sozinho (o servidor pergunta)', r3.semConta === true && !r3.credito, J(r3));
+  }
 } catch (e) {
   falhou++;
   console.log('  FALHOU a suíte quebrou', e.stack ?? e.message);

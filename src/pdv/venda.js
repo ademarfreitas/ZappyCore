@@ -22,6 +22,7 @@ import { cobrancaParaVenda } from './maquininha.js';
 import { creditoDoCliente, podeVenderAPrazo } from '../credito.js';
 import { promocoesDaVenda } from './promocoes.js';
 import { creditaNaVenda } from '../crm/cashback.js';
+import { lancaUsoDoCredito } from '../credito-cliente.js';
 
 const cent = (v) => Math.round((Number(v) || 0) * 100) / 100;
 export const FORMAS_PDV = ['dinheiro', 'pix', 'debito', 'credito', 'caderneta', 'vale'];
@@ -254,9 +255,10 @@ export async function vendePdv(casaId, p, ctx) {
         if (!vl) return { erro: `Vale ${x.vale} não encontrado.` };
         // cashback é do cliente: só vale numa venda para ele (vale-troca de devolução continua ao portador)
         if (vl.origem === 'cashback' && vl.cliente_id && vl.cliente_id !== clienteId) return { erro: 'Esse cashback é de outro cliente: escolha o cliente dono dele na venda.' };
+        if (vl.origem === 'credito' && vl.cliente_id && vl.cliente_id !== clienteId) return { erro: 'Esse crédito é de outro cliente: escolha o cliente dono dele na venda.' };
         if (vl.validade && vl.validade < ctx.hoje) return { erro: `O vale ${x.vale} venceu.` };
         if (vl.saldo + 0.009 < x.valor + (vales[vl.id]?.usado ?? 0)) return { erro: `O vale ${x.vale} tem só R$ ${vl.saldo.toFixed(2).replace('.', ',')}.` };
-        vales[vl.id] = { usado: cent((vales[vl.id]?.usado ?? 0) + x.valor) };
+        vales[vl.id] = { usado: cent((vales[vl.id]?.usado ?? 0) + x.valor), origem: vl.origem };
         x.valeId = vl.id;
       }
 
@@ -310,6 +312,8 @@ export async function vendePdv(casaId, p, ctx) {
         else if (x.forma === 'vale') {
           // vale-troca não é dinheiro novo: a devolução que o gerou também não tirou dinheiro do caixa
           await c.query('UPDATE vale SET saldo = saldo - $2 WHERE id = $1', [x.valeId, x.valor]);
+          // crédito de quem pagou a mais (credito-cliente.js): o dinheiro já estava no caixa, a receita entra agora
+          if (vales[x.valeId]?.origem === 'credito') await lancaUsoDoCredito(c, casaId, { vendaId: venda.id, valor: x.valor, hoje: ctx.hoje, carteira: contas.gaveta });
         } else if (x.forma === 'caderneta') {
           await entrada(x.valor, { situacao: 'pendente', dia: v.vencimento ?? somaDias(ctx.hoje, 30), carteira: contas.gaveta });
         } else {
