@@ -122,6 +122,7 @@ import { depoimentosPublicados } from './depoimentos.js';
 import { codigoDoTexto, registraIndicacao, resumoDaIndicacao, textoDaIndicacao } from './indicacao.js';
 import { codigoDeParceiroDoTexto, vinculaParceiro } from './parceiros.js';
 import { rotasDosParceiros } from './parceiros-web.js';
+import { rotasDaMigracao } from './migracao-web.js';
 import { paginaInicio, paginaSegmento, paginaComecar, robots, sitemap } from './html-site.js';
 import { configDaCasa, notasDasVendas, vendaParaNota, rascunhoDaVenda, emite as emiteNota, pendenciasDa, notaDaCasa, listaNotas, marcaAvisado, cancela as cancelaNota } from './fiscal/notas.js';
 import { MODELOS } from './fiscal/regras.js';
@@ -3989,6 +3990,13 @@ function parceirosWeb() {
   return rotasDeParceiros;
 }
 
+/** Migração de outro sistema (migracao-web.js): /migrar. */
+let rotasDeMigracao = null;
+function migracaoWeb() {
+  rotasDeMigracao ??= rotasDaMigracao({ donoOuEntrar, html, tokenDoForm, corpoCru, cabecalhosSeguros, hojeISO });
+  return rotasDeMigracao;
+}
+
 /** A assinatura paga (pagamento/web.js). Montada na primeira vez que é pedida. */
 let rotasDeAssinatura = null;
 function assinaturaWeb() {
@@ -4057,6 +4065,8 @@ const servidor = http.createServer(async (req, res) => {
     if (temBanco() && await assinaturaWeb()(req, res, url)) return;
     // programa de parceiros: o link /p/CODIGO, o painel do parceiro e a página da empresa
     if (temBanco() && await parceirosWeb()(req, res, url)) return;
+    // migração de outro sistema (Bling, MarketUP, GestãoClick, planilha)
+    if (temBanco() && await migracaoWeb()(req, res, url)) return;
     // contador e impostos: a tela, o pacote, o relatório do MEI e o link do contador (/c/…)
     if (temBanco() && await contadorWeb()(req, res, url)) return;
     // PDV: frente de caixa, vendas, sangria, fechamento e recibo
