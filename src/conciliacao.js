@@ -6,7 +6,11 @@
  *   · lançamento em aberto → dá baixa na data do extrato;
  *   · lançamento já pago   → só marca como conciliado;
  *   · sem par              → cria o lançamento (categoria escolhida) já pago.
+ * O extrato também entra por CSV, no formato que a empresa configura (o do
+ * banco ou o de recebíveis da operadora da maquininha). A nota de confiança
+ * e as regras do usuário estão em conciliacao-regras.js.
  */
+import { createHash } from 'node:crypto';
 import { consulta, transacao } from './banco.js';
 import { audita } from './auditoria.js';
 import { sugestoesDoExtrato, confirmaRepasse } from './pdv/repasse.js';
@@ -35,13 +39,135 @@ export function leOfx(texto) {
   return { conta: conta.slice(0, 60), transacoes };
 }
 
+/**
+ * O formato do CSV (do banco ou da operadora da maquininha), conferido. Pura.
+ * Colunas pelo número (1, 2, 3…) ou pelo nome do cabeçalho. `saida` opcional:
+ * para o extrato que traz entrada e saída em colunas separadas.
+ * Devolve { formato } ou { erro }.
+ */
+export function formatoCsv(f = {}) {
+  const col = (v) => {
+    const t = String(v ?? '').trim();
+    if (!t) return null;
+    return /^\d{1,2}$/.test(t) ? Number(t) : t.slice(0, 40);
+  };
+  const formato = {
+    separador: [';', ',', '\t', 'tab'].includes(f.separador) ? (f.separador === 'tab' ? '\t' : f.separador) : ';',
+    data: col(f.data), valor: col(f.valor), descricao: col(f.descricao), documento: col(f.documento), saida: col(f.saida),
+    formatoData: f.formatoData === 'ymd' ? 'ymd' : 'dmy',
+    decimal: f.decimal === '.' ? '.' : ',',
+    cabecalho: f.cabecalho !== false && f.cabecalho !== '0',
+    conta: String(f.conta ?? '').trim().slice(0, 50) || 'CSV',
+  };
+  if (!formato.data || !formato.valor) return { erro: 'Diga em que coluna estão a data e o valor.' };
+  if (!formato.cabecalho && [formato.data, formato.valor, formato.descricao, formato.documento, formato.saida].some((c) => typeof c === 'string')) {
+    return { erro: 'Sem linha de cabeçalho, as colunas vão pelo número (1, 2, 3…).' };
+  }
+  return { formato };
+}
+
+/** Uma linha de CSV em campos (com aspas, "" dentro de aspas). Pura. */
+function camposCsv(linha, sep) {
+  const out = [];
+  let atual = '', aspas = false;
+  for (let i = 0; i < linha.length; i++) {
+    const ch = linha[i];
+    if (aspas) {
+      if (ch === '"' && linha[i + 1] === '"') { atual += '"'; i++; }
+      else if (ch === '"') aspas = false;
+      else atual += ch;
+    } else if (ch === '"') aspas = true;
+    else if (ch === sep) { out.push(atual); atual = ''; }
+    else atual += ch;
+  }
+  out.push(atual);
+  return out.map((x) => x.trim());
+}
+
+/** "1.234,56", "-12,30", "R$ 10,00 D", "(5,00)" → número. Pura. */
+export function valorCsv(t, decimal = ',') {
+  let s = String(t ?? '').trim().toUpperCase();
+  if (!s) return null;
+  let sinal = 1;
+  if (/^\(.*\)$/.test(s)) { sinal = -1; s = s.slice(1, -1); }
+  // "10,00 D" / "10,00D" (débito) e "10,00 C" (crédito), como alguns bancos exportam
+  if (/[\d\s]D$/.test(s)) { sinal = -1; s = s.slice(0, -1); } else if (/[\d\s]C$/.test(s)) s = s.slice(0, -1);
+  s = s.replace(/R\$|\s/g, '');
+  if (s.startsWith('-')) { sinal *= -1; s = s.slice(1); } else if (s.startsWith('+')) s = s.slice(1);
+  s = decimal === ',' ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  if (!/^\d+(\.\d+)?$/.test(s)) return null;
+  return cent(sinal * Number(s));
+}
+
+/**
+ * Lê o CSV no formato da empresa. Pura. Devolve { conta, transacoes, erros }
+ * no mesmo jeito do OFX; o FITID é um resumo da linha (data, valor, descrição
+ * e quantas vezes ela já apareceu no arquivo), para a mesma linha não entrar
+ * duas vezes quando o arquivo é importado de novo.
+ */
+export function leCsv(texto, formato) {
+  const linhas = String(texto ?? '').replace(/^﻿/, '').split(/\r?\n/).filter((l) => l.trim());
+  const sep = formato.separador;
+  let cab = null;
+  if (formato.cabecalho && linhas.length) cab = camposCsv(linhas.shift(), sep).map((x) => x.toLowerCase());
+  const idx = (c) => {
+    if (c === null || c === undefined) return -1;
+    if (typeof c === 'number') return c - 1;
+    return cab ? cab.indexOf(c.toLowerCase()) : -1;
+  };
+  const i = { data: idx(formato.data), valor: idx(formato.valor), descricao: idx(formato.descricao), documento: idx(formato.documento), saida: idx(formato.saida) };
+  if (i.data < 0 || i.valor < 0) return { conta: formato.conta, transacoes: [], erros: ['Não achei as colunas de data e valor nesse arquivo. Confira o formato.'] };
+  const vistos = new Map();
+  const transacoes = [], erros = [];
+  linhas.forEach((l, n) => {
+    const c = camposCsv(l, sep);
+    const d = c[i.data] ?? '';
+    const m = formato.formatoData === 'ymd' ? d.match(/^(\d{4})[-/](\d{2})[-/](\d{2})/) : d.match(/^(\d{2})[-/.](\d{2})[-/.](\d{4})/);
+    const data = m ? (formato.formatoData === 'ymd' ? `${m[1]}-${m[2]}-${m[3]}` : `${m[3]}-${m[2]}-${m[1]}`) : null;
+    let valor = valorCsv(c[i.valor], formato.decimal);
+    if (i.saida >= 0) {
+      const sai = valorCsv(c[i.saida], formato.decimal);
+      if (sai) valor = cent((valor ?? 0) - Math.abs(sai));
+    }
+    if (!data || valor === null || valor === 0) {
+      if (d || c[i.valor]) erros.push(`linha ${n + (formato.cabecalho ? 2 : 1)}`);
+      return;
+    }
+    const memo = (i.descricao >= 0 ? c[i.descricao] ?? '' : '').slice(0, 300);
+    const doc = i.documento >= 0 ? String(c[i.documento] ?? '').replace(/\D/g, '') : '';
+    const chave = `${data}|${valor}|${memo}`;
+    const vez = (vistos.get(chave) ?? 0) + 1;
+    vistos.set(chave, vez);
+    const fitid = `csv:${createHash('sha256').update(`${chave}|${vez}`).digest('hex').slice(0, 40)}`;
+    transacoes.push({ fitid, data, valor, memo, documento: doc.length === 11 || doc.length === 14 ? doc : null });
+  });
+  return { conta: formato.conta, transacoes, erros };
+}
+
+/** O formato de CSV que a empresa usou da última vez (ou null). */
+export async function formatoDaCasa(casaId) {
+  return (await consulta('SELECT config FROM formato_extrato WHERE casa_id = $1', [casaId])).rows[0]?.config ?? null;
+}
+
+/** Importa o CSV e lembra o formato para a próxima vez. */
+export async function importaCsv(casaId, texto, f) {
+  const { formato, erro } = formatoCsv(f);
+  if (erro) return { erro };
+  const lido = leCsv(texto, formato);
+  if (!lido.transacoes.length) return { erro: lido.erros[0]?.startsWith('Não achei') ? lido.erros[0] : 'Nenhuma linha com data e valor nesse arquivo. Confira o formato (separador, colunas, data e decimal).' };
+  await consulta(`INSERT INTO formato_extrato (casa_id, config) VALUES ($1, $2) ON CONFLICT (casa_id) DO UPDATE SET config = EXCLUDED.config, atualizado_em = now()`,
+    [casaId, JSON.stringify({ ...formato, separador: formato.separador === '\t' ? 'tab' : formato.separador })]);
+  const r = await importaExtrato(casaId, { ...lido, origem: 'csv' });
+  return { ...r, ignoradas: lido.erros.length };
+}
+
 /** Grava as transações novas (as repetidas, pelo FITID, são ignoradas). */
 export async function importaExtrato(casaId, ofx) {
-  const { conta, transacoes } = typeof ofx === 'string' ? leOfx(ofx) : ofx;
+  const { conta, transacoes, origem = 'ofx' } = typeof ofx === 'string' ? leOfx(ofx) : ofx;
   let novas = 0;
   for (const x of transacoes) {
-    const r = await consulta(`INSERT INTO extrato_bancario (casa_id, conta, fitid, data, valor, memo) VALUES ($1,$2,$3,$4,$5,$6)
-      ON CONFLICT (casa_id, conta, fitid) DO NOTHING`, [casaId, conta, x.fitid.slice(0, 120), x.data, x.valor, x.memo || null]);
+    const r = await consulta(`INSERT INTO extrato_bancario (casa_id, conta, fitid, data, valor, memo, documento, origem) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+      ON CONFLICT (casa_id, conta, fitid) DO NOTHING`, [casaId, conta, x.fitid.slice(0, 120), x.data, x.valor, x.memo || null, x.documento ?? null, origem]);
     novas += r.rowCount;
   }
   return { conta, lidas: transacoes.length, novas, repetidas: transacoes.length - novas };

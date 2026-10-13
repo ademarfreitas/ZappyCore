@@ -14,7 +14,9 @@
  *                          com os produtos cujo custo mais subiu;
  *   · estoque parado    — dinheiro em produto sem venda há 90 dias (1× por mês);
  *   · caixa fora do padrão (PDV) — cancelamentos, descontos e gaveta aberta
- *                          sem venda acima do normal num turno (pdv/anomalias.js).
+ *                          sem venda acima do normal num turno (pdv/anomalias.js);
+ *   · maquininha (PDV)  — taxa cobrada acima da contratada e cartão que não
+ *                          caiu na data prevista (pdv/recebiveis.js).
  *
  * Quem roda: o agendador (diario.js → varreAlertas), de hora em hora, e o
  * resumo diário. Abrir o painel continua atualizando as tarefas também.
@@ -22,6 +24,7 @@
 import { consulta } from './banco.js';
 import { clientesComMedidas } from './crm/metricas.js';
 import { anomaliasDoCaixa } from './pdv/anomalias.js';
+import { alertasDaMaquininha } from './pdv/recebiveis.js';
 
 const cent = (v) => Math.round(Number(v ?? 0) * 100) / 100;
 const reais = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -175,9 +178,10 @@ async function parado(casaId, hoje) {
  */
 export async function detecta(casaId, hoje, { crm = true, pdv = true } = {}) {
   const seguro = (p) => p.catch((e) => { console.error('alerta:', e.message); return null; });
-  const [s, a, m, p, cl, cx] = await Promise.all([
+  const [s, a, m, p, cl, cx, mq] = await Promise.all([
     seguro(semanas(casaId, hoje)), seguro(atrasos(casaId, hoje)), seguro(margens(casaId, hoje)), seguro(parado(casaId, hoje)),
     crm ? seguro(clientesComMedidas(casaId, hoje)) : null, pdv ? seguro(anomaliasDoCaixa(casaId, hoje)) : null,
+    pdv ? seguro(alertasDaMaquininha(casaId, hoje)) : null,
   ]);
   return [
     s && quedaDeVendas({ ...s, hoje }),
@@ -186,5 +190,6 @@ export async function detecta(casaId, hoje, { crm = true, pdv = true } = {}) {
     m && margemCaindo({ ...m, hoje }),
     p && estoqueParado({ ...p, hoje }),
     ...(cx ?? []),
+    ...(mq ?? []),
   ].filter(Boolean);
 }
