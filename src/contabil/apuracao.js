@@ -57,8 +57,40 @@ export async function vendasDoPeriodo(casaId, de, ate, cfg) {
   });
 }
 
-/** Receita somada: por natureza, com e sem nota, por tipo de cliente. */
-export function somaReceitas(vendas) {
+/**
+ * As devoluções do período (pela data da devolução), com a natureza dos
+ * itens que voltaram. A devolução deduz a receita bruta do mês em que
+ * acontece (base do DAS do Simples e do teto do MEI), em qualquer forma de
+ * reembolso: a venda já contou o valor inteiro na receita.
+ */
+export async function devolucoesFiscaisDoPeriodo(casaId, de, ate, cfg) {
+  const r = await consulta(
+    `SELECT d.id, d.numero, d.data::text AS data, d.valor::float AS total,
+            COALESCE(sum(di.valor) FILTER (WHERE p.tipo = 'servico'), 0)::float AS it_servico,
+            COALESCE(sum(di.valor) FILTER (WHERE p.tipo = 'produto'), 0)::float AS it_produto,
+            COALESCE(sum(di.valor) FILTER (WHERE p.id IS NULL), 0)::float AS it_avulso
+       FROM devolucao d JOIN devolucao_item di ON di.devolucao_id = d.id LEFT JOIN produto p ON p.id = di.produto_id
+      WHERE d.casa_id = $1 AND d.data BETWEEN $2::date AND $3::date
+      GROUP BY d.id ORDER BY d.data, d.numero`, [casaId, de, ate]);
+  const avulsa = cfg.naturezaPadrao ?? 'a_classificar';
+  return r.rows.map((d) => {
+    const itens = d.it_servico + d.it_produto + d.it_avulso;
+    const partes = itens > 0
+      ? [['servico', d.it_servico / itens], [cfg.produtosOrigem, d.it_produto / itens], [avulsa, d.it_avulso / itens]]
+      : [[avulsa, 1]];
+    const porNatureza = {};
+    for (const [k, p] of partes) if (p > 0) porNatureza[k] = cent((porNatureza[k] ?? 0) + d.total * p);
+    return { id: d.id, numero: d.numero, data: d.data, total: cent(d.total), porNatureza };
+  });
+}
+
+/**
+ * Receita somada: por natureza, com e sem nota, por tipo de cliente. Com as
+ * devoluções do período, `total` e `porNatureza` saem LÍQUIDOS (receita
+ * bruta − devoluções: é a base do DAS e do teto do MEI); `bruta` e
+ * `devolucoes` mostram a conta.
+ */
+export function somaReceitas(vendas, devolucoes = []) {
   const porNatureza = {};
   const comNota = {};
   const semNota = {};
@@ -69,8 +101,14 @@ export function somaReceitas(vendas) {
       alvo[k] = cent((alvo[k] ?? 0) + val);
     }
   }
+  for (const d of devolucoes) {
+    for (const [k, val] of Object.entries(d.porNatureza)) porNatureza[k] = cent((porNatureza[k] ?? 0) - val);
+  }
+  const bruta = soma(vendas, (v) => v.total);
+  const devolvido = soma(devolucoes, (d) => d.total);
   return {
-    total: soma(vendas, (v) => v.total),
+    total: cent(bruta - devolvido),
+    bruta, devolucoes: devolvido,
     vendas: vendas.length,
     porNatureza, comNota, semNota,
     porCliente: { pj: soma(vendas.filter((v) => v.tipoCliente === 'pj'), (v) => v.total), pf: soma(vendas.filter((v) => v.tipoCliente === 'pf'), (v) => v.total), sem: soma(vendas.filter((v) => v.tipoCliente === 'sem'), (v) => v.total) },
@@ -187,9 +225,10 @@ const mesDe = (chave) => {
 export async function fechamentoDoMes(casaId, chave) {
   const cfg = await configFiscal(casaId);
   const m = mesDe(chave);
-  const [vendas, despesas, caixa, aberto, fl] = await Promise.all([
-    vendasDoPeriodo(casaId, m.de, m.ate, cfg), despesasDoPeriodo(casaId, m.de, m.ate), caixaDoPeriodo(casaId, m.de, m.ate), emAbertoAte(casaId, m.ate), folha(casaId)]);
-  const receitas = somaReceitas(vendas);
+  const [vendas, devolucoes, despesas, caixa, aberto, fl] = await Promise.all([
+    vendasDoPeriodo(casaId, m.de, m.ate, cfg), devolucoesFiscaisDoPeriodo(casaId, m.de, m.ate, cfg),
+    despesasDoPeriodo(casaId, m.de, m.ate), caixaDoPeriodo(casaId, m.de, m.ate), emAbertoAte(casaId, m.ate), folha(casaId)]);
+  const receitas = somaReceitas(vendas, devolucoes);
   const porCategoria = {};
   for (const d of despesas) porCategoria[d.rotulo] = cent((porCategoria[d.rotulo] ?? 0) + d.valor);
   const totalDespesas = soma(despesas, (d) => d.valor);
@@ -197,7 +236,7 @@ export async function fechamentoDoMes(casaId, chave) {
   if (cfg.regime === 'simples') extra.simples = await simplesDoMes(casaId, chave, cfg, receitas);
   if (cfg.regime === 'autonomo') extra.carneLeao = carneLeao(caixa);
   return {
-    cfg, mes: m, vendas, despesas, caixa, aberto, folha: fl, receitas, porCategoria,
+    cfg, mes: m, vendas, devolucoes, despesas, caixa, aberto, folha: fl, receitas, porCategoria,
     totalDespesas, resultado: cent(receitas.total - totalDespesas),
     pendencias: pendencias({ cfg, receitas, vendas, despesas, caixa, aberto }),
     ...extra,
@@ -225,6 +264,9 @@ export async function simplesDoMes(casaId, chave, cfg, receitas) {
               + extract(month FROM age(date_trunc('month', $3::date) + interval '1 month', date_trunc('month', min(data)))))::int)) AS meses
        FROM venda WHERE casa_id = $1 AND status = 'confirmada' AND data <= $3::date`, [casaId, ini, fim])).rows[0];
   r.meses = r.meses ?? 0;
+  // a receita bruta dos 12 meses também é líquida das devoluções (cada uma no mês em que aconteceu)
+  r.t -= Number((await consulta(
+    `SELECT COALESCE(sum(valor), 0)::float AS d FROM devolucao WHERE casa_id = $1 AND data BETWEEN $2::date AND $3::date`, [casaId, ini, fim])).rows[0].d);
   // menos de 12 meses de história: RBT12 proporcional (média dos meses × 12)
   const rbt12 = r.meses >= 12 || r.meses === 0 ? cent(r.t) : cent((r.t / r.meses) * 12);
   const anexos = {};
@@ -244,7 +286,9 @@ export function textoDoFechamento(f, link) {
   const r = (v) => `R$ ${Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const [a, m] = f.mes.chave.split('-');
   const linhas = [`*Fechamento de ${m}/${a}* 🧾`, '',
-    `Receita bruta: *${r(f.receitas.total)}* (${f.receitas.vendas} ${f.receitas.vendas === 1 ? 'venda' : 'vendas'})`,
+    f.receitas.devolucoes
+      ? `Receita: *${r(f.receitas.total)}* (vendas ${r(f.receitas.bruta)} − devoluções ${r(f.receitas.devolucoes)})`
+      : `Receita bruta: *${r(f.receitas.total)}* (${f.receitas.vendas} ${f.receitas.vendas === 1 ? 'venda' : 'vendas'})`,
     `Despesas: ${r(f.totalDespesas)}`,
     `Resultado: ${r(f.resultado)}`];
   if (f.cfg.regime === 'mei') linhas.push('', `MEI: DAS até o dia 20. O relatório mensal das receitas já está pronto para imprimir.`);
@@ -263,12 +307,14 @@ export function textoDoFechamento(f, link) {
 export async function resumoDoAno(casaId, ano) {
   const cfg = await configFiscal(casaId);
   const de = `${ano}-01-01`, ate = `${ano}-12-31`;
-  const [vendas, despesas, caixa] = await Promise.all([vendasDoPeriodo(casaId, de, ate, cfg), despesasDoPeriodo(casaId, de, ate), caixaDoPeriodo(casaId, de, ate)]);
-  const receitas = somaReceitas(vendas);
+  const [vendas, devolucoes, despesas, caixa] = await Promise.all([vendasDoPeriodo(casaId, de, ate, cfg), devolucoesFiscaisDoPeriodo(casaId, de, ate, cfg),
+    despesasDoPeriodo(casaId, de, ate), caixaDoPeriodo(casaId, de, ate)]);
+  // líquida das devoluções: é ela que conta para o teto do MEI e para a DASN
+  const receitas = somaReceitas(vendas, devolucoes);
   const meses = Array.from({ length: 12 }, (_, i) => {
     const chave = `${ano}-${String(i + 1).padStart(2, '0')}`;
     const vm = vendas.filter((v) => v.data.startsWith(chave));
-    return { chave, ...somaReceitas(vm) };
+    return { chave, ...somaReceitas(vm, devolucoes.filter((d) => d.data.startsWith(chave))) };
   });
   const operacionais = despesas.filter((d) => d.categoria !== 'prolabore');
   const lucroEvidenciado = cent(receitas.total - soma(operacionais, (d) => d.valor));

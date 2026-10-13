@@ -111,7 +111,7 @@ function blocoResumo(f) {
   const linhasNat = nats.map((k) => `<tr><td>${esc(NATUREZAS[k] ?? k)}${k === 'a_classificar' ? ' ⚠️' : ''}</td><td class="d">${reais(r.comNota[k] ?? 0)}</td><td class="d">${reais(r.semNota[k] ?? 0)}</td><td class="d">${reais(r.porNatureza[k])}</td></tr>`).join('');
   const cats = Object.entries(f.porCategoria).sort((a, b) => b[1] - a[1]);
   return `<section class="kpis">
-      <div class="kpi"><div class="rot">Receita bruta</div><div class="val">${reais(r.total)}</div><div class="sub">${r.vendas} ${r.vendas === 1 ? 'venda' : 'vendas'} no mês</div></div>
+      <div class="kpi"><div class="rot">Receita bruta</div><div class="val">${reais(r.total)}</div><div class="sub">${r.vendas} ${r.vendas === 1 ? 'venda' : 'vendas'} no mês${r.devolucoes ? ` · já sem ${reais(r.devolucoes)} de devoluções` : ''}</div></div>
       <div class="kpi"><div class="rot">Despesas</div><div class="val">${reais(f.totalDespesas)}</div><div class="sub">${f.despesas.length} lançamentos</div></div>
       <div class="kpi"><div class="rot">Resultado</div><div class="val ${f.resultado < 0 ? 'barro' : 'verde'}">${reais(f.resultado)}</div><div class="sub">receita − despesas</div></div>
       <div class="kpi"><div class="rot">Em aberto no fim do mês</div><div class="val" style="font-size:20px">${reais(f.aberto.receber.valor)}</div><div class="sub">a receber · ${reais(f.aberto.pagar.valor)} a pagar</div></div>

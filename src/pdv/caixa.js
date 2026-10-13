@@ -157,6 +157,7 @@ export async function resumoDoCaixa(casaId, sessaoId) {
                      COALESCE(sum(v.desconto), 0)::float AS descontos
                 FROM venda v WHERE v.casa_id = $1 AND v.caixa_sessao_id = $2 AND v.status = 'confirmada'`, [casaId, sessaoId]),
   ]);
+  const vales = await valesDoCaixa(casaId, sessaoId, s);
   const porForma = Object.fromEntries(Object.keys(FORMAS).map((k) => [k, 0]));
   for (const f of formas.rows) porForma[f.forma] = cent(f.valor);
   const op = (t) => ops.rows.find((x) => x.tipo === t) ?? { valor: 0, n: 0 };
@@ -176,8 +177,50 @@ export async function resumoDoCaixa(casaId, sessaoId) {
     devolucoes: { ...devolucoes, valor: cent(op('devolucao').valor), quantas: op('devolucao').n },
     aprovacoes: op('aprovacao').n,
     taxas: cent(extras.rows[0].taxas), descontos: cent(extras.rows[0].descontos),
+    vales,
     esperado: { dinheiro: esperadoDinheiro, pix: liquido('pix'), debito: liquido('debito'), credito: liquido('credito') },
   };
+}
+
+/**
+ * Vale-troca e cashback no caixa: o que o turno emitiu e o que foi usado, e
+ * o que a loja DEVE em vales (o saldo em aberto, dentro da validade): é
+ * passivo — mercadoria que o cliente ainda vai levar sem pagar. No caixa
+ * fechado, o em aberto é o do momento do fechamento (gravado no Z).
+ */
+export async function valesDoCaixa(casaId, sessaoId, sessao = null) {
+  const [mov, aberto] = await Promise.all([
+    consulta(
+      `SELECT
+         (SELECT COALESCE(sum(f.valor), 0) FROM devolucao_forma f JOIN devolucao d ON d.id = f.devolucao_id
+           WHERE d.casa_id = $1 AND d.sessao_id = $2 AND f.forma = 'vale')::float AS troca_emitido,
+         (SELECT COALESCE(sum(p.valor), 0) FROM venda_pagamento p JOIN venda v ON v.id = p.venda_id JOIN vale vl ON vl.id = p.vale_id
+           WHERE v.casa_id = $1 AND v.caixa_sessao_id = $2 AND v.status = 'confirmada' AND p.forma = 'vale' AND vl.origem = 'troca')::float AS troca_usado,
+         ((SELECT COALESCE(sum(m.valor), 0) FROM cashback_movimento m JOIN venda v ON v.id = m.venda_id
+            WHERE m.casa_id = $1 AND v.caixa_sessao_id = $2 AND v.status = 'confirmada' AND m.tipo = 'credito')
+          + (SELECT COALESCE(sum(f.valor), 0) FROM devolucao_forma f JOIN devolucao d ON d.id = f.devolucao_id
+              WHERE d.casa_id = $1 AND d.sessao_id = $2 AND f.forma = 'cashback'))::float AS cashback_emitido,
+         (SELECT COALESCE(sum(p.valor), 0) FROM venda_pagamento p JOIN venda v ON v.id = p.venda_id JOIN vale vl ON vl.id = p.vale_id
+           WHERE v.casa_id = $1 AND v.caixa_sessao_id = $2 AND v.status = 'confirmada' AND p.forma = 'vale' AND vl.origem = 'cashback')::float AS cashback_usado`,
+      [casaId, sessaoId]),
+    valesEmAberto(casaId),
+  ]);
+  const m = mov.rows[0];
+  const gravado = sessao?.fechado_em ? sessao.esperado_gravado?.vales?.emAberto : null;
+  return {
+    troca: { emitido: cent(m.troca_emitido), usado: cent(m.troca_usado) },
+    cashback: { emitido: cent(m.cashback_emitido), usado: cent(m.cashback_usado) },
+    emAberto: gravado ?? aberto,
+  };
+}
+
+/** O saldo dos vales dentro da validade, hoje (no fuso da loja): o que a loja deve em vale-troca e em cashback. */
+export async function valesEmAberto(casaId) {
+  const r = (await consulta(
+    `SELECT COALESCE(sum(saldo) FILTER (WHERE origem = 'troca'), 0)::float AS troca, count(*) FILTER (WHERE origem = 'troca')::int AS n_troca,
+            COALESCE(sum(saldo) FILTER (WHERE origem = 'cashback'), 0)::float AS cashback, count(*) FILTER (WHERE origem = 'cashback')::int AS n_cashback
+       FROM vale WHERE casa_id = $1 AND saldo > 0 AND (validade IS NULL OR validade >= (now() AT TIME ZONE 'America/Sao_Paulo')::date)`, [casaId])).rows[0];
+  return { troca: cent(r.troca), cashback: cent(r.cashback), total: cent(r.troca + r.cashback), vales: r.n_troca, clientesComCashback: r.n_cashback };
 }
 
 /**
@@ -197,7 +240,7 @@ export async function fechaCaixa(casaId, sessaoId, { contado, observacao = null,
     const ok = await c.query(
       `UPDATE caixa_sessao SET fechado_em = now(), contado = $3, esperado = $4, diferenca = $5, observacao = $6
         WHERE id = $1 AND casa_id = $2 AND fechado_em IS NULL RETURNING id`,
-      [sessaoId, casaId, JSON.stringify(contadoLimpo), JSON.stringify({ ...r.esperado, vendas: r.vendas, porForma: r.porForma }), diferenca, observacao ? String(observacao).slice(0, 300) : null]);
+      [sessaoId, casaId, JSON.stringify(contadoLimpo), JSON.stringify({ ...r.esperado, vendas: r.vendas, porForma: r.porForma, vales: r.vales }), diferenca, observacao ? String(observacao).slice(0, 300) : null]);
     if (!ok.rowCount) return false;
     // a diferença vira lançamento: falta é despesa (diferença de caixa); sobra entra como venda não registrada
     if (Math.abs(diferenca) >= 0.01) {
@@ -235,6 +278,9 @@ export function textoDoFechamento(r, diferenca) {
   if (r.devolucoes?.quantas) linhas.push(`Devoluções: ${r.devolucoes.quantas} (${b(r.devolucoes.valor)})`);
   if (r.taxas) linhas.push(`Taxas da maquininha (estimadas): ${b(r.taxas)}`);
   if (r.cancelamentos.quantas) linhas.push(`Vendas canceladas: ${r.cancelamentos.quantas} (${b(r.cancelamentos.valor)})`);
+  if (r.vales && (r.vales.emAberto.total || r.vales.troca.emitido || r.vales.cashback.emitido)) {
+    linhas.push(`Vales: a loja deve ${b(r.vales.emAberto.troca)} em vale-troca e ${b(r.vales.emAberto.cashback)} em cashback`);
+  }
   linhas.push('', diferenca === 0 ? '✅ Dinheiro da gaveta bateu.' : diferenca > 0 ? `⚠️ Sobrou ${b(diferenca)} na gaveta.` : `⚠️ Faltou ${b(-diferenca)} na gaveta.`);
   return linhas.join('\n');
 }

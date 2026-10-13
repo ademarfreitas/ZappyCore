@@ -113,6 +113,12 @@ function linhasZ(r, contado = null) {
     <span class="sep"></span>
     <span><b>Dinheiro esperado na gaveta</b></span><span>${reais(r.esperado.dinheiro)}</span>
     ${contado ? `<span><b>Dinheiro contado</b></span><span>${reais(contado.dinheiro)}</span>` : ''}
+    ${r.vales ? `<span class="sep"></span>
+    <span>Vale-troca emitido · usado no turno</span><span>${reais(r.vales.troca.emitido)} · ${reais(r.vales.troca.usado)}</span>
+    <span>Cashback dado · usado no turno</span><span>${reais(r.vales.cashback.emitido)} · ${reais(r.vales.cashback.usado)}</span>
+    <span><b>A loja deve em vale-troca</b></span><span>${reais(r.vales.emAberto.troca)}</span>
+    <span><b>A loja deve em cashback</b></span><span>${reais(r.vales.emAberto.cashback)}</span>
+    <span class="cinza" style="grid-column:1/-1;font-size:12px">Saldo em aberto${s.fechado_em ? ' no fechamento' : ' agora'}, de todos os turnos e dentro da validade: é mercadoria que o cliente ainda vai levar sem pagar.</span>` : ''}
   </div>`;
 }
 
@@ -1119,7 +1125,9 @@ export function paginaRelatorioPdv({ dono, plano, nonce, r }) {
     ${kpi('Descontos', reais(r.vendas.descontos), r.vendas.aprovados ? `${r.vendas.aprovados} com o gerente` : '')}
     ${kpi('Taxas da maquininha', reais(r.taxas), 'estimadas pelas taxas configuradas')}
     ${kpi('A receber da maquininha', reais(r.maquininha.aReceber), r.maquininha.proximo ? `hoje, de todas as vendas no cartão (não só deste período) · próximo depósito ${dataBr(r.maquininha.proximo)}` : 'nada pendente')}
-    ${kpi('Vales-troca em aberto', reais(r.vales.saldo), `hoje, de todos os períodos · ${r.vales.n} vale(s)`)}
+    ${kpi('A loja deve em vales', reais(r.vales.saldo), `hoje, de todos os períodos: vale-troca ${reais(r.vales.troca ?? 0)} · cashback ${reais(r.vales.cashback ?? 0)}`)}
+    ${kpi('Vale-troca no período', `${reais(r.vales.troca_emitido ?? 0)} emitido`, `${reais(r.vales.troca_usado ?? 0)} usado em compras`)}
+    ${kpi('Cashback no período', `${reais(r.vales.cashback_emitido ?? 0)} dado`, `${reais(r.vales.cashback_usado ?? 0)} usado em compras`)}
     ${kpi('Diferenças de caixa', reais(r.caixas.saldoDiferencas), `${r.caixas.comDiferenca.length} de ${r.caixas.fechados} caixas fechados no período${r.caixas.saldoDiferencas < 0 ? ' · a falta já saiu do financeiro' : ''}`)}
   </div>
   <div class="duas" style="margin-top:16px">
