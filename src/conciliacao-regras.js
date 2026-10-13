@@ -23,6 +23,7 @@
 import { consulta } from './banco.js';
 import { concilia } from './conciliacao.js';
 import { audita } from './auditoria.js';
+import { sugestoesDoExtrato } from './pdv/repasse.js';
 
 const cent = (v) => Math.round(Number(v ?? 0) * 100) / 100;
 export const LOTE_MINIMO = 90;
@@ -176,7 +177,9 @@ async function pendentes(casaId) {
 export async function aceitaEmLote(casaId, { minimo = LOTE_MINIMO, pessoaId = null } = {}) {
   const linhas = await pendentes(casaId);
   const sug = await sugestoesPontuadas(casaId, linhas);
-  const fila = linhas.map((l) => ({ l, s: sug.get(l.id)?.sugestao })).filter((x) => x.s && x.s.confianca >= minimo)
+  // o depósito da maquininha vai pelo repasse (pdv/repasse.js): regra nenhuma cria lançamento para ele
+  const cartao = await sugestoesDoExtrato(casaId, linhas);
+  const fila = linhas.map((l) => ({ l, s: sug.get(l.id)?.sugestao })).filter((x) => x.s && x.s.confianca >= minimo && !(x.s.tipo === 'regra' && cartao.has(x.l.id)))
     .sort((a, b) => b.s.confianca - a.s.confianca);
   let feitas = 0, criadas = 0;
   const usados = new Set();
