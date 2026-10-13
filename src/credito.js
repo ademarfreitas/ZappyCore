@@ -31,8 +31,10 @@ export function score({ pagas = 0, emDia = 0, diasMedioAtraso = 0, vencidasAbert
 /** A situação de crédito do cliente: limite, em aberto, disponível, score. */
 // o histórico de pagamento só olha venda A PRAZO (vencimento depois da venda): compra à vista
 // sempre "em dia" diluía o atraso de quem paga o fiado com 45 dias
-export async function creditoDoCliente(casaId, clienteId, hoje) {
-  const r = (await consulta(
+// `c`: dentro de uma transação, lê por ela (pedir outra conexão ao pool com a
+// transação aberta podia travar quando o pool está cheio de vendas ao mesmo tempo)
+export async function creditoDoCliente(casaId, clienteId, hoje, c = null) {
+  const r = (await (c ? c.query.bind(c) : consulta)(
     `SELECT cl.limite_credito::float AS limite,
             COALESCE(SUM(m.valor - COALESCE(m.valor_baixado, 0)) FILTER (WHERE m.situacao = 'pendente'), 0)::float AS em_aberto,
             COUNT(*) FILTER (WHERE m.situacao = 'baixado' AND m.data_caixa > m.data_fato AND m.data_caixa >= $3::date - 365)::int AS pagas,

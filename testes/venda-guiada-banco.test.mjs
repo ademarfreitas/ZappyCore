@@ -33,7 +33,7 @@ confere('pagamento dito na frase', meioDito('vendi 50 no pix') === 'pix' && meio
   confere('"3 camisetas fiado": o produto é camisetas', c.produto === 'camisetas' && c.quantidade === 3 && c.aPrazo);
 }
 confere('o trecho dos itens sai sem cliente, valor e pagamento', trechoDosItens('Vendi 2 cortes masculinos e uma escova pro João no pix') === '2 cortes masculinos e uma escova'
-  && trechoDosItens('vendi 500 pro João') === null);
+  && trechoDosItens('vendi 500 pro João') === null && trechoDosItens('vendi corte masculino 20 no pix') === 'corte masculino' && trechoDosItens('vendi 500 no pix') === null);
 
 try {
   await consulta('DELETE FROM casa WHERE id IN (SELECT casa_id FROM pessoa WHERE telefone = $1)', [TEL]);
@@ -200,6 +200,26 @@ try {
   confere('outra venda no meio da pergunta: vale a nova, a anterior fica para trás', Number(v.total) === 25 && v.forma_pagamento === 'dinheiro', JSON.stringify(v));
   r = await manda('qualquer coisa');
   confere('resposta que não é nada: nenhum rascunho preso (texto normal de "não entendi")', !/Como foi o pagamento/.test(r.texto) || tem(r, 'pag_pix'));
+
+  console.log('\nalçada de desconto: vendedor vendendo abaixo do cadastro');
+  {
+    const pessoa = (await consulta('SELECT id FROM pessoa WHERE telefone = $1', [TEL])).rows[0].id;
+    await consulta(`UPDATE pessoa SET papel = 'adulto' WHERE id = $1`, [pessoa]);
+    await consulta(`INSERT INTO funcionario (casa_id, pessoa_id, nome, cargo) VALUES ($1, $2, 'Dona Salão', 'vendedor')
+      ON CONFLICT (pessoa_id) DO UPDATE SET cargo = 'vendedor', ativo = true`, [casa, pessoa]);
+    await consulta(`UPDATE casa SET alcadas = '{"desconto": 10}'::jsonb WHERE id = $1`, [casa]);
+    const n0 = await vendas();
+    r = await manda('vendi corte masculino 20');
+    r = await manda(null, { toque: 'pag_pix' });
+    const ap = (await consulta(`SELECT tipo, situacao, valor::float AS valor, dados FROM aprovacao WHERE casa_id = $1 ORDER BY numero DESC LIMIT 1`, [casa])).rows[0];
+    confere('50% abaixo do cadastro (40 por 20): não grava e diz que pediu aprovação', /Não registrei ainda/.test(r.texto) && /50%/.test(r.texto) && await vendas() === n0, r.texto);
+    confere('o pedido fica pendente, com a venda dentro', ap?.tipo === 'desconto' && ap.situacao === 'pendente' && ap.valor === 20 && ap.dados?.venda?.valor === 20, JSON.stringify(ap));
+    // com o pagamento na mesma frase, o "20" antes do "no pix" é o valor (não "corte masculino 20")
+    r = await manda('vendi corte masculino 20 no pix');
+    confere('com o pagamento na frase: também pede aprovação', /Não registrei ainda/.test(r.texto) && await vendas() === n0, r.texto);
+    r = await manda('vendi corte masculino 38 no pix');
+    confere('5% (dentro da alçada de 10%): grava direto', Number((await ultimaVenda()).total) === 38 && await vendas() === n0 + 1, r.texto);
+  }
 
   confere('sem erro no servidor', !saida.some((l) => l.startsWith('ERR') && /erro não tratado|TypeError|ReferenceError|falha ao lançar/i.test(l)), saida.filter((l) => l.startsWith('ERR')).slice(0, 4).join(' | '));
 } catch (erro) {

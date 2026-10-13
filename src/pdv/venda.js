@@ -22,6 +22,8 @@ import { cobrancaParaVenda } from './maquininha.js';
 import { creditoDoCliente, podeVenderAPrazo } from '../credito.js';
 import { promocoesDaVenda } from './promocoes.js';
 import { creditaNaVenda } from '../crm/cashback.js';
+import { lancaUsoDoCredito } from '../credito-cliente.js';
+import { proximoNumeroDeVenda } from '../numero-venda.js';
 
 const cent = (v) => Math.round((Number(v) || 0) * 100) / 100;
 export const FORMAS_PDV = ['dinheiro', 'pix', 'debito', 'credito', 'caderneta', 'vale'];
@@ -54,7 +56,10 @@ export function validaVendaPdv(p) {
   if (limpos.some((i) => !(i.preco >= 0) || i.preco > 10000000)) erros.push('Preço inválido em algum item.');
   if (limpos.some((i) => !i.produtoId && !i.descricao)) erros.push('Item avulso precisa de descrição.');
   if (limpos.some((i) => !(i.desconto >= 0) || !(i.promo >= 0) || cent(i.desconto + i.promo) > cent(i.quantidade * i.preco))) erros.push('Desconto de item maior que o item.');
-  const bruto = cent(limpos.reduce((s, i) => s + i.quantidade * i.preco, 0));
+  // cada linha arredondada antes de somar: é assim que a nota e o cupom somam
+  // (0,333 kg × 29,90 = 9,96 na linha). Somar sem arredondar e arredondar no
+  // fim deixava o total 1 centavo diferente da soma das linhas.
+  const bruto = cent(limpos.reduce((s, i) => s + cent(i.quantidade * i.preco), 0));
   const promo = cent(limpos.reduce((s, i) => s + i.promo, 0));
   const descItens = cent(limpos.reduce((s, i) => s + i.desconto + i.promo, 0));
   const descontoTotal = cent(p?.desconto ?? 0);
@@ -140,7 +145,29 @@ export async function valePorCodigo(casaId, codigo, hoje) {
   return { ok: true, ...v };
 }
 
-/** Registra a venda. `p` vem do PDV; `ctx` = { sessaoId, pessoaId, vendedorId, acesso, hoje }. */
+/**
+ * A venda que chega da fila do aparelho (feita sem internet): `{ sessao, dia }`
+ * — o caixa em que ela foi feita (aberto ou já fechado) e o dia, pela hora do
+ * aparelho. Hora no futuro ou de mais de 30 dias atrás não vale: fica hoje.
+ * null quando não é venda offline ou o caixa não é desta empresa.
+ */
+export async function vendaOffline(casaId, corpo, agora = new Date()) {
+  if (corpo?.offline !== true || !/^[0-9a-f-]{36}$/i.test(corpo?.sessao ?? '')) return null;
+  const sessao = (await consulta('SELECT id, fechado_em FROM caixa_sessao WHERE id = $1 AND casa_id = $2', [corpo.sessao, casaId])).rows[0];
+  if (!sessao) return null;
+  const quando = Date.parse(corpo.feitaEm ?? '');
+  const valeHora = Number.isFinite(quando) && quando <= agora.getTime() + 5 * 60000 && quando >= agora.getTime() - 30 * 86400000;
+  const dia = new Date(valeHora ? quando : agora.getTime()).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+  return { sessao, dia };
+}
+
+/**
+ * Registra a venda. `p` vem do PDV; `ctx` = { sessaoId, pessoaId, vendedorId, acesso, hoje, offline }.
+ * `offline`: a venda já aconteceu sem internet. Ela entra mesmo com o estoque
+ * ficando negativo e no caixa original já fechado — recusar não desfaz a venda,
+ * só a esconde. Desconto acima do limite e caderneta acima do limite continuam
+ * pedindo o gerente: a fila do aparelho guarda a venda até ele resolver.
+ */
 export async function vendePdv(casaId, p, ctx) {
   // o preço de tabela vem do CADASTRO, nunca do navegador: é ele que mede o desconto
   // (sem isso, mexer na requisição dava desconto acima do limite sem o PIN)
@@ -192,7 +219,9 @@ export async function vendePdv(casaId, p, ctx) {
         const ja = (await c.query('SELECT id, numero, total::float AS total FROM venda WHERE casa_id = $1 AND pdv_envio = $2', [casaId, envio])).rows[0];
         if (ja) return { ok: true, repetida: true, vendaId: ja.id, numero: ja.numero, total: ja.total, troco: v.troco };
       }
-      const sessao = (await c.query('SELECT id, deposito_id FROM caixa_sessao WHERE id = $1 AND casa_id = $2 AND fechado_em IS NULL', [ctx.sessaoId, casaId])).rows[0];
+      // FOR SHARE: vendas ao mesmo tempo não se travam entre si, mas o fechamento
+      // (FOR UPDATE) espera todas terminarem — e a que chega depois vê o caixa fechado
+      const sessao = (await c.query('SELECT id, deposito_id FROM caixa_sessao WHERE id = $1 AND casa_id = $2 AND (fechado_em IS NULL OR $3) FOR SHARE', [ctx.sessaoId, casaId, !!ctx.offline])).rows[0];
       if (!sessao) return { erro: 'O caixa está fechado. Abra o caixa para vender.' };
 
       // cliente: o escolhido na lista, ou um nome novo (cadastrado na hora)
@@ -205,6 +234,12 @@ export async function vendePdv(casaId, p, ctx) {
         const cands = await candidatosDeCliente(casaId, v.clienteNome, c);
         if (cands.length > 1) return { erro: `Há mais de um cliente com esse nome: ${cands.map((x) => x.nome).join(', ')}. Escolha na lista.` };
         clienteId = await achaOuCria(c, 'cliente', casaId, v.clienteNome, novos);
+        // nome DIGITADO que é de um cliente que já existe: o limite de crédito vale
+        // igual (antes só era conferido quando o cliente era escolhido na lista)
+        if (naCaderneta > 0 && clienteId) {
+          const ok = podeVenderAPrazo(await creditoDoCliente(casaId, clienteId, ctx.hoje ?? new Date().toISOString().slice(0, 10), c), naCaderneta);
+          if (!ok.ok) return { erro: `Caderneta recusada: este cliente ${ok.motivo}` };
+        }
       }
 
       // maquininha/Pix integrados: a cobrança tem de estar aprovada, com o mesmo valor, e livre.
@@ -227,14 +262,15 @@ export async function vendePdv(casaId, p, ctx) {
         if (!vl) return { erro: `Vale ${x.vale} não encontrado.` };
         // cashback é do cliente: só vale numa venda para ele (vale-troca de devolução continua ao portador)
         if (vl.origem === 'cashback' && vl.cliente_id && vl.cliente_id !== clienteId) return { erro: 'Esse cashback é de outro cliente: escolha o cliente dono dele na venda.' };
+        if (vl.origem === 'credito' && vl.cliente_id && vl.cliente_id !== clienteId) return { erro: 'Esse crédito é de outro cliente: escolha o cliente dono dele na venda.' };
         if (vl.validade && vl.validade < ctx.hoje) return { erro: `O vale ${x.vale} venceu.` };
         if (vl.saldo + 0.009 < x.valor + (vales[vl.id]?.usado ?? 0)) return { erro: `O vale ${x.vale} tem só R$ ${vl.saldo.toFixed(2).replace('.', ',')}.` };
-        vales[vl.id] = { usado: cent((vales[vl.id]?.usado ?? 0) + x.valor) };
+        vales[vl.id] = { usado: cent((vales[vl.id]?.usado ?? 0) + x.valor), origem: vl.origem };
         x.valeId = vl.id;
       }
 
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [casaId]);
-      const numero = (await c.query('SELECT COALESCE(MAX(numero), 0) + 1 AS n FROM venda WHERE casa_id = $1', [casaId])).rows[0].n;
+      const numero = await proximoNumeroDeVenda(c, casaId);
       const forma = v.pagamentos.length === 1 ? v.pagamentos[0].forma : 'misto';
       // o vendedor escolhido na tela (comissão e ranking), se for da equipe ativa; senão, quem opera o caixa
       const escolhido = /^[0-9a-f-]{36}$/i.test(p?.vendedorId ?? '')
@@ -258,7 +294,7 @@ export async function vendePdv(casaId, p, ctx) {
         let custo = prod ? Number(prod.custo) || 0 : 0;
         if (prod?.tipo === 'produto') {
           // pelo id (não pelo nome) e do depósito do caixa
-          const e = await baixaNaVenda(c, casaId, { produtoId: prod.id, quantidade: it.quantidade, vendaId: venda.id, depositoId: sessao.deposito_id ?? null, hoje: ctx.hoje });
+          const e = await baixaNaVenda(c, casaId, { produtoId: prod.id, quantidade: it.quantidade, vendaId: venda.id, depositoId: sessao.deposito_id ?? null, hoje: ctx.hoje, permiteNegativo: !!ctx.offline });
           if (e && !e.servico) custo = Number(e.produto.custo) || 0;
           if (e && (e.baixo || e.negativo)) avisos.push({ produto: prod.nome, restante: e.restante });
         }
@@ -286,6 +322,8 @@ export async function vendePdv(casaId, p, ctx) {
         else if (x.forma === 'vale') {
           // vale-troca não é dinheiro novo: a devolução que o gerou também não tirou dinheiro do caixa
           await c.query('UPDATE vale SET saldo = saldo - $2 WHERE id = $1', [x.valeId, x.valor]);
+          // crédito de quem pagou a mais (credito-cliente.js): o dinheiro já estava no caixa, a receita entra agora
+          if (vales[x.valeId]?.origem === 'credito') await lancaUsoDoCredito(c, casaId, { vendaId: venda.id, valor: x.valor, hoje: ctx.hoje, carteira: contas.gaveta });
         } else if (x.forma === 'caderneta') {
           await entrada(x.valor, { situacao: 'pendente', dia: v.vencimento ?? somaDias(ctx.hoje, 30), carteira: contas.gaveta });
         } else {

@@ -67,6 +67,15 @@ async function vencidosPorCliente(casaId, hoje, { minDias = 0, de = null, ate = 
 
 const R = {};
 
+/** A permissão de cada pergunta básica (além de "relatórios", que toda pergunta já pede). */
+export const EXIGE_BASICA = {
+  saldo: ['financeiro.ver'], entrou: ['financeiro.ver'], saiu: ['financeiro.ver'], lucro: ['financeiro.ver'], maior_despesa: ['financeiro.ver'],
+  a_receber: ['financeiro.ver'], a_pagar: ['financeiro.ver'], a_pagar_fornecedores: ['financeiro.ver'], caixa_futuro: ['financeiro.ver'],
+  vencido_total: ['financeiro.ver'], vencimentos: ['financeiro.ver'], sobra_se_pagar: ['financeiro.ver'], taxa_recebimento: ['financeiro.ver'],
+  inadimplentes: ['financeiro.ver'], mais_atrasam: ['financeiro.ver'], mais_antigo: ['financeiro.ver'],
+  fornecedores: ['fornecedores.ver'], maiores_clientes: ['clientes.ver'],
+};
+
 R.saldo = async (casaId) => {
   const s = await saldoAtual(casaId);
   if (!s.conhecido) return 'Ainda não sei quanto você tem em caixa. Me diga uma vez — _meu caixa tem 5.000_ — e daí eu somo o que entra e tiro o que sai.';
@@ -420,7 +429,13 @@ R.sobra_se_pagar = async (casaId, p, hoje) => {
  */
 export async function respondePergunta(casaId, p, hoje, ctx = {}) {
   const f = R[p?.tipo];
-  if (f) return f(casaId, p, hoje);
+  if (f) {
+    // caixa, contas e resultado são do Financeiro: "relatórios" sozinho não basta
+    // (antes, o cargo com relatórios e sem financeiro via o caixa pelo WhatsApp)
+    const exige = EXIGE_BASICA[p.tipo] ?? [];
+    if (ctx.acesso && !exige.every((x) => ctx.acesso.pode(x))) return `O seu perfil (${ctx.acesso.rotulo}) não dá acesso a essa informação. Quem cuida dos perfis é o dono, em Equipe › Perfis.`;
+    return f(casaId, p, hoje);
+  }
   const g = RESPOSTAS_GESTAO[p?.tipo];
   if (!g) return null;
   const quem = { casaId, hoje, plano: ctx.plano ?? null, acesso: ctx.acesso ?? acessoDoPerfil({ titular: true }) };

@@ -16,6 +16,7 @@ import { transacao } from './banco.js';
 import { registraVenda, registraRecebimento, achaOuCria, dinheiro } from './registro.js';
 import { cifra } from './cifra.js';
 import { marcaOperacao } from './operacoes.js';
+import { guardaNumerosApagados } from './numero-venda.js';
 
 const cent = (n) => Math.round(Number(n) * 100) / 100;
 
@@ -225,6 +226,7 @@ export async function desfazLeitura(casaId, criados) {
       if (vs.length) {
         await c.query('DELETE FROM movimento WHERE casa_id = $1 AND venda_id = ANY($2::uuid[])', [casaId, vs]);
         await c.query('DELETE FROM venda_item WHERE casa_id = $1 AND venda_id = ANY($2::uuid[])', [casaId, vs]);
+        await guardaNumerosApagados(c, casaId, vs);
         n += (await c.query('DELETE FROM venda WHERE casa_id = $1 AND id = ANY($2::uuid[])', [casaId, vs])).rowCount;
       }
     }
@@ -248,7 +250,7 @@ export function textoDaLeitura(x) {
     const r = x.recebimento;
     return `📄 Li um *Pix recebido*: ${dinheiro(r.recebido)} de ${r.cliente}.\n` +
       (r.aindaDeve > 0 ? `Ainda falta ${dinheiro(r.aindaDeve)}.` : 'Conta quitada.') +
-      (r.excedente > 0 ? `\nSobraram ${dinheiro(r.excedente)} além do que devia.` : '');
+      (r.excedente > 0 ? `\nSobraram ${dinheiro(r.excedente)} além do que devia: ficaram de crédito para ${r.cliente}${r.credito ? ` (código ${r.credito.codigo})` : ''}.` : '');
   }
   if (x.natureza === 'fatura_cartao') {
     const n = x.criados.movimentos.length;

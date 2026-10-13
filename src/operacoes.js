@@ -17,6 +17,8 @@ import { randomUUID } from 'node:crypto';
 import { consulta, transacao } from './banco.js';
 import { cifra, decifra } from './cifra.js';
 import { estornaDaVenda } from './crm/cashback.js';
+import { estornaCredito } from './credito-cliente.js';
+import { guardaNumerosApagados } from './numero-venda.js';
 import { desfazNosDepositos } from './deposito.js';
 import { desfazBaixasDaOperacao } from './baixas.js';
 import { ehMesFechado } from './fechamento.js';
@@ -140,6 +142,20 @@ export async function desfazOperacao(casaId, id, { doPdv = false } = {}) {
       if (depois.rowCount) return { ok: false, motivo: 'depende', op };
     }
 
+    // recebimento da caderneta feito no caixa do PDV: sai do caixa junto (senão o
+    // esperado da gaveta ficava alto e o fechamento acusava falta). Caixa já
+    // fechado não se mexe: o relatório Z está gravado.
+    if (op.efeitos?.caixaOperacao) {
+      const cx = (await c.query(
+        `SELECT s.fechado_em FROM caixa_operacao o JOIN caixa_sessao s ON s.id = o.sessao_id WHERE o.id = $1 AND o.casa_id = $2 FOR UPDATE OF s`,
+        [op.efeitos.caixaOperacao, casaId])).rows[0];
+      if (cx?.fechado_em) return { ok: false, motivo: 'caixa_fechado', op };
+      await c.query('DELETE FROM caixa_operacao WHERE id = $1 AND casa_id = $2', [op.efeitos.caixaOperacao, casaId]);
+    }
+    // recebimento a mais que virou crédito do cliente: o crédito sai junto — se
+    // ele já usou parte numa compra, não dá para desfazer só o recebimento
+    if (op.efeitos?.credito && !(await estornaCredito(c, casaId, op.efeitos.credito))) return { ok: false, motivo: 'depende', op };
+
     const estoque = (await c.query(
       `SELECT id, produto_id, tipo, quantidade, deposito_id, criado_em, custo_anterior::float AS custo_anterior, custo_medio::float AS custo_medio
          FROM estoque_movimento WHERE casa_id = $1 AND operacao_id = $2`, [casaId, id])).rows;
@@ -190,6 +206,7 @@ export async function desfazOperacao(casaId, id, { doPdv = false } = {}) {
         `UPDATE oportunidade SET etapa = 'orcamento', fechado_em = NULL, venda_id = NULL, etapa_desde = now()
           WHERE casa_id = $1 AND venda_id = ANY($2::uuid[]) AND etapa = 'ganho'`, [casaId, vendas]);
       await c.query('DELETE FROM venda_item WHERE casa_id = $1 AND venda_id = ANY($2::uuid[])', [casaId, vendas]);
+      await guardaNumerosApagados(c, casaId, vendas);
       await c.query('DELETE FROM venda WHERE casa_id = $1 AND id = ANY($2::uuid[])', [casaId, vendas]);
     }
 

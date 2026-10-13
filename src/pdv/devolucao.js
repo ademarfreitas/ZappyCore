@@ -146,7 +146,7 @@ export async function devolve(casaId, p, ctx) {
   const cfg = await configPdv(casaId);
 
   return transacao(async (c) => {
-    const s = (await c.query('SELECT id FROM caixa_sessao WHERE id = $1 AND casa_id = $2 AND fechado_em IS NULL', [ctx.sessaoId, casaId])).rows[0];
+    const s = (await c.query('SELECT id FROM caixa_sessao WHERE id = $1 AND casa_id = $2 AND fechado_em IS NULL FOR SHARE', [ctx.sessaoId, casaId])).rows[0];
     if (!s) return { erro: 'Abra o caixa para fazer a devolução.' };
     await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 11))', [casaId]);
     // confere de novo, dentro da trava (duas devoluções da mesma venda ao mesmo tempo)

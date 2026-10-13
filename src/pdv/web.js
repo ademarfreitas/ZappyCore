@@ -35,7 +35,7 @@ import { consulta } from '../banco.js';
 import { depositosDaCasa } from '../deposito.js';
 import { caixaAberto, abreCaixa, movimentaCaixa, recebeNoCaixa, resumoDoCaixa, fechaCaixa, caixasRecentes, textoDoFechamento } from './caixa.js';
 import { promocoesAtivas, promocoesDaCasa, criaPromocao, encerraPromocao, categoriasDeProduto, TIPOS as TIPOS_PROMO, DIAS as DIAS_PROMO } from './promocoes.js';
-import { vendePdv, catalogoPdv, clientesPdv, vendedoresPdv, cancelaVendaPdv, vendasDoCaixa, vendaParaRecibo, valePorCodigo, orcamentoParaPdv } from './venda.js';
+import { vendePdv, vendaOffline, catalogoPdv, clientesPdv, vendedoresPdv, cancelaVendaPdv, vendasDoCaixa, vendaParaRecibo, valePorCodigo, orcamentoParaPdv } from './venda.js';
 import { vendaParaDevolver, devolve, devolucaoParaComprovante, devolucoesRecentes } from './devolucao.js';
 import { configPdv, salvaConfigPdv, salvaParteDoPdv, definePin, aprovacao, ehSupervisor, liquidaRecebiveis } from './config.js';
 import { relatorioPdv } from './relatorio.js';
@@ -149,11 +149,14 @@ export function rotasDoPdv(d) {
 
   async function venda(req, res, dono) {
     if (!jsonOk(req, res)) return;
-    const sessao = await caixaAberto(dono.casaId, dono.pessoaId ?? null);
-    if (!sessao) { req.resume(); return json(res, 409, { erro: 'O caixa está fechado. Abra o caixa para vender.' }); }
     const corpo = await corpoJson(req, res);
     if (!corpo) return;
-    const r = await vendePdv(dono.casaId, corpo, { ...ctxDe(dono), crm: planoPode(dono.plano, 'crm'), sessaoId: sessao.id, hoje: hojeISO() });
+    // Venda feita sem internet: já aconteceu — o cliente pagou e levou. Vai para
+    // o caixa em que foi feita (mesmo que já fechado) e no dia em que foi feita.
+    const off = await vendaOffline(dono.casaId, corpo);
+    const sessao = off?.sessao ?? await caixaAberto(dono.casaId, dono.pessoaId ?? null);
+    if (!sessao) return json(res, 409, { erro: 'O caixa está fechado. Abra o caixa para vender.' });
+    const r = await vendePdv(dono.casaId, corpo, { ...ctxDe(dono), crm: planoPode(dono.plano, 'crm'), sessaoId: sessao.id, hoje: off?.dia ?? hojeISO(), offline: !!off });
     // a NFC-e sai sozinha quando a empresa ligou "emitir ao vender"
     if (r.ok && !r.repetida && emiteSozinho) emiteSozinho(dono.casaId, { vendaId: r.vendaId });
     // alerta de sangria: dinheiro na gaveta acima do limite da loja

@@ -284,7 +284,7 @@ export class EstoqueInsuficiente extends Error {
  * confere o saldo DELE, não o da empresa toda. Produto que controla lote
  * consome o que vence primeiro (lote.js).
  */
-export async function baixaNaVenda(c, casaId, { produto: nome, produtoId = null, quantidade, vendaId, depositoId = null, hoje = null }) {
+export async function baixaNaVenda(c, casaId, { produto: nome, produtoId = null, quantidade, vendaId, depositoId = null, hoje = null, permiteNegativo = false }) {
   if ((!nome && !produtoId) || !quantidade) return null;
   const p = produtoId ? await produtoPorId(casaId, produtoId, c) : await achaProduto(casaId, nome, c);
   if (!p) return null;
@@ -292,8 +292,9 @@ export async function baixaNaVenda(c, casaId, { produto: nome, produtoId = null,
   // sai pelo custo médio do momento, lido com a linha travada: é ele que a venda grava no item (o CMV)
   const trava = (await c.query('SELECT estoque::float AS estoque, custo::float AS custo FROM produto WHERE id = $1 FOR UPDATE', [p.id])).rows[0];
   const tem = trava.estoque;
-  if (tem - Number(quantidade) < -0.0005) throw new EstoqueInsuficiente(p, tem, Number(quantidade));
-  if (depositoId || await temDepositos(c, casaId)) {
+  // venda feita sem internet já saiu da loja: grava e deixa o negativo à mostra (avisoDeEstoque)
+  if (!permiteNegativo && tem - Number(quantidade) < -0.0005) throw new EstoqueInsuficiente(p, tem, Number(quantidade));
+  if (!permiteNegativo && (depositoId || await temDepositos(c, casaId))) {
     const noDeposito = await saldoNoDeposito(c, casaId, p.id, depositoId, tem);
     if (noDeposito - Number(quantidade) < -0.0005) throw new EstoqueInsuficiente(p, noDeposito, Number(quantidade));
   }

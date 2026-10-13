@@ -110,6 +110,7 @@ import { geraOrcamento, defineOrcado, orcadoRealizado } from './orcamento-gerenc
 import { projecao12, cenarioDe } from './projecao12.js';
 import { comoFoiOMes, textoDoMes, narrativa } from './copiloto.js';
 import { abreTarefa, atualizaTarefas, tarefasDaCasa, atribui, conclui, textoDaTarefa, marcaEncaminhada } from './tarefas.js';
+import { vendaPrecisaAprovar, dadosDoPedido, executaVendaAprovada } from './alcada-venda.js';
 import { alcadasDaCasa, validaAlcadas, salvaAlcadas, aprova as aprovaAlcada, precisa as precisaAprovacao, pede as pedeAprovacao, decide, aprovacoesDaCasa, textoDoPedido as textoDoPedidoAprovacao, registraExecutor } from './aprovacoes.js';
 import { trilha, audita } from './auditoria.js';
 import { ehMesFechado, mensagemMesFechado } from './fechamento.js';
@@ -600,7 +601,8 @@ async function lancamento(telefone, texto, estado, { origem = 'texto', pronto = 
   }
   if (/^como (foi|esta|ta|anda|vai) (o |meu )?mes( ate agora)?$/.test(cmd) || /^resumo do mes$/.test(cmd)) {
     await guardaRascunho(telefone, estado, null);
-    if (!acesso.pode('relatorios')) return await enviaTexto(telefone, textoSemPermissao(acesso));
+    // traz os gastos fora do padrão: é do Financeiro também (relatórios sozinho não basta)
+    if (!acesso.pode('relatorios') || !acesso.pode('financeiro.ver')) return await enviaTexto(telefone, textoSemPermissao(acesso));
     if (await trancado('comparativo')) return;
     const pan = await dadosDoPainel(quem.casa_id, hojeISO()).catch(() => null);
     const res0 = await comoFoiOMes(quem.casa_id, hojeISO(), { acoes: pan?.analise?.acoes ?? [] });
@@ -609,7 +611,8 @@ async function lancamento(telefone, texto, estado, { origem = 'texto', pronto = 
   }
   if (/^(resumo do dia|resumo diario|resumo de hoje|resumo de ontem|como foi ontem)$/.test(cmd)) {
     await guardaRascunho(telefone, estado, null);
-    if (!acesso.pode('relatorios')) return await enviaTexto(telefone, textoSemPermissao(acesso));
+    // o resumo do dia mostra caixa, a receber e a pagar: pede o Financeiro também
+    if (!acesso.pode('relatorios') || !acesso.pode('financeiro.ver')) return await enviaTexto(telefone, textoSemPermissao(acesso));
     const casaNome = (await consulta('SELECT negocio_nome FROM casa WHERE id = $1', [quem.casa_id])).rows[0]?.negocio_nome ?? '';
     const nome = String(quem.nome ?? '').split(' ')[0];
     return await enviaTexto(telefone, textoDoDia(await dadosDoDia(quem.casa_id, hojeISO()), { nome, empresa: casaNome }));
@@ -860,6 +863,17 @@ async function lancamento(telefone, texto, estado, { origem = 'texto', pronto = 
     if (r.intencao === 'venda') {
       // quem mandou a mensagem é o vendedor (o site deixa escolher outro)
       const vendedorId = await funcionarioDaPessoa(quem.casa_id, quem.pessoa_id).catch(() => null);
+      // desconto (ou preço abaixo do cadastro) acima da alçada: não grava — vira
+      // pedido de aprovação, como no site e no PDV (alcada-venda.js)
+      const alcada = await vendaPrecisaAprovar(quem.casa_id, r, acesso, plano);
+      if (alcada) {
+        await guardaRascunho(telefone, estado, null);
+        const a = await pedeAprovacao(quem.casa_id, { tipo: 'desconto', valor: alcada.cobrado, descricao: alcada.descricao,
+          dados: dadosDoPedido({ ...r, vendedorId }, hoje, quem.pessoa_id) }, quem.pessoa_id);
+        await avisaAprovadores(quem.casa_id, a, quem.nome).catch(() => {});
+        return await enviaTexto(telefone, `✋ Não registrei ainda: a venda sai ${String(alcada.pct).replace('.', ',')}% abaixo do preço do cadastro (${dinheiroBR(alcada.tabela)} por ${dinheiroBR(alcada.cobrado)}), e a alçada da empresa é ${String(alcada.limite).replace('.', ',')}%.\n\n`
+          + `Pedi a aprovação nº ${a.numero} ao proprietário${alcada.gerenteAprova ? ' ou ao gerente' : ''}. Aprovada, a venda é registrada sozinha e eu te aviso.`);
+      }
       const x = await registraVenda(quem.casa_id, { ...r, vendedorId }, hoje);
       if (x.ambiguo) return await perguntaQualCliente(telefone, estado, r, x);
       // estoque não cobre: nada foi gravado — explica e não entra no Histórico
@@ -936,7 +950,8 @@ async function lancamento(telefone, texto, estado, { origem = 'texto', pronto = 
           [{ id: 'lanc_ok', titulo: 'Sim, registrar' }, { id: 'lanc_nao', titulo: 'Não registrar' }]);
         return;
       }
-      efeitos = { antes: x.antes ?? [] };
+      // o crédito que o excedente gerou: o desfazer tira do saldo do cliente
+      efeitos = { antes: x.antes ?? [], ...(x.credito ? { credito: { valeId: x.credito.valeId, valor: x.credito.valor } } : {}) };
       resposta = confirmaRecebimento(x);
     }
     // diário: de onde veio, como entendi, o que mudou (auditoria, desfazer, corrigir)
@@ -1324,6 +1339,10 @@ async function linkPara(telefone, quem, caminho) {
 }
 
 async function mandaRelatorioPedido(telefone, quem, qual, periodo = 'mes', plano = null, acesso = null) {
+  // contas, inadimplência, DRE e gastos são do Financeiro: "relatórios" sozinho não basta
+  if (acesso && ['receber', 'pagar', 'inadimplentes', 'fornecedores', 'dre', 'categorias'].includes(qual) && !acesso.pode('financeiro.ver')) {
+    return await enviaTexto(telefone, textoSemPermissao(acesso));
+  }
   // vendedor pedindo "vendas da semana": as dele
   const filtro = qual === 'vendas' && acesso?.soProprias ? { vendedorId: acesso.funcionarioId ?? SEM_NINGUEM } : {};
   const dados = await dadosDoRelatorio(qual, quem.casa_id, hojeISO(), periodo, filtro);
@@ -3117,6 +3136,11 @@ async function orcamentoPublicoWeb(req, res, url) {
           res.writeHead(303, { location: `/o/${token}?feito=aprovado`, 'cache-control': 'no-store' }).end();
           return;
         }
+        // limite de crédito: o cliente vê só "fale com quem enviou"; o dono fica sabendo o porquê
+        if (r.semCredito) {
+          const p = await consulta('SELECT p.numero, c.nome FROM proposta p LEFT JOIN cliente c ON c.id = p.cliente_id WHERE p.id = $1 AND p.casa_id = $2', [alvo.alvoId, alvo.casaId]).then((x) => x.rows[0]).catch(() => null);
+          await avisaOTitular(alvo.casaId, `🔒 *${p?.nome ?? 'O cliente'}* tentou aprovar o orçamento ${numOrc(p?.numero ?? 0)} pelo link, mas passaria do limite de crédito (ou tem conta atrasada). Aprove pelo site depois de ajustar o limite ou receber.`, { tipo: 'orcamento_aprovado', importante: true }).catch(() => {});
+        }
         erro = r.jaAprovado ? null : r.semEstoque ? 'Não foi possível aprovar agora. Fale com quem enviou o orçamento.' : r.erro;
       }
     } else if (campos.get('acao') === 'recusar') {
@@ -4242,6 +4266,14 @@ servidor.listen(PORTA, () => {
     await gravaOperacao({ id: opId, casaId, pessoaId: pessoaId ?? null, origem: 'web', acao: 'pagamento', interpretacao: { intencao: 'gasto', valor: Number(d.valor) }, efeitos: { antes: r.antes } }).catch(() => {});
     await disparaEvento(casaId, 'conta.paga', { tituloId: d.tituloId, valor: Number(d.valor), data: d.dia }).catch(() => {});
     return { ok: true };
+  });
+  // venda pelo WhatsApp com desconto acima da alçada: aprovada, grava (com a data do pedido) e avisa quem vendeu
+  registraExecutor('desconto', async (casaId, d) => {
+    const r = await executaVendaAprovada(casaId, d);
+    const tel = d?.pessoaId ? (await consulta('SELECT telefone FROM pessoa WHERE id = $1 AND casa_id = $2', [d.pessoaId, casaId]).catch(() => ({ rows: [] }))).rows[0]?.telefone : null;
+    if (tel) await enviaTexto(tel, r.ok ? `✅ Desconto aprovado. ${confirmaVenda(r.venda)}` : `A venda aprovada não pôde ser registrada: ${r.erro}.`).catch(() => {});
+    if (r.ok) disparaEvento(casaId, 'venda.criada', { numero: r.venda.numero, total: r.venda.total ?? null, origem: 'whatsapp' }).catch(() => {});
+    return r.ok ? { ok: true } : { erro: r.erro };
   });
   // cancelar nota aprovado: cancela com a justificativa do pedido (o prazo legal é conferido de novo)
   registraExecutor('cancelamento_nota', async (casaId, d, { aprovadoPor }) => {
