@@ -110,6 +110,7 @@ import { comoFoiOMes, textoDoMes, narrativa } from './copiloto.js';
 import { abreTarefa, atualizaTarefas, tarefasDaCasa, atribui, conclui, textoDaTarefa, marcaEncaminhada } from './tarefas.js';
 import { alcadasDaCasa, validaAlcadas, salvaAlcadas, aprova as aprovaAlcada, precisa as precisaAprovacao, pede as pedeAprovacao, decide, aprovacoesDaCasa, textoDoPedido as textoDoPedidoAprovacao, registraExecutor } from './aprovacoes.js';
 import { trilha, audita } from './auditoria.js';
+import { ehMesFechado, mensagemMesFechado } from './fechamento.js';
 import { validaContrato, criaContrato, contratosDaCasa, receitaRecorrente, aplicaReajustes, encerraContrato } from './contratos.js';
 import { comissoesDoMes, defineRegra, defineMeta, lancaComissoes } from './comissoes.js';
 import { importaExtrato, pendentesComSugestao, concilia as conciliaExtrato, conciliaAutomatico } from './conciliacao.js';
@@ -922,6 +923,8 @@ async function lancamento(telefone, texto, estado, { origem = 'texto', pronto = 
     if (antes) resposta += await avisoDeLimite(quem.casa_id, plano, antes);
     await enviaTexto(telefone, resposta);
   } catch (erro) {
+    // mês fechado (059): o banco recusou; dizer por quê, não "manda de novo"
+    if (ehMesFechado(erro)) return await enviaTexto(telefone, `🔒 ${mensagemMesFechado(erro)}`);
     console.error('falha ao registrar:', erroSemDados(erro));
     await enviaTexto(telefone, 'Não consegui registrar isso. Me manda de novo com outras palavras?');
   }
@@ -1100,6 +1103,7 @@ async function gravaLeitura(de, quem, estado, oque, hoje, plano, forcar) {
       await enviaTexto(de, texto);
     }
   } catch (erro) {
+    if (ehMesFechado(erro)) return await enviaTexto(de, `🔒 ${mensagemMesFechado(erro)}`);
     console.error('falha ao registrar leitura:', erroSemDados(erro));
     await enviaTexto(de, 'Li o documento, mas não consegui registrar. Me manda de novo?');
   }
@@ -3905,7 +3909,13 @@ async function apiPublicaWeb(req, res, url) {
   if (req.method === 'POST') {
     try { corpo = JSON.parse((await corpoCru(req)).toString('utf8') || '{}'); } catch { return json(400, { erro: 'JSON inválido.' }); }
   }
-  const r = await respondeApi(chave, req.method, url.pathname.replace(/\/+$/, ''), url.searchParams, corpo, { hoje: hojeISO() });
+  let r;
+  try { r = await respondeApi(chave, req.method, url.pathname.replace(/\/+$/, ''), url.searchParams, corpo, { hoje: hojeISO() }); }
+  catch (e) {
+    // mês fechado (059): 409 com a frase, para o sistema do outro lado mostrar
+    if (ehMesFechado(e)) return json(409, { erro: mensagemMesFechado(e), codigo: 'mes_fechado' });
+    throw e;
+  }
   json(r.status, r.corpo);
 }
 
@@ -4118,6 +4128,14 @@ const servidor = http.createServer(async (req, res) => {
 
     res.writeHead(404).end();
   } catch (erro) {
+    // mês fechado (fechamento.js, 059): o banco recusou e nada foi gravado —
+    // a pessoa vê o porquê e o que fazer, não um erro genérico
+    if (ehMesFechado(erro) && !res.headersSent) {
+      res.writeHead(409, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(paginaSimples({ titulo: 'Mês fechado', mensagem: 'Esse mês já foi fechado', detalhe: `${mensagemMesFechado(erro)} Nada foi gravado.`,
+        extra: '<div style="margin-top:18px"><a class="bt" href="/contador">Ver os meses fechados</a></div>' }));
+      return;
+    }
     console.error('erro não tratado:', erroSemDados(erro));
     if (!res.headersSent) res.writeHead(500).end();
   }
