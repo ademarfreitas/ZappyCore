@@ -23,6 +23,8 @@ export function calcula(expressao) {
   if (!texto || texto.length > 300) return { erro: 'Expressão vazia ou longa demais.' };
   // número brasileiro com milhar (1.234,56) vira 1234.56; vírgula solta vira ponto
   const norm = texto
+    // milhar sem centavos (1.234 ou 1.000.000): o ponto é de milhar, não decimal
+    .replace(/\b\d{1,3}(?:\.\d{3})+(?![\d,])/g, (m) => m.replace(/\./g, ''))
     .replace(/\d{1,3}(?:\.\d{3})+,\d+/g, (m) => m.replace(/\./g, '').replace(',', '.'))
     .replace(/(\d),(\d)/g, '$1.$2');
   if (/[^0-9.+\-*/()\s%]/.test(norm)) return { erro: 'Só números e + - * / ( ) %.' };

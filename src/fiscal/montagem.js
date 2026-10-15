@@ -153,10 +153,17 @@ export const BANDEIRA_FISCAL = { visa: '01', master: '02', amex: '03', elo: '06'
  * última linha.
  */
 export function formasDoPdv(formas, total) {
+  // Nota editada (item tirado, preço mudado): as formas da venda não somam mais
+  // o total. Antes a última linha levava a diferença e podia ficar NEGATIVA
+  // (a SEFAZ recusa). Agora cada forma se ajusta na proporção, e nenhuma fica
+  // abaixo de zero.
+  const soma = cent(formas.reduce((s, f) => s + Math.max(0, Number(f.valor) || 0), 0));
+  if (!(soma > 0)) formas = [{ meio: 'outros', valor: total }];
+  const fator = soma > 0 && Math.abs(soma - cent(total)) >= 0.01 ? cent(total) / soma : 1;
   let resto = cent(total);
   return formas.map((f, i) => {
     const meio = MEIOS_FISCAIS[f.meio] ?? MEIOS_FISCAIS.outros;
-    const valor = i === formas.length - 1 ? cent(resto) : cent(f.valor);
+    const valor = i === formas.length - 1 ? Math.max(0, cent(resto)) : Math.min(Math.max(0, resto), cent(Math.max(0, Number(f.valor) || 0) * fator));
     resto = cent(resto - valor);
     const cartao = meio.codigo === '03' || meio.codigo === '04';
     return semVazios({

@@ -40,7 +40,10 @@ confere('sem NFC-e habilitada → NF-e', modeloSugerido({ itens: [{ tipo: 'produ
 confere('local: mesmo estado 1, outro 2, exterior 3', localDestino('MG', 'MG') === 1 && localDestino('MG', 'SP') === 2 && localDestino('MG', 'EX') === 3 && localDestino('MG', null) === 1);
 const nat = naturezasPadrao(4)[0];
 confere('CFOP da natureza: 5102 dentro, 6102 fora, 7102 exterior', cfopDoItem(nat, 1) === '5102' && cfopDoItem(nat, 2) === '6102' && cfopDoItem(nat, 3) === '7102');
-confere('CFOP do item (5405) acompanha o destino', cfopDoItem(nat, 1, '5405') === '5405' && cfopDoItem(nat, 2, '5405') === '6405');
+confere('CFOP do item (5405) acompanha o destino: interestadual é 6404 (6405 não existe)', cfopDoItem(nat, 1, '5405') === '5405' && cfopDoItem(nat, 2, '5405') === '6404'
+  && cfopDoItem(nat, 2, '5102') === '6102');
+confere('devolução usa o CFOP da natureza, não o de venda do item', cfopDoItem({ tipo_documento: 0, finalidade: 4, cfop_estadual: '1202', cfop_interestadual: '2202' }, 1, '5405') === '1202'
+  && cfopDoItem({ tipo_documento: 0, finalidade: 4, cfop_estadual: '1202', cfop_interestadual: '2202' }, 2, '5102') === '2202');
 confere('indIEDest: PF 9, CNPJ com IE 1, ISENTO 2, CNPJ sem IE 9',
   indicadorIE({ documento: '52998224725' }) === 9 && indicadorIE({ documento: '11222333000181', ie: '123456' }) === 1
   && indicadorIE({ documento: '11222333000181', ie: 'ISENTO' }) === 2 && indicadorIE({ documento: '11222333000181' }) === 9);

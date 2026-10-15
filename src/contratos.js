@@ -122,6 +122,9 @@ export async function aplicaReajustes(casaId, hoje, { pctDe = indice12m } = {}) 
     const fez = await transacao(async (t) => {
       const u = await t.query(`UPDATE recorrente SET valor = $3, proximo_reajuste = $4 WHERE id = $1 AND casa_id = $2 AND proximo_reajuste = $5::date`, [c.id, casaId, novo, proximoAniversario(c.inicio ?? c.data, c.data), c.data]);
       if (!u.rowCount) return false;
+      // as parcelas já geradas (≈ 3 meses à frente) a partir da data do reajuste também sobem
+      await t.query(`UPDATE movimento SET valor = $3 WHERE casa_id = $1 AND recorrente_id = $2 AND situacao = 'pendente'
+                      AND valor_baixado = 0 AND cancelado_em IS NULL AND data_caixa >= $4::date`, [casaId, c.id, novo, c.data]);
       await t.query(`INSERT INTO reajuste_contrato (casa_id, recorrente_id, data, indice, pct, valor_antes, valor_depois) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
         [casaId, c.id, c.data, c.indice, pct, c.valor, novo]);
       return true;

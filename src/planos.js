@@ -79,6 +79,15 @@ export const ORDEM = ['essencial', 'empresa', 'pdv', 'crm'];
 /** Sem teste grátis (out/2026): a conta libera quando o primeiro pagamento é confirmado. */
 export const DIAS_DE_TESTE = 0;
 export const PLANO_DO_TESTE = 'empresa';
+/**
+ * Atraso da assinatura: por quantos dias depois do vencimento a conta segue
+ * funcionando (com o aviso e o Pix na tela) antes de ficar somente leitura.
+ * Boleto compensa em até 3 dias úteis e o Pix do fim de semana cai na segunda:
+ * cortar no dia seguinte trancava quem já tinha pago — a reclamação mais comum
+ * contra o Bling. Só vale para quem tem assinatura viva (ativa ou atrasada):
+ * cancelou, estornou ou nunca pagou, não tem tolerância.
+ */
+export const DIAS_DE_TOLERANCIA = 5;
 
 /**
  * Como o cliente paga. `meses` é o passo do vencimento: contratou hoje no
@@ -164,7 +173,12 @@ export function vencimentoDoCiclo(desde, ciclo) {
 export function planoEfetivo(casa, hoje) {
   const contratado = PLANOS[casa?.plano] ? casa.plano : LEGADO[casa?.plano] ?? null;
   const ate = casa?.plano_ate ? String(casa.plano_ate).slice(0, 10) : null;
-  const valendo = contratado && (!ate || ate >= hoje) ? contratado : null;
+  // venceu há poucos dias e a assinatura está viva: segue liberado, em atraso.
+  // `tolerancia` vem do banco (planoDaCasa): assinatura ativa ou atrasada, e o
+  // último passo do plano não foi um estorno — estorno corta na hora.
+  const atraso = contratado && ate && ate < hoje && casa?.tolerancia ? -diasAte(ate, hoje) : 0;
+  const emAtraso = atraso > 0 && atraso <= DIAS_DE_TOLERANCIA;
+  const valendo = contratado && (!ate || ate >= hoje || emAtraso) ? contratado : null;
   const emTeste = !!casa?.teste_ate && String(casa.teste_ate).slice(0, 10) >= hoje;
   // durante o teste vale o maior entre o contratado e o do teste; sem nenhum dos dois, leitura
   const codigo = emTeste && ORDEM.indexOf(PLANO_DO_TESTE) > ORDEM.indexOf(valendo ?? '') ? PLANO_DO_TESTE : (valendo ?? 'nenhum');
@@ -187,6 +201,11 @@ export function planoEfetivo(casa, hoje) {
     testeRestam: testeAte ? diasAte(testeAte, hoje) : null,
     contratado,
     venceu: !!contratado && contratado !== valendo,
+    // pagamento atrasado, dentro da tolerância: funciona, e avisa em toda tela (com o Pix)
+    emAtraso,
+    diasDeAtraso: emAtraso ? atraso : null,
+    toleranciaAte: emAtraso ? soma(ate, DIAS_DE_TOLERANCIA) : null,
+    toleranciaRestam: emAtraso ? DIAS_DE_TOLERANCIA - atraso : null,
     // assinatura: o que foi contratado, como paga e quando vence
     ciclo,
     cicloNome: ciclo ? CICLOS[ciclo].nome : null,
@@ -247,6 +266,19 @@ export function textoSemPlano(plano) {
     `Para lançar, contrate um plano — a partir de ${reais(PLANOS.essencial.mensal)}/mês. Libera na hora em que o pagamento é confirmado. Mande _planos_.`;
 }
 
+/**
+ * O aviso do atraso, igual no site e no WhatsApp: há quantos dias, até quando
+ * a conta segue funcionando e que pagar libera na hora. Firme e sem susto.
+ */
+export function textoDoAtraso(plano) {
+  if (!plano?.emAtraso) return null;
+  const d = plano.diasDeAtraso;
+  const ultimo = plano.toleranciaRestam === 0;
+  return `O pagamento do ${PLANOS[plano.contratado]?.nome ?? 'plano'} está atrasado há ${d} ${d === 1 ? 'dia' : 'dias'}. ` +
+    `${ultimo ? 'Hoje é o último dia' : `A conta segue funcionando até ${plano.toleranciaAte.slice(8, 10)}/${plano.toleranciaAte.slice(5, 7)}`}; ` +
+    'depois fica somente leitura (nada é apagado). Pague com Pix: libera na hora em que o pagamento é confirmado.';
+}
+
 /** "vence em 12 dias" / "vence hoje" / "venceu há 3 dias" */
 export function frasePrazo(restam) {
   if (restam === null || restam === undefined) return null;
@@ -263,6 +295,7 @@ export function textoDosPlanos(plano, base = '') {
     linhas.push(`${plano.cicloNome} · ${reais(plano.preco)}${CICLOS[plano.ciclo].por} · ${frasePrazo(plano.restam)} (${plano.ate.slice(8, 10)}/${plano.ate.slice(5, 7)}/${plano.ate.slice(0, 4)}).`);
   }
   if (plano.emTeste) linhas.push(`Você está no teste grátis do ${PLANOS[PLANO_DO_TESTE].nome} até ${plano.testeAte.slice(8, 10)}/${plano.testeAte.slice(5, 7)} — ${frasePrazo(plano.testeRestam)}.`);
+  if (plano.emAtraso) linhas.push(`⚠️ ${textoDoAtraso(plano)}`);
   if (plano.venceu) linhas.push(`O ${PLANOS[plano.contratado].nome} venceu — a conta está *somente leitura* até renovar. Nada foi apagado.`);
   else if (plano.leitura) linhas.push('Sua conta está *somente leitura*: você vê e exporta tudo, mas para lançar precisa de um plano. Nada foi apagado.');
   linhas.push('');

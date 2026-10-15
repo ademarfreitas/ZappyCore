@@ -17,6 +17,11 @@ import { randomUUID } from 'node:crypto';
 import { consulta, transacao } from './banco.js';
 import { cifra, decifra } from './cifra.js';
 import { estornaDaVenda } from './crm/cashback.js';
+import { estornaCredito } from './credito-cliente.js';
+import { guardaNumerosApagados } from './numero-venda.js';
+import { desfazNosDepositos } from './deposito.js';
+import { desfazBaixasDaOperacao } from './baixas.js';
+import { ehMesFechado } from './fechamento.js';
 
 export const novaOperacao = () => randomUUID();
 
@@ -99,7 +104,7 @@ export async function listaOperacoes(casaId, limite = 60) {
  *   ex.: pagamento de uma venda) · contagem (contagem de estoque se corrige
  *   com outra contagem).
  */
-export async function desfazOperacao(casaId, id) {
+export async function desfazOperacao(casaId, id, { doPdv = false } = {}) {
   return transacao(async (c) => {
     const op = (await c.query('SELECT * FROM operacao WHERE casa_id = $1 AND id = $2 FOR UPDATE', [casaId, id])).rows[0];
     if (!op) return { ok: false, motivo: 'nao_achei' };
@@ -115,7 +120,45 @@ export async function desfazOperacao(casaId, id) {
       if (dep.rowCount) return { ok: false, motivo: 'depende', op };
     }
 
-    const estoque = (await c.query('SELECT produto_id, tipo, quantidade FROM estoque_movimento WHERE casa_id = $1 AND operacao_id = $2', [casaId, id])).rows;
+    // venda com devolução, nota fiscal válida ou de caixa já fechado não se desfaz pelo Histórico:
+    // o estoque voltaria duas vezes, o reembolso sumiria do caixa e a nota ficaria sem venda
+    const travas = (await c.query(
+      `SELECT v.caixa_sessao_id IS NOT NULL AS pdv,
+              EXISTS (SELECT 1 FROM devolucao d WHERE d.venda_id = v.id) AS devolvida,
+              EXISTS (SELECT 1 FROM nota_fiscal n WHERE n.venda_id = v.id AND n.status IN ('autorizada', 'processando')) AS nota,
+              EXISTS (SELECT 1 FROM caixa_sessao s WHERE s.id = v.caixa_sessao_id AND s.fechado_em IS NOT NULL) AS caixa_fechado
+         FROM venda v WHERE v.casa_id = $1 AND v.operacao_id = $2`, [casaId, id])).rows;
+    for (const k of ['devolvida', 'nota', 'caixa_fechado']) if (travas.some((x) => x[k])) return { ok: false, motivo: k, op };
+    // venda do balcão se cancela no PDV (PIN do gerente, estorno da maquininha, registro no caixa)
+    if (!doPdv && travas.some((x) => x.pdv)) return { ok: false, motivo: 'pdv', op };
+    // outra operação mexeu DEPOIS nas mesmas contas (ex.: dois recebimentos da mesma conta):
+    // voltar o retrato de antes apagaria o pagamento dela junto
+    const ids = (op.efeitos?.antes ?? []).map((a) => String(a.id));
+    if (ids.length) {
+      const depois = await c.query(
+        `SELECT 1 FROM operacao o, jsonb_array_elements(COALESCE(o.efeitos->'antes', '[]'::jsonb)) a
+          WHERE o.casa_id = $1 AND o.situacao = 'aplicada' AND o.id <> $2 AND o.criada_em > $3 AND a->>'id' = ANY($4::text[]) LIMIT 1`,
+        [casaId, id, op.criada_em, ids]);
+      if (depois.rowCount) return { ok: false, motivo: 'depende', op };
+    }
+
+    // recebimento da caderneta feito no caixa do PDV: sai do caixa junto (senão o
+    // esperado da gaveta ficava alto e o fechamento acusava falta). Caixa já
+    // fechado não se mexe: o relatório Z está gravado.
+    if (op.efeitos?.caixaOperacao) {
+      const cx = (await c.query(
+        `SELECT s.fechado_em FROM caixa_operacao o JOIN caixa_sessao s ON s.id = o.sessao_id WHERE o.id = $1 AND o.casa_id = $2 FOR UPDATE OF s`,
+        [op.efeitos.caixaOperacao, casaId])).rows[0];
+      if (cx?.fechado_em) return { ok: false, motivo: 'caixa_fechado', op };
+      await c.query('DELETE FROM caixa_operacao WHERE id = $1 AND casa_id = $2', [op.efeitos.caixaOperacao, casaId]);
+    }
+    // recebimento a mais que virou crédito do cliente: o crédito sai junto — se
+    // ele já usou parte numa compra, não dá para desfazer só o recebimento
+    if (op.efeitos?.credito && !(await estornaCredito(c, casaId, op.efeitos.credito))) return { ok: false, motivo: 'depende', op };
+
+    const estoque = (await c.query(
+      `SELECT id, produto_id, tipo, quantidade, deposito_id, criado_em, custo_anterior::float AS custo_anterior, custo_medio::float AS custo_medio
+         FROM estoque_movimento WHERE casa_id = $1 AND operacao_id = $2`, [casaId, id])).rows;
     if (estoque.some((e) => e.tipo === 'contagem')) return { ok: false, motivo: 'contagem', op };
     // Desfazer uma entrada ("chegaram 20") depois de já ter vendido parte dela
     // deixaria o estoque negativo. Confere TODOS antes de mexer em qualquer um.
@@ -126,7 +169,23 @@ export async function desfazOperacao(casaId, id) {
     for (const e of estoque) {
       await c.query('UPDATE produto SET estoque = estoque - $3::numeric, atualizado_em = now() WHERE id = $1 AND casa_id = $2',
         [e.produto_id, casaId, e.quantidade]);
+      // a entrada desfeita leva junto o custo médio que ela criou: volta o de antes —
+      // se nenhuma entrada DEPOIS dela mexeu no custo (aí o custo de hoje já não é o dela)
+      if (e.custo_anterior !== null && e.custo_medio !== null && Math.abs(e.custo_medio - e.custo_anterior) > 0.00005) {
+        const depois = (await c.query(
+          // a data vem do próprio banco (a do JavaScript perde os microssegundos e a linha se acharia "depois" dela mesma)
+          `SELECT 1 FROM estoque_movimento WHERE produto_id = $1 AND id <> $2
+              AND (criado_em, id) > (SELECT criado_em, id FROM estoque_movimento WHERE id = $2)
+              AND custo_medio IS DISTINCT FROM custo_anterior LIMIT 1`,
+          [e.produto_id, e.id])).rowCount;
+        if (!depois) {
+          await c.query('UPDATE produto SET custo = $3 WHERE id = $1 AND casa_id = $2 AND abs(custo - $4) < 0.00005',
+            [e.produto_id, casaId, e.custo_anterior, e.custo_medio]);
+        }
+      }
     }
+    // o depósito do caixa e os lotes que a venda consumiu voltam junto (deposito.js, lote.js)
+    await desfazNosDepositos(c, casaId, estoque);
     await c.query('DELETE FROM estoque_movimento WHERE casa_id = $1 AND operacao_id = $2', [casaId, id]);
 
     const vendas = (await c.query('SELECT id FROM venda WHERE casa_id = $1 AND operacao_id = $2', [casaId, id])).rows.map((x) => x.id);
@@ -142,11 +201,19 @@ export async function desfazOperacao(casaId, id) {
       await c.query(
         `UPDATE proposta SET status = 'enviado', venda_id = NULL, respondido_em = NULL, resposta_nome = NULL, resposta_ip = NULL
           WHERE casa_id = $1 AND venda_id = ANY($2::uuid[])`, [casaId, vendas]);
+      // a oportunidade ganha com esta venda volta para "orçamento" (o funil não guarda venda que não existe)
+      await c.query(
+        `UPDATE oportunidade SET etapa = 'orcamento', fechado_em = NULL, venda_id = NULL, etapa_desde = now()
+          WHERE casa_id = $1 AND venda_id = ANY($2::uuid[]) AND etapa = 'ganho'`, [casaId, vendas]);
       await c.query('DELETE FROM venda_item WHERE casa_id = $1 AND venda_id = ANY($2::uuid[])', [casaId, vendas]);
+      await guardaNumerosApagados(c, casaId, vendas);
       await c.query('DELETE FROM venda WHERE casa_id = $1 AND id = ANY($2::uuid[])', [casaId, vendas]);
     }
 
-    // o que a operação alterou volta ao que era
+    // os pagamentos que ela fez saem do livro (baixas.js); o 1º de dois pagamentos fica
+    await desfazBaixasDaOperacao(c, casaId, id);
+    // o que a operação alterou volta ao que era (operação de antes do livro: o
+    // gatilho da 058 tira do livro o que o valor_baixado perdeu)
     for (const a of op.efeitos?.antes ?? []) {
       await c.query(
         'UPDATE movimento SET valor_baixado = $3, situacao = $4, baixado_em = $5 WHERE id = $1 AND casa_id = $2',
@@ -180,6 +247,11 @@ export async function desfazOperacao(casaId, id) {
 
     await c.query("UPDATE operacao SET situacao = 'desfeita', desfeita_em = now() WHERE id = $1", [id]);
     return { ok: true, op, apagados: criados.length + vendas.length };
+  }).catch((e) => {
+    // mês fechado (059): o gatilho recusou e a transação voltou inteira — vira
+    // um motivo como os outros, e todo canal mostra a mesma frase
+    if (ehMesFechado(e)) return { ok: false, motivo: 'mes_fechado' };
+    throw e;
   });
 }
 
@@ -220,6 +292,11 @@ export const MOTIVO_NAO_DESFEZ = {
   depende: 'Esse lançamento já tem pagamento registrado em cima dele. Desfaça o pagamento primeiro.',
   contagem: 'Contagem de estoque não se desfaz — mande a contagem certa: _contei 12 camisetas_.',
   estoque_negativo: 'Não dá para desfazer essa entrada: parte da mercadoria já foi vendida, e o estoque ficaria negativo. Se a quantidade estava errada, mande a contagem certa: _contei 12 camisetas_.',
+  devolvida: 'Essa venda já teve devolução. Para desfazer o resto, faça a devolução dos itens que faltam.',
+  nota: 'Essa venda tem nota fiscal. Cancele a nota primeiro (Notas Fiscais) e depois desfaça a venda.',
+  caixa_fechado: 'O caixa dessa venda já foi fechado. Para desfazer, use a devolução no PDV.',
+  pdv: 'Venda do balcão se cancela no PDV, em "Vendas do caixa" (ou pela devolução, se o caixa já fechou).',
+  mes_fechado: 'Esse lançamento mexe num mês que já foi fechado. Para desfazer, o dono reabre o mês em Contador e impostos.',
 };
 
 // ------------------------------------------------------------ confirmação

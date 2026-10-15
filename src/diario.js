@@ -24,6 +24,7 @@ import { detecta } from './alertas.js';
 import { abreTarefa, atualizaTarefas, tarefasDaCasa } from './tarefas.js';
 import { planoDaCasa } from './assinatura.js';
 import { registraAviso } from './avisos.js';
+import { ehPrimeiroDiaUtil, mandaResumoDoMes } from './resumo-mes.js';
 
 const cent = (v) => Math.round(Number(v ?? 0) * 100) / 100;
 const reais = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -61,8 +62,14 @@ export async function salvaResumo(casaId, { ligado, hora, para }) {
 
 async function vendasDoDia(casaId, de, ate = de) {
   return (await consulta(
-    `SELECT COUNT(*)::int AS n, COALESCE(SUM(total), 0)::float AS r, COALESCE(SUM(custo_total), 0)::float AS c
-       FROM venda WHERE casa_id = $1 AND status = 'confirmada' AND data BETWEEN $2 AND $3`, [casaId, de, ate])).rows[0];
+    // rc: o vendido em itens COM custo cadastrado (a base da margem); rs: o vendido sem custo
+    // (serviço sem custo, item avulso). Margem sobre tudo daria 100% enganosos no serviço.
+    `SELECT COUNT(*)::int AS n, COALESCE(SUM(v.total), 0)::float AS r, COALESCE(SUM(v.custo_total), 0)::float AS c,
+            COALESCE(SUM(i.rc), 0)::float AS rc, COALESCE(SUM(i.rs), 0)::float AS rs
+       FROM venda v
+       LEFT JOIN LATERAL (SELECT SUM(total) FILTER (WHERE custo_unitario > 0) AS rc, SUM(total) FILTER (WHERE custo_unitario <= 0) AS rs
+                            FROM venda_item WHERE venda_id = v.id) i ON true
+      WHERE v.casa_id = $1 AND v.status = 'confirmada' AND v.data BETWEEN $2 AND $3`, [casaId, de, ate])).rows[0];
 }
 
 async function estoqueCritico(casaId) {
@@ -94,13 +101,15 @@ export async function dadosDoDia(casaId, hoje) {
     contas(casaId, somaDias(hoje, 30)), estoqueCritico(casaId), aPagarHoje(casaId, hoje), caixasDeOntem(casaId, ontem),
     tarefasDaCasa(casaId, { situacao: 'aberta', limite: 50 }),
   ]);
-  const margem = (x) => (x.r > 0 ? Math.round(((x.r - x.c) / x.r) * 1000) / 10 : null);
+  // margem só do que tem custo; sem custo nenhum: null e semCusto (o texto diz "sem custo cadastrado")
+  const margem = (x) => (x.rc > 0 ? Math.round(((x.rc - x.c) / x.rc) * 1000) / 10 : null);
+  const semCusto = (x) => (x.r > 0 && x.rs > 0.004 ? cent(x.rs) : 0);
   const varPct = (a, b) => (b > 0 ? Math.round(((a - b) / b) * 1000) / 10 : null);
   const atencao = pontos.filter((p) => p.nivel !== 'azul');
   return {
     hoje, ontem,
-    dia: { vendas: d.n, receita: cent(d.r), ticket: d.n ? cent(d.r / d.n) : 0, margem: margem(d), variacaoPct: varPct(d.r, semanaPassada.r), comparadoCom: diaDaSemana(ontem) },
-    mes: { receita: cent(mes.r), variacaoPct: varPct(mes.r, mesAnt.r), margem: margem(mes) },
+    dia: { vendas: d.n, receita: cent(d.r), ticket: d.n ? cent(d.r / d.n) : 0, margem: margem(d), semCusto: semCusto(d), variacaoPct: varPct(d.r, semanaPassada.r), comparadoCom: diaDaSemana(ontem) },
+    mes: { receita: cent(mes.r), variacaoPct: varPct(mes.r, mesAnt.r), margem: margem(mes), semCusto: semCusto(mes) },
     receber: { aVencer: cent(cx.aReceber), vencido: cent(cx.vencidoReceber) },
     pagarHoje: { valor: cent(pagar.v), quantas: pagar.n },
     estoqueCritico: critico,
@@ -110,6 +119,18 @@ export async function dadosDoDia(casaId, hoje) {
   };
 }
 
+/**
+ * A margem do dia: só do que tem custo cadastrado. O vendido sem custo
+ * (serviço, item avulso) não entra na conta e é dito — antes um serviço sem
+ * custo dava "margem 100%". Pura.
+ */
+export function textoDaMargem(d) {
+  const pct = d.margem !== null && d.margem !== undefined ? `margem ${String(d.margem).replace('.', ',')}%` : null;
+  if (!d.semCusto) return pct ? ` · ${pct}` : '';
+  if (!pct) return ' · margem: sem custo cadastrado';
+  return ` · ${pct} (${reais(d.semCusto)} sem custo cadastrado fora da conta)`;
+}
+
 /** O resumo completo (mensagem livre, dentro da janela). Puro. */
 export function textoDoDia(r, { nome = '', empresa = '' } = {}) {
   const l = [];
@@ -117,7 +138,7 @@ export function textoDoDia(r, { nome = '', empresa = '' } = {}) {
   l.push('');
   if (r.dia.vendas) {
     l.push(`💰 Vendas: *${reais(r.dia.receita)}* em ${r.dia.vendas} venda${r.dia.vendas === 1 ? '' : 's'}${r.dia.variacaoPct !== null ? ` (${pctTxt(r.dia.variacaoPct)} contra ${r.dia.comparadoCom} passada)` : ''}`);
-    l.push(`Ticket médio ${reais(r.dia.ticket)}${r.dia.margem !== null ? ` · margem ${String(r.dia.margem).replace('.', ',')}%` : ''}`);
+    l.push(`Ticket médio ${reais(r.dia.ticket)}${textoDaMargem(r.dia)}`);
   } else l.push('💰 Nenhuma venda registrada ontem.');
   l.push(`📅 No mês: ${reais(r.mes.receita)}${r.mes.variacaoPct !== null ? ` (${pctTxt(r.mes.variacaoPct)} contra o mesmo trecho do mês passado)` : ''}`);
   l.push('');
@@ -143,7 +164,8 @@ export function linhaDoDia(r) {
   const p = [];
   p.push(`vendas ${reaisCurto(r.dia.receita)}${r.dia.variacaoPct !== null ? ` (${pctTxt(r.dia.variacaoPct)})` : ''}`);
   if (r.dia.vendas) p.push(`ticket ${reaisCurto(r.dia.ticket)}`);
-  if (r.dia.margem !== null) p.push(`margem ${String(r.dia.margem).replace('.', ',')}%`);
+  if (r.dia.margem !== null) p.push(`margem ${String(r.dia.margem).replace('.', ',')}%${r.dia.semCusto ? ' (só do que tem custo)' : ''}`);
+  else if (r.dia.vendas && r.dia.semCusto) p.push('margem: sem custo cadastrado');
   p.push(`a receber ${reaisCurto(r.receber.aVencer)}`);
   if (r.receber.vencido > 0) p.push(`vencido ${reaisCurto(r.receber.vencido)}`);
   if (r.estoqueCritico) p.push(`${r.estoqueCritico} produto${r.estoqueCritico === 1 ? '' : 's'} em estoque crítico`);
@@ -249,6 +271,12 @@ export async function rodaAgenda(hoje, envia, { agora = new Date(), painel = nul
       const plano = await planoDaCasa(casa.id, hoje);
       if (plano.leitura) continue;
       const cfg = configDoResumo(casa.resumo_diario);
+      // 1º dia útil: o resumo do mês que fechou (resumo-mes.js), na hora do
+      // resumo diário — mesmo que o diário esteja desligado (a preferência de
+      // avisos é que decide se vai ao WhatsApp)
+      if (ehPrimeiroDiaUtil(hoje) && naHora({ ...cfg, ligado: true }, hora)) {
+        resumos += (await mandaResumoDoMes(casa, hoje, envia).catch((e) => { console.error('resumo do mês:', e.message); return { saiu: 0 }; })).saiu;
+      }
       if (naHora(cfg, hora)) {
         const r = await mandaResumo(casa, hoje, envia, { plano, painel });
         resumos += r.saiu;

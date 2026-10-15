@@ -353,6 +353,7 @@ export async function contasAtrasadas(ctx) {
        FROM movimento m LEFT JOIN fornecedor f ON f.id = m.fornecedor_id
       WHERE m.casa_id = $1 AND m.bolso = 'negocio' AND m.cancelado_em IS NULL AND m.tipo = 'saida'
         AND m.situacao = 'pendente' AND m.valor > m.valor_baixado AND m.data_caixa < $2::date
+        AND NOT COALESCE(m.auto_liquida, false)  -- taxa da maquininha baixa sozinha: não é conta atrasada
       ORDER BY m.data_caixa`, [ctx.casaId, ctx.hoje])).rows
     .map((x) => ({ vencimento: x.vencimento, dias_de_atraso: x.dias, valor: cent(x.valor), fornecedor: x.fornecedor,
       descricao: x.descricao_cifrada ? decifra(x.descricao_cifrada, x.descricao_chave) : x.categoria }));

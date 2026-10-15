@@ -271,7 +271,7 @@ function fitaDeHoje(d) {
       ${celula('Entrou hoje', p.entrou ? reais(p.entrou) : '—', p.entrou ? 'verde' : 'cinza')}
       ${celula('Saiu hoje', p.saiu ? `− ${reais(p.saiu)}` : '—', p.saiu ? '' : 'cinza', '', false)}
       ${celula('Você tem agora', reais(p.saldoAgora), p.saldoAgora < 0 ? 'barro' : 'verde', 'dinheiro disponível', true)}
-      ${celula('Ainda vence hoje', `${p.aindaEntra ? `+${reais(p.aindaEntra)}` : '—'} / ${p.aindaSai ? `−${reais(p.aindaSai)}` : '—'}`, 'cinza', 'a receber / a pagar')}
+      ${celula('Ainda vence hoje', `${p.aindaEntra ? `+${reais(p.aindaEntra)}` : '—'} / ${p.aindaSai ? `−${reais(p.aindaSai)}` : '—'}`, 'cinza', p.atrasadoSai ? `a receber / a pagar (${reais(p.atrasadoSai)} já vencido)` : 'a receber / a pagar')}
       ${celula('Fecha o dia com', reais(p.fechamento), p.fechamento < 0 ? 'barro' : '', p.fechamento < 0 ? 'não fecha sem entrar dinheiro' : 'se todos cumprirem', true)}
     </div>
   </div>`;
@@ -354,7 +354,7 @@ function corpoHorizonteHoje(d) {
       </tr>`).join('')}</tbody></table>`}
     </div>`;
   return `${tabela(p.movimentos, 'Já bateu no caixa hoje', 'Nenhum dinheiro entrou ou saiu hoje até agora.', 'pago')}
-  ${tabela(p.venceHoje, 'Ainda vence hoje', 'Nada vencendo hoje. O próximo compromisso está no horizonte de 7 dias.', 'aberto')}
+  ${tabela(p.venceHoje, p.atrasadoSai ? 'Ainda vence hoje (e o que já venceu a pagar)' : 'Ainda vence hoje','Nada vencendo hoje. O próximo compromisso está no horizonte de 7 dias.', 'aberto')}
   <div class="dica" style="padding:0 2px">Baixou uma conta? Mande no WhatsApp — <code class="cmd">paguei a conta de luz</code>, <code class="cmd">recebi 500 do João</code> — e esta tela muda na hora.</div>`;
 }
 

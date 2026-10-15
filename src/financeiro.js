@@ -15,7 +15,7 @@ import { consulta } from './banco.js';
 import { decifra } from './cifra.js';
 import { CATEGORIA } from './relatorios.js';
 import { projecaoDeCaixa, diasDeCaixa } from './analise.js';
-import { MEXE_NO_CAIXA, SOMA_DO_CAIXA } from './caixa.js';
+import { BAIXAS, MEXE_NO_CAIXA, SOMA_DO_CAIXA } from './caixa.js';
 
 const n = (v) => Number(v ?? 0);
 const cent = (v) => Math.round(n(v) * 100) / 100;
@@ -64,16 +64,28 @@ const JUNCOES = `
   LEFT JOIN fornecedor f ON f.id = m.fornecedor_id
   LEFT JOIN venda v ON v.id = m.venda_id`;
 
+/**
+ * O mesmo, uma linha por PAGAMENTO (livro, migração 058): o extrato e o "entrou
+ * hoje" mostram cada pagamento na data dele, com o valor dele — não o total
+ * pago da conta na data do último.
+ */
+const LINHA_BAIXA = `${LINHA}, b.id AS baixa_id, b.valor AS pago_aqui, b.data::text AS pago_em`;
+const JUNCOES_BAIXA = `
+  FROM ${BAIXAS}
+  LEFT JOIN cliente cl ON cl.id = m.cliente_id
+  LEFT JOIN fornecedor f ON f.id = m.fornecedor_id
+  LEFT JOIN venda v ON v.id = m.venda_id`;
+
 const monta = (x, hoje) => ({
   id: x.id,
   tipo: x.tipo,
   valor: cent(x.valor),
-  pago: cent(x.valor_baixado),
+  pago: cent(x.pago_aqui ?? x.valor_baixado),
   aberto: cent(n(x.valor) - n(x.valor_baixado)),
   situacao: x.situacao,
   vencimento: x.data_caixa,
   data: x.data_fato,
-  baixadoEm: x.baixado_em,
+  baixadoEm: x.pago_em ?? x.baixado_em,
   vencida: x.situacao === 'pendente' && x.data_caixa < hoje,
   parcela: x.parcela_total ? `${x.parcela_n}/${x.parcela_total}` : null,
   categoria: CATEGORIA[x.categoria] ?? x.categoria,
@@ -152,13 +164,13 @@ export async function contasEmAbertoDoMes(casaId, mes, hoje, tipo) {
 export async function extratoDoMes(casaId, mes, hoje) {
   const [antes, dentro] = await Promise.all([
     consulta(
-      `SELECT ${SOMA_DO_CAIXA} AS s FROM movimento WHERE ${MEXE_NO_CAIXA} AND baixado_em < $2::date`,
+      `SELECT ${SOMA_DO_CAIXA} AS s FROM ${BAIXAS} WHERE ${MEXE_NO_CAIXA} AND b.data < $2::date`,
       [casaId, mes.de]),
     consulta(
-      `SELECT ${LINHA} ${JUNCOES}
-        WHERE m.casa_id = $1 AND m.bolso = 'negocio' AND m.cancelado_em IS NULL AND m.tipo <> 'transferencia'
-          AND m.baixado_em BETWEEN $2::date AND $3::date
-        ORDER BY m.baixado_em, m.criado_em`,
+      `SELECT ${LINHA_BAIXA} ${JUNCOES_BAIXA}
+        WHERE ${MEXE_NO_CAIXA}
+          AND b.data BETWEEN $2::date AND $3::date
+        ORDER BY b.data, b.criado_em, m.criado_em`,
       [casaId, mes.de, mes.ate]),
   ]);
   const ajuste = n((await consulta('SELECT caixa_ajuste FROM casa WHERE id = $1', [casaId])).rows[0]?.caixa_ajuste);
@@ -229,6 +241,7 @@ function posicaoDoDia(saldoAgora, movimentosDeHoje, venceHoje, hoje) {
   const saiu = soma(movimentosDeHoje, 'saida', 'pago');
   const aindaEntra = soma(venceHoje, 'entrada', 'aberto');
   const aindaSai = soma(venceHoje, 'saida', 'aberto');
+  const atrasadoSai = soma(venceHoje.filter((x) => x.vencimento < hoje), 'saida', 'aberto');
   return {
     hoje,
     abertura: cent(saldoAgora - entrou + saiu),
@@ -237,6 +250,7 @@ function posicaoDoDia(saldoAgora, movimentosDeHoje, venceHoje, hoje) {
     saldoAgora,
     aindaEntra,
     aindaSai,
+    atrasadoSai,
     fechamento: cent(saldoAgora + aindaEntra - aindaSai),
     movimentos: movimentosDeHoje,
     venceHoje,
@@ -294,12 +308,11 @@ export async function fluxoDeCaixa(casaId, mes, hoje, horizonte = '30') {
   const h = horizonteDe(horizonte);
   const [meses, abertas, caixa] = await Promise.all([
     consulta(
-      `SELECT to_char(baixado_em, 'YYYY-MM') AS mes,
-              COALESCE(SUM(valor_baixado) FILTER (WHERE tipo = 'entrada'), 0) AS entrou,
-              COALESCE(SUM(valor_baixado) FILTER (WHERE tipo = 'saida'), 0) AS saiu
-         FROM movimento
-        WHERE casa_id = $1 AND bolso = 'negocio' AND cancelado_em IS NULL AND tipo <> 'transferencia'
-          AND baixado_em IS NOT NULL AND baixado_em > ($2::date - interval '12 months')
+      `SELECT to_char(b.data, 'YYYY-MM') AS mes,
+              COALESCE(SUM(b.valor) FILTER (WHERE m.tipo = 'entrada'), 0) AS entrou,
+              COALESCE(SUM(b.valor) FILTER (WHERE m.tipo = 'saida'), 0) AS saiu
+         FROM ${BAIXAS}
+        WHERE ${MEXE_NO_CAIXA} AND b.data > ($2::date - interval '12 months')
         GROUP BY 1 ORDER BY 1`, [casaId, mes.ate]),
     consulta(
       `SELECT tipo, data_caixa::text AS data, (valor - valor_baixado) AS valor
@@ -310,26 +323,28 @@ export async function fluxoDeCaixa(casaId, mes, hoje, horizonte = '30') {
   ]);
   const [livroR, doDia, venceHojeR, semanaisR] = await Promise.all([
     consulta(
-      `SELECT ${SOMA_DO_CAIXA} AS s FROM movimento WHERE ${MEXE_NO_CAIXA}`,
+      `SELECT ${SOMA_DO_CAIXA} AS s FROM ${BAIXAS} WHERE ${MEXE_NO_CAIXA}`,
       [casaId]),
     // o que já bateu no caixa hoje — é o extrato do dia
     consulta(
-      `SELECT ${LINHA} ${JUNCOES}
-        WHERE m.casa_id = $1 AND m.bolso = 'negocio' AND m.cancelado_em IS NULL AND m.tipo <> 'transferencia'
-          AND m.baixado_em = $2::date
-        ORDER BY m.criado_em`, [casaId, hoje]),
-    // o que ainda vence hoje e continua em aberto
+      `SELECT ${LINHA_BAIXA} ${JUNCOES_BAIXA}
+        WHERE ${MEXE_NO_CAIXA} AND b.data = $2::date
+        ORDER BY b.criado_em`, [casaId, hoje]),
+    // o que ainda vence hoje e continua em aberto — e a conta A PAGAR já vencida,
+    // pela mesma regra da projeção (ela cai no primeiro dia): sem isso o "fecha o
+    // dia com" e a linha de hoje da tabela davam dois números para o mesmo dia
     consulta(
       `SELECT ${LINHA} ${JUNCOES}
         WHERE m.casa_id = $1 AND m.bolso = 'negocio' AND m.cancelado_em IS NULL AND m.tipo <> 'transferencia'
-          AND m.situacao = 'pendente' AND m.valor > m.valor_baixado AND m.data_caixa = $2::date
+          AND m.situacao = 'pendente' AND m.valor > m.valor_baixado
+          AND (m.data_caixa = $2::date OR (m.tipo = 'saida' AND m.data_caixa < $2::date))
         ORDER BY m.tipo DESC, m.valor DESC`, [casaId, hoje]),
     // saída semanal das últimas 12 semanas — a régua do fôlego de caixa
     consulta(
-      `SELECT date_trunc('week', baixado_em) AS semana, COALESCE(SUM(valor_baixado), 0) AS saiu
-         FROM movimento
-        WHERE casa_id = $1 AND bolso = 'negocio' AND cancelado_em IS NULL AND tipo = 'saida'
-          AND baixado_em IS NOT NULL AND baixado_em > ($2::date - interval '12 weeks') AND baixado_em <= $2::date
+      `SELECT date_trunc('week', b.data) AS semana, COALESCE(SUM(b.valor), 0) AS saiu
+         FROM ${BAIXAS}
+        WHERE ${MEXE_NO_CAIXA} AND m.tipo = 'saida'
+          AND b.data > ($2::date - interval '12 weeks') AND b.data <= $2::date
         GROUP BY 1 ORDER BY 1`, [casaId, hoje]),
   ]);
   const livro = n(livroR.rows[0].s);

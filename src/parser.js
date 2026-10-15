@@ -24,7 +24,7 @@ function recusaDoValor(valor) {
   if (valor === null) return null;
   if (valor < 0) return 'Não dá para registrar valor negativo. Se foi devolução, me diga assim: _devolvi 100 pro Carlos_.';
   if (valor === 0) return 'Valor zero eu não registro. Quanto foi de verdade?';
-  if (valor > VALOR_MAXIMO) return 'Esse valor é grande demais pra ser um lançamento. Confere pra mim?';
+  if (valor >= VALOR_MAXIMO) return 'Esse valor é grande demais pra ser um lançamento. Confere pra mim?';
   return null;
 }
 
@@ -307,15 +307,25 @@ function precoUnitario(texto) {
  */
 const FIM_DO_PRODUTO = new Set(['pra', 'para', 'pro', 'p/', 'em', 'no', 'na', 'ao', 'cada', 'e', 'fiado', 'parcelado', 'pix', 'avista', 'dinheiro', 'cartao', 'debito', 'credito']);
 const FIM_SE_VALOR = new Set(['a', 'por', 'de', 'do', 'da', 'custando', 'valor']);
+// depois de "de 12": se vem um nome ("de 12 ovos"), o número é do produto
+const NAO_CONTINUA = new Set([...FIM_DO_PRODUTO, ...FIM_SE_VALOR, 'reais', 'real', 'conto', 'contos', 'pila', 'mil', 'k', 'x', 'vezes',
+  'hoje', 'ontem', 'cada', 'unidade', 'menos', 'com', 'desconto', 'total', 'tudo', 'dia', 'vence']);
+const ehLoteDoProduto = (w, proxima, depois) => w === 'de' && /^\d+$/.test(proxima) && !!depois
+  && /^[a-zà-ú]{2,}$/i.test(depois.replace(/[.,!?;:]$/, '')) && !comecaMaiuscula(depois)
+  && !NAO_CONTINUA.has(semAcento(depois).toLowerCase().replace(/[.,!?;:]$/, ''));
+// tira a quantidade do começo: "12", "1,5", "1/2", "1.000"
+const SEM_QUANTIDADE = /^[\d.,/]+\s*/;
 function produtoEntre(texto, qtd) {
   if (!qtd) return null;
   const t = limpa(texto);
-  const partes = t.slice(qtd.indice).replace(/^\d+\s*/, '').split(' ');
+  const partes = t.slice(qtd.indice).replace(SEM_QUANTIDADE, '').split(' ');
   const nome = [];
   for (let i = 0; i < partes.length; i++) {
     const w = semAcento(partes[i]).toLowerCase().replace(/[.,!?;:]$/, '');
     const proxima = partes[i + 1] ?? '';
     if (FIM_DO_PRODUTO.has(w)) break;
+    // "5 caixas de 12 ovos por 70": "de 12 ovos" é o produto, não R$ 12 cada
+    if (ehLoteDoProduto(w, proxima, partes[i + 2])) { nome.push(partes[i], proxima); i++; continue; }
     if (FIM_SE_VALOR.has(w) && (/^(r\$)?\s*\d/i.test(proxima) || comecaMaiuscula(proxima))) break;
     if (/^\d/.test(w) || w === 'r$') break;
     nome.push(partes[i].replace(/[.,!?;:]$/, ''));
@@ -326,8 +336,10 @@ function produtoEntre(texto, qtd) {
 }
 
 /** Valor escrito depois do produto: "3 camisetas por 150" → 150. */
-function valorDepoisDoProduto(texto, qtd) {
-  const resto = limpa(texto).slice(qtd.indice).replace(/^\d+\s*/, '');
+function valorDepoisDoProduto(texto, qtd, produto = null) {
+  let resto = limpa(texto).slice(qtd.indice).replace(SEM_QUANTIDADE, '');
+  // o número que é parte do nome ("caixas de 12 ovos") não é o valor
+  if (produto && resto.startsWith(produto)) resto = resto.slice(produto.length);
   return achaValor(resto)?.valor ?? null;
 }
 
@@ -634,7 +646,8 @@ export function dataDita(texto, hoje, { futuro = false } = {}) {
     const n = sem.match(/\b(?:em|daqui(?: a)?|dentro de)\s+(\d{1,3})\s+dias\b/);
     if (n && Number(n[1]) > 0) return emDias(Number(n[1]));
   }
-  let m = sem.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
+  // "1/2 kg", "3/4 de litro" é fração, não 01/02
+  let m = sem.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b(?!\s*(?:de\s+)?(?:kg|kgs|g|gr|gramas?|quilos?|kilos?|l|lt|litros?|ml|m|metros?|cm|duzias?|horas?|xicaras?|copos?)\b)/);
   if (m) {
     const a = m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : null;
     return a ? iso(a, Number(m[2]), Number(m[1])) : semAno(Number(m[2]), Number(m[1]));
@@ -676,7 +689,68 @@ export function respostaDaForma(texto) {
   return null;
 }
 
-function venda(t, sem, hoje = hojeNoBrasil()) {
+/**
+ * "vendi 100 menos 10 de desconto", "vendi 3 camisetas por 150 com 10% de
+ * desconto": o desconto sai da frase e do valor. Antes, "100 menos 10 de
+ * desconto" gravava R$ 10 (o "menos" virava produto). Devolve o texto sem o
+ * trecho do desconto e o desconto (em reais ou em %), ou null.
+ */
+function descontoDito(t) {
+  const m = t.match(/\s*(?:,\s*)?\b(?:menos|com|c\/|dando|dei|e dei)\s+((?:r\$\s*)?\d[\d.,]*)\s*(%|por ?cento|reais?)?\s*(?:de\s+)?desconto\b/i)
+    ?? t.match(/\s*(?:,\s*)?\b(?:com\s+)?desconto\s+de\s+((?:r\$\s*)?\d[\d.,]*)\s*(%|por ?cento|reais?)?/i);
+  if (!m) return null;
+  const n = achaValor(m[1])?.valor ?? null;
+  if (!(n > 0)) return null;
+  return { texto: limpa(t.slice(0, m.index) + ' ' + t.slice(m.index + m[0].length)), valor: /%|cento/i.test(m[2] ?? '') ? null : n, pct: /%|cento/i.test(m[2] ?? '') ? n : null };
+}
+
+/**
+ * "vendi 2 pizzas e 1 refri por 95": vários itens com quantidade na mesma frase.
+ * O valor era o primeiro número depois do primeiro produto — o "1" do refri, e a
+ * venda ia gravada por R$ 1. Regra: só "por N" (ou "total N", "tudo por N")
+ * DEPOIS dos itens é o total; sem ele, soma dos itens que têm preço dito
+ * ("2 pizzas a 40 e 1 refri a 8" = 88); sem preço em algum, falta o valor
+ * (a venda guiada ainda acha o preço no cadastro).
+ * Devolve { itens: [{ quantidade, produto, preco|null }], total|null } ou null
+ * se a frase não tem pelo menos dois itens com quantidade.
+ */
+const NUM = '(?:r\\$\\s*)?\\d[\\d.,]*(?:\\s*(?:mil|k)\\b)?';
+function itensDitos(t) {
+  const v = t.match(/^(?:eu\s+|hoje\s+)?(?:vendi|vendemos|vende|fiz|cobrei|saiu|sairam|saíram)\s+/i);
+  if (!v) return null;
+  let corpo = t.slice(v[0].length);
+  // o total: "por 95" que não seja "por 10 cada" — o ÚLTIMO dito
+  let total = null, corte = corpo.length;
+  const reTotal = new RegExp(`\\s*(?:,\\s*)?\\b(?:tudo\\s+por|no\\s+total\\s+de|total\\s+de|total|deu|por)\\s+(${NUM})(?!\\s*(?:reais?\\s+)?(?:cada|a unidade|por unidade|x\\b|vezes|parcelas|dias))`, 'gi');
+  for (const m of corpo.matchAll(reTotal)) {
+    // só vale depois de pelo menos um item com quantidade
+    if (!/\d\s+[a-zà-ú]/i.test(corpo.slice(0, m.index))) continue;
+    total = achaValor(m[1])?.valor ?? null; corte = m.index;
+  }
+  corpo = corpo.slice(0, corte);
+  // daqui em diante não é mais item: cliente, forma de pagamento, data
+  const fim = corpo.search(/\s+(?:pro|pra|para|p\/|ao|à)\s|\s+(?:no|na|em|com)\s+(?:pix|dinheiro|cart[aã]o|d[eé]bito|cr[eé]dito|boleto)\b|\s+(?:fiado|a prazo|parcelad[oa]|[àa] vista|hoje|ontem|agora)\b|\s+\d+\s*x\b/i);
+  if (fim >= 0) corpo = corpo.slice(0, fim);
+  const partes = corpo.replace(/[.!?]+$/, '').split(/\s*(?:,|;|\s+e\s+|\s+mais\s+|\s*\+\s*)\s*/i).map((x) => x.trim()).filter(Boolean);
+  if (partes.length < 2) return null;
+  const itens = [];
+  for (const p of partes) {
+    const q = achaQuantidade(p);
+    if (!q || q.indice !== 0) return null;
+    const resto = p.replace(SEM_QUANTIDADE, '');
+    const preco = resto.match(new RegExp(`^(.+?)\\s+(?:a|de|por)\\s+(${NUM})\\s*(?:reais?)?\\s*(?:cada|a unidade|por unidade)?$`, 'i'));
+    const nome = limpa(preco ? preco[1] : resto);
+    if (nome.length < 2) return null;
+    itens.push({ quantidade: q.quantidade, produto: nome, preco: preco ? achaValor(preco[2])?.valor ?? null : null });
+  }
+  return { itens, total };
+}
+
+function venda(t0, sem0, hoje = hojeNoBrasil()) {
+  // o desconto dito sai da frase antes de ler valor e itens, e é abatido no fim
+  const desc = descontoDito(t0);
+  const t = desc ? desc.texto : t0;
+  const sem = desc ? semAcento(t).toLowerCase() : sem0;
   // "cobrei 250 do Pedro": o cliente vem depois de "do/da"
   const cliente = nomeDepoisDe(t, ['pra', 'para', 'pro', 'p\\/'])
     ?? (/^cobrei\b/.test(sem) ? nomeDepoisDe(t, ['do', 'da', 'de']) : null);
@@ -705,18 +779,40 @@ function venda(t, sem, hoje = hojeNoBrasil()) {
   } else if (qtd) {
     // "vendi 3 camisetas por 150": 150 é o total. "vendi 500 cervejas": falta o preço.
     quantidade = qtd.quantidade;
-    const total = valorDepoisDoProduto(t, qtd);
+    const total = valorDepoisDoProduto(t, qtd, produto);
     if (total !== null) valor = total;
   } else {
     valor = achaValor(t)?.valor ?? null;
+  }
+
+  // vários itens com quantidade: o total é o "por N" dito, ou a soma dos preços
+  const multi = itensDitos(t);
+  let itens;
+  if (multi) {
+    const todosComPreco = multi.itens.every((i) => i.preco !== null);
+    const soma = todosComPreco ? Math.round(multi.itens.reduce((s, i) => s + i.quantidade * i.preco, 0) * 100) / 100 : null;
+    valor = multi.total ?? soma;
+    quantidade = null;
+    // com preço em todos, os itens vão para a venda (uma linha cada, estoque de cada um)
+    if (todosComPreco) itens = multi.itens.map((i) => ({ produto: i.produto, quantidade: i.quantidade, preco: i.preco }));
+  }
+
+  // desconto: abate do valor (o desconto em reais nunca passa do valor)
+  let desconto;
+  if (desc && valor !== null) {
+    desconto = Math.min(valor, desc.valor ?? Math.round(valor * desc.pct) / 100);
+    desconto = Math.round(desconto * 100) / 100;
+    valor = Math.round((valor - desconto) * 100) / 100;
   }
 
   return {
     intencao: 'venda',
     valor,
     quantidade,
-    precoUnitario: unitario,
-    produto,
+    precoUnitario: multi ? null : unitario,
+    produto: multi ? multi.itens.map((i) => `${String(i.quantidade).replace('.', ',')} ${i.produto}`).join(' e ') : produto,
+    ...(itens ? { itens } : {}),
+    ...(desconto ? { desconto } : {}),
     cliente,
     parcelas,
     diaVencimento: dia,
@@ -783,7 +879,7 @@ function gasto(t, hoje, { aPagar: pedido = false } = {}) {
   const qtd = achaQuantidade(base);
   const produto = qtd ? produtoEntre(base, qtd) : null;
   const unitario = qtd && produto ? precoUnitario(base) ?? unitarioLogoDepois(base, qtd, produto) : null;
-  const depois = qtd && produto ? valorDepoisDoProduto(base, qtd) : null;
+  const depois = qtd && produto ? valorDepoisDoProduto(base, qtd, produto) : null;
   const conta = produto && ehConta(produto);
   let valor, quantidade = null, item = null;
   if (qtd && produto && unitario !== null) {

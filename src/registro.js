@@ -15,7 +15,10 @@ export class CreditoRecusado extends Error {
 }
 import { cifra, decifra } from './cifra.js';
 import { marcaOperacao } from './operacoes.js';
+import { creditaExcedente } from './credito-cliente.js';
+import { registraBaixa } from './baixas.js';
 import { paraWhats, bonito, nacional, variacoes } from './telefone.js';
+import { proximoNumeroDeVenda } from './numero-venda.js';
 
 const DIAS_PADRAO_PARA_PAGAR = 30;
 const cent = (n) => Math.round(n * 100) / 100;
@@ -64,32 +67,12 @@ function vencimento(hoje, dia) {
     return d.toISOString().slice(0, 10);
   }
   const [a, m] = hoje.split('-').map(Number);
+  const ultimo = new Date(Date.UTC(a, m, 0)).getUTCDate();
+  // "dia 31" num mês de 30: este mês não tem o dia — vale o mês que vem (antes caía hoje)
+  if (dia > ultimo) return somaMeses(`${a}-${String(m).padStart(2, '0')}-01`, 1).slice(0, 8) + String(Math.min(dia, new Date(Date.UTC(a, m + 1, 0)).getUTCDate())).padStart(2, '0');
   const noMes = `${a}-${String(m).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
   // dia que já passou neste mês cai no mês que vem
   return noMes >= hoje ? noMes : somaMeses(noMes, 1);
-}
-
-/**
- * Dinheiro que entrou e não baixa conta nenhuma (cliente pagou a mais): vira
- * venda recebida, na mesma transação. Sem isto, o dinheiro entrava no bolso
- * e sumia do caixa.
- */
-async function entradaAVista(c, casaId, { clienteId, valor, hoje, descricao }) {
-  await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [casaId]);
-  const numero = (await c.query('SELECT COALESCE(MAX(numero), 0) + 1 AS n FROM venda WHERE casa_id = $1', [casaId])).rows[0].n;
-  const { rows: [venda] } = await c.query(
-    `INSERT INTO venda (casa_id, numero, cliente_id, data, status, total, custo_total)
-     VALUES ($1, $2, $3, $4, 'confirmada', $5, 0) RETURNING id`, [casaId, numero, clienteId, hoje, valor]);
-  await c.query(
-    `INSERT INTO venda_item (venda_id, casa_id, descricao, quantidade, preco_unitario) VALUES ($1, $2, $3, 1, $4)`,
-    [venda.id, casaId, descricao, valor]);
-  const carteira = await carteiraPadrao(c, casaId);
-  await c.query(
-    `INSERT INTO movimento (casa_id, tipo, valor, data_fato, data_caixa, situacao, bolso, categoria,
-                            cliente_id, carteira_id, venda_id, valor_baixado, baixado_em)
-     VALUES ($1, 'entrada', $2, $3, $3, 'baixado', 'negocio', 'venda', $4, $5, $6, $2, $3)`,
-    [casaId, valor, hoje, clienteId, carteira, venda.id]);
-  return numero;
 }
 
 /**
@@ -135,9 +118,7 @@ async function registraVendaNaTransacao(casaId, r, hoje) {
     // UNIQUE (casa_id, numero) — a venda do usuário sumia sem aviso. A trava
     // segura só esta casa e só até o fim da transação.
     await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [casaId]);
-    const numero = (await c.query(
-      'SELECT COALESCE(MAX(numero), 0) + 1 AS n FROM venda WHERE casa_id = $1', [casaId],
-    )).rows[0].n;
+    const numero = await proximoNumeroDeVenda(c, casaId);
 
     const total = cent(r.valor);
     const { rows: [venda] } = await c.query(
@@ -174,16 +155,25 @@ async function registraVendaNaTransacao(casaId, r, hoje) {
       if (total < soma) await c.query('UPDATE venda SET desconto = $2 WHERE id = $1', [venda.id, cent(soma - total)]);
       await c.query('UPDATE venda SET custo_total = $2 WHERE id = $1', [venda.id, cent(custoTotal)]);
     } else {
+      // A linha tem que fechar com o total: 3 itens por 10 dava 3,33 × 3 = 9,99.
+      // O preço arredonda para cima e a sobra vira desconto da linha — junto com
+      // o desconto dito ("vendi 100 menos 10 de desconto").
+      const qtd = r.quantidade ?? 1;
+      const descontoDito = r.desconto > 0 ? cent(r.desconto) : 0;
+      const bruto = cent(total + descontoDito);
+      let preco = r.quantidade ? cent(r.precoUnitario ?? bruto / qtd) : bruto;
+      if (r.quantidade && r.precoUnitario == null && cent(qtd * preco) < bruto) preco = Math.ceil((bruto / qtd) * 100 - 1e-6) / 100;
+      const descontoLinha = Math.max(0, cent(cent(qtd * preco) - total));
       const { rows: [item] } = await c.query(
-        `INSERT INTO venda_item (venda_id, casa_id, descricao, quantidade, preco_unitario)
-         VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+        `INSERT INTO venda_item (venda_id, casa_id, descricao, quantidade, preco_unitario, desconto)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
         [
           venda.id, casaId,
           r.aReceber || r.atraso ? `Conta a receber${r.referencia ? `: ${r.referencia}` : ''}` : (r.produto ?? 'Venda'),
-          r.quantidade ?? 1,
-          r.quantidade ? cent(r.precoUnitario ?? total / r.quantidade) : total,
+          qtd, preco, descontoLinha,
         ],
       );
+      if (descontoDito) await c.query('UPDATE venda SET desconto = $2 WHERE id = $1', [venda.id, descontoDito]);
 
       // Produto cadastrado: baixa o estoque e grava o custo do cadastro no item.
       // É isso que faz "o que vale mais a pena vender" ter margem de verdade.
@@ -200,8 +190,9 @@ async function registraVendaNaTransacao(casaId, r, hoje) {
     // que venha dito que já foi paga (Pix recebido, nota sem vencimento).
     const aVista = !clienteId || r.aVista === true;
     // a prazo: confere o limite de crédito e os atrasos do cliente (credito.js)
-    if (!aVista) {
-      const ok = podeVenderAPrazo(await creditoDoCliente(casaId, clienteId, hoje), total);
+    // conta atrasada que já existia ("o João não pagou 500") não é crédito novo: só se anota
+    if (!aVista && !r.atraso) {
+      const ok = podeVenderAPrazo(await creditoDoCliente(casaId, clienteId, hoje, c), total);
       if (!ok.ok) throw new CreditoRecusado(nomeCliente, ok.motivo);
     }
     const quantas = aVista ? 1 : (r.parcelas ?? 1);
@@ -377,11 +368,7 @@ export async function pagaContaAberta(casaId, r, hoje, { soValorExato = false } 
       const falta = cent(Number(conta.valor) - Number(conta.valor_baixado));
       const paga = Math.min(falta, sobra);
       const total = cent(Number(conta.valor_baixado) + paga);
-      await c.query(
-        `UPDATE movimento SET valor_baixado = $2,
-            situacao = CASE WHEN $2 >= valor THEN 'baixado' ELSE 'pendente' END,
-            baixado_em = $3::date
-          WHERE id = $1`, [conta.id, total, hoje]);
+      await registraBaixa(c, { casaId, movimentoId: conta.id, valor: paga, data: hoje, operacaoId: r.operacaoId ?? null, meio: r.meio ?? null });
       if (total >= Number(conta.valor)) quitadas++;
       sobra = cent(sobra - paga);
     }
@@ -518,23 +505,19 @@ export async function registraRecebimento(casaId, r, hoje = null) {
       const falta = cent(Number(conta.valor) - Number(conta.valor_baixado));
       const paga = Math.min(falta, sobra);
       const total = cent(Number(conta.valor_baixado) + paga);
-      // baixado_em é a data do ÚLTIMO pagamento, mesmo quando é parcial:
-      // sem isso, dinheiro que entrou em partes sumia do extrato e do livro caixa
-      await c.query(
-        `UPDATE movimento SET valor_baixado = $2,
-            situacao = CASE WHEN $2 >= valor THEN 'baixado' ELSE 'pendente' END,
-            baixado_em = COALESCE($3::date, current_date)
-          WHERE id = $1`,
-        [conta.id, total, hoje],
-      );
+      // cada pagamento é uma linha do livro, na data dele (baixas.js): o
+      // parcial de setembro fica em setembro mesmo quando o resto entra em outubro
+      await registraBaixa(c, { casaId, movimentoId: conta.id, valor: paga, data: hoje, operacaoId: r.operacaoId ?? null, meio: r.meio ?? null });
       if (total >= Number(conta.valor)) quitadas++;
       sobra = cent(sobra - paga);
     }
 
-    // Pagou mais do que devia (ou não devia nada): o dinheiro entrou mesmo
-    // assim. Só quando havia conta — sem conta, o servidor pergunta antes.
+    // Pagou mais do que devia: o dinheiro entrou, mas não é venda — fica de
+    // crédito do cliente para a próxima compra (credito-cliente.js). Só quando
+    // havia conta — sem conta, o servidor pergunta antes.
+    let credito = null;
     if (sobra > 0 && abertas.length) {
-      await entradaAVista(c, casaId, { clienteId: cliente.id, valor: sobra, hoje: hoje ?? new Date().toISOString().slice(0, 10), descricao: 'Recebido além do que devia' });
+      credito = await creditaExcedente(c, casaId, { clienteId: cliente.id, valor: sobra, hoje: hoje ?? new Date().toISOString().slice(0, 10), carteira: await carteiraPadrao(c, casaId) });
       await marcaOperacao(c, casaId, r.operacaoId);
     }
 
@@ -550,8 +533,9 @@ export async function registraRecebimento(casaId, r, hoje = null) {
       quitadas,
       semConta: abertas.length === 0,
       aindaDeve: Number(resto.falta),
-      // pagou mais do que devia: o troco não vira crédito, então tem que ser dito
+      // pagou mais do que devia: ficou de crédito (tem que ser dito)
       excedente: sobra > 0 ? sobra : 0,
+      credito,
       // o nome como está cadastrado ("Ana"), não como foi digitado ("ana")
       cliente: cliente.nome ?? r.cliente,
       antes,
@@ -571,7 +555,7 @@ export async function registraRecebimento(casaId, r, hoje = null) {
  * explica. `antes` tem o mesmo formato do registraRecebimento — é o que faz o
  * "desfazer" do Histórico funcionar igual para o que veio do site.
  */
-export async function recebeTitulo(casaId, movimentoId, valor, dia, operacaoId = null) {
+export async function recebeTitulo(casaId, movimentoId, valor, dia, operacaoId = null, { meio = null } = {}) {
   return transacao(async (c) => {
     const t = (await c.query(
       `SELECT m.id, m.valor, m.valor_baixado, m.situacao, m.baixado_em::text, m.cliente_id, cl.nome AS cliente
@@ -587,11 +571,7 @@ export async function recebeTitulo(casaId, movimentoId, valor, dia, operacaoId =
 
     const antes = [{ id: t.id, valor_baixado: Number(t.valor_baixado), situacao: t.situacao, baixado_em: t.baixado_em }];
     const total = cent(Number(t.valor_baixado) + v);
-    await c.query(
-      `UPDATE movimento SET valor_baixado = $2,
-          situacao = CASE WHEN $2 >= valor THEN 'baixado' ELSE 'pendente' END,
-          baixado_em = $3::date
-        WHERE id = $1`, [t.id, total, dia]);
+    await registraBaixa(c, { casaId, movimentoId: t.id, valor: v, data: dia, operacaoId, meio });
     const falta = t.cliente_id ? Number((await c.query(
       `SELECT COALESCE(SUM(valor - valor_baixado), 0) AS f FROM movimento
         WHERE casa_id = $1 AND cliente_id = $2 AND tipo = 'entrada' AND situacao = 'pendente' AND cancelado_em IS NULL`,
@@ -611,7 +591,7 @@ export async function recebeTitulo(casaId, movimentoId, valor, dia, operacaoId =
  * mesmo vencimento; pagar mais que o saldo é recusado. Devolve `antes` no
  * mesmo formato, e o Histórico desfaz do mesmo jeito.
  */
-export async function pagaTitulo(casaId, movimentoId, valor, dia, operacaoId = null) {
+export async function pagaTitulo(casaId, movimentoId, valor, dia, operacaoId = null, { meio = null } = {}) {
   return transacao(async (c) => {
     const t = (await c.query(
       `SELECT m.id, m.valor, m.valor_baixado, m.situacao, m.baixado_em::text, m.fornecedor_id, f.nome AS fornecedor
@@ -627,11 +607,7 @@ export async function pagaTitulo(casaId, movimentoId, valor, dia, operacaoId = n
 
     const antes = [{ id: t.id, valor_baixado: Number(t.valor_baixado), situacao: t.situacao, baixado_em: t.baixado_em }];
     const total = cent(Number(t.valor_baixado) + v);
-    await c.query(
-      `UPDATE movimento SET valor_baixado = $2,
-          situacao = CASE WHEN $2 >= valor THEN 'baixado' ELSE 'pendente' END,
-          baixado_em = $3::date
-        WHERE id = $1`, [t.id, total, dia]);
+    await registraBaixa(c, { casaId, movimentoId: t.id, valor: v, data: dia, operacaoId, meio });
     return {
       pago: v, quitou: total >= Number(t.valor), restaNoTitulo: cent(Number(t.valor) - total),
       fornecedor: t.fornecedor, antes, operacaoId,
@@ -683,7 +659,12 @@ export async function registraAtraso(casaId, r, hoje) {
       venc = `${ano}-${String(mes).padStart(2, '0')}-${String(Math.min(dia, ultimo)).padStart(2, '0')}`;
     }
     const novos = [];
-    await registraVenda(casaId, { valor: r.valor, cliente: r.cliente, vencimentoEm: venc, parcelas: 1, atraso: true, referencia: r.referencia ?? null, operacaoId: r.operacaoId, novos }, venc);
+    // A data do registro é HOJE e o vencimento é o dia dito. Gravar com a data do
+    // vencimento jogava a venda no mês passado ("venciam dia 20" dito em 05/10
+    // virava venda de 20/09) e mudava o faturamento de um mês já fechado.
+    const x = await registraVenda(casaId, { valor: r.valor, cliente: r.cliente, vencimentoEm: venc, parcelas: 1, atraso: true, referencia: r.referencia ?? null, operacaoId: r.operacaoId, novos }, hoje);
+    // não gravou (cliente ambíguo, crédito travado, sem estoque): não dizer "anotei"
+    if (x?.ambiguo || x?.semCredito || x?.semEstoque) return { ...x, cliente: r.cliente, registrou: false, valor: r.valor ?? null };
     criados = novos;
     registrou = true;
     antes = await situacao();
@@ -818,7 +799,9 @@ export function confirmaRecebimento(x) {
     ? `Ainda falta ${dinheiro(x.aindaDeve)}.`
     : 'Conta quitada.');
   if (x.excedente > 0) {
-    p.push(`Os ${dinheiro(x.excedente)} a mais entraram no caixa como venda recebida de ${x.cliente}. Se era outra coisa, mande _desfazer_.`);
+    p.push(x.credito
+      ? `Os ${dinheiro(x.excedente)} a mais ficaram de *crédito* para ${x.cliente} usar na próxima compra (código ${x.credito.codigo}, saldo ${dinheiro(x.credito.saldo)}). Se era outra coisa, mande _desfazer_.`
+      : `Sobraram ${dinheiro(x.excedente)} além do que devia.`);
   }
   return p.join('\n');
 }

@@ -23,6 +23,7 @@
  *   POST /pdv/maquininha            manda a cobrança para a maquininha / gera o Pix dinâmico (JSON)
  *   GET  /pdv/maquininha/<id>       o estado da cobrança (a tela pergunta a cada 1,5 s)
  *   POST /pdv/maquininha/<id>/cancelar
+ *   POST /pdv/maquininha/aviso/stone   o webhook da Stone (sem login: só antecipa a consulta)
  *
  * Permissão (perfis.js): "vendas.lancar" — quem vende no balcão. Plano: o
  * recurso "pdv" (planos.js). As chamadas JSON exigem o token do formulário no
@@ -31,14 +32,15 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { consulta } from '../banco.js';
+import { depositosDaCasa } from '../deposito.js';
 import { caixaAberto, abreCaixa, movimentaCaixa, recebeNoCaixa, resumoDoCaixa, fechaCaixa, caixasRecentes, textoDoFechamento } from './caixa.js';
 import { promocoesAtivas, promocoesDaCasa, criaPromocao, encerraPromocao, categoriasDeProduto, TIPOS as TIPOS_PROMO, DIAS as DIAS_PROMO } from './promocoes.js';
-import { vendePdv, catalogoPdv, clientesPdv, vendedoresPdv, cancelaVendaPdv, vendasDoCaixa, vendaParaRecibo, valePorCodigo, orcamentoParaPdv } from './venda.js';
+import { vendePdv, vendaOffline, catalogoPdv, clientesPdv, vendedoresPdv, cancelaVendaPdv, vendasDoCaixa, vendaParaRecibo, valePorCodigo, orcamentoParaPdv } from './venda.js';
 import { vendaParaDevolver, devolve, devolucaoParaComprovante, devolucoesRecentes } from './devolucao.js';
 import { configPdv, salvaConfigPdv, salvaParteDoPdv, definePin, aprovacao, ehSupervisor, liquidaRecebiveis } from './config.js';
 import { relatorioPdv } from './relatorio.js';
 import { pode as planoPode } from '../planos.js';
-import { cobra, acompanha, cancelaCobranca, cobrancasDaVenda, estornaCobrancas, salvaMaquininha, dispositivosMp, modoPdvMp, resumoMaquininha } from './maquininha.js';
+import { cobra, acompanha, cancelaCobranca, cobrancasDaVenda, estornaCobrancas, salvaMaquininha, dispositivosMp, modoPdvMp, resumoMaquininha, avisoDoProvedor } from './maquininha.js';
 import { produtosParaEtiqueta, geraCodigosInternos, svgEan } from './etiquetas.js';
 import { criaProduto } from '../cadastro.js';
 import { contagemDeEstoque } from '../estoque.js';
@@ -123,7 +125,9 @@ export function rotasDoPdv(d) {
     if (!sessao) {
       const podeVerTurnos = pode(dono, 'financeiro.ver');
       const recentes = podeVerTurnos ? await caixasRecentes(dono.casaId) : [];
-      return pagina(res, (n) => paginaAbrirCaixa({ dono, plano: dono.plano, form: tokenDoForm(req), nonce: n, recentes, podeVerTurnos, erro: extra.erro ?? null }));
+      // com mais de um depósito, o caixa escolhe de qual ele vende (deposito.js)
+      const depositos = (await depositosDaCasa(dono.casaId)).filter((d) => d.ativo);
+      return pagina(res, (n) => paginaAbrirCaixa({ dono, plano: dono.plano, form: tokenDoForm(req), nonce: n, recentes, podeVerTurnos, erro: extra.erro ?? null, depositos: depositos.length > 1 ? depositos : [] }));
     }
     // o que a maquininha já depositou baixa agora (além do relógio do servidor)
     liquidaRecebiveis(hojeISO(), dono.casaId).catch(() => {});
@@ -145,11 +149,14 @@ export function rotasDoPdv(d) {
 
   async function venda(req, res, dono) {
     if (!jsonOk(req, res)) return;
-    const sessao = await caixaAberto(dono.casaId, dono.pessoaId ?? null);
-    if (!sessao) { req.resume(); return json(res, 409, { erro: 'O caixa está fechado. Abra o caixa para vender.' }); }
     const corpo = await corpoJson(req, res);
     if (!corpo) return;
-    const r = await vendePdv(dono.casaId, corpo, { ...ctxDe(dono), crm: planoPode(dono.plano, 'crm'), sessaoId: sessao.id, hoje: hojeISO() });
+    // Venda feita sem internet: já aconteceu — o cliente pagou e levou. Vai para
+    // o caixa em que foi feita (mesmo que já fechado) e no dia em que foi feita.
+    const off = await vendaOffline(dono.casaId, corpo);
+    const sessao = off?.sessao ?? await caixaAberto(dono.casaId, dono.pessoaId ?? null);
+    if (!sessao) return json(res, 409, { erro: 'O caixa está fechado. Abra o caixa para vender.' });
+    const r = await vendePdv(dono.casaId, corpo, { ...ctxDe(dono), crm: planoPode(dono.plano, 'crm'), sessaoId: sessao.id, hoje: off?.dia ?? hojeISO(), offline: !!off });
     // a NFC-e sai sozinha quando a empresa ligou "emitir ao vender"
     if (r.ok && !r.repetida && emiteSozinho) emiteSozinho(dono.casaId, { vendaId: r.vendaId });
     // alerta de sangria: dinheiro na gaveta acima do limite da loja
@@ -287,6 +294,15 @@ export function rotasDoPdv(d) {
       res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'service-worker-allowed': '/pdv', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' }).end(SERVICE_WORKER);
       return true;
     }
+    // o aviso da Stone (webhook charge.paid): sem login — só faz a cobrança daquele pedido ser
+    // consultada na hora no provedor; o corpo não é tomado como verdade (maquininha.js)
+    if (post && c === '/pdv/maquininha/aviso/stone') {
+      let corpo = null;
+      try { corpo = JSON.parse((await corpoCru(req)).toString('utf8')); } catch { corpo = null; }
+      if (corpo) await avisoDoProvedor('stone', corpo).catch((e) => console.error('aviso da maquininha:', e.message));
+      res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
+      return true;
+    }
     const dono = await donoOuEntrar(req, res);
     if (!dono) return true;
     let m;
@@ -296,7 +312,7 @@ export function rotasDoPdv(d) {
       const f = await formulario(req, res);
       if (!f) return true;
       const fundo = f.get('fundo') ? num(f.get('fundo')) : 0;
-      const r = await abreCaixa(dono.casaId, { pessoaId: dono.pessoaId ?? null, operador: (f.get('operador') || dono.nome || 'Caixa').trim(), fundo: Number.isNaN(fundo) ? -1 : fundo });
+      const r = await abreCaixa(dono.casaId, { pessoaId: dono.pessoaId ?? null, operador: (f.get('operador') || dono.nome || 'Caixa').trim(), fundo: Number.isNaN(fundo) ? -1 : fundo, depositoId: f.get('deposito') || null });
       if (r.erro && !r.id) { await inicio(req, res, dono, { erro: r.erro }); return true; }
       vai(res, '/pdv');
       return true;
@@ -390,7 +406,7 @@ export function rotasDoPdv(d) {
           else { const r = await definePin(dono.casaId, f.get('pin')); if (r.erro) erro = r.erro; else aviso = 'PIN do gerente salvo.'; }
         } else if (f.get('acao') === 'maquininha') {
           const provedor = f.get('provedor');
-          const r = await salvaMaquininha(dono.casaId, { provedor, deviceId: f.get('device'), token: f.get('token'), pixEmail: f.get('pix_email') });
+          const r = await salvaMaquininha(dono.casaId, { provedor, deviceId: f.get(provedor === 'stone' ? 'stone_serial' : 'device'), token: f.get('token'), pixEmail: f.get('pix_email'), extra: Object.fromEntries(f) });
           if (r.erro) erro = r.erro;
           else {
             aviso = provedor === 'nenhum' ? 'Integração desligada: o operador digita a bandeira e a autorização.' : 'Maquininha salva.';

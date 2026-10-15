@@ -10,6 +10,7 @@
 import { consulta, transacao } from './banco.js';
 import { chaveDoProduto, exibicao } from './estoque.js';
 import { geraCodigosInternos } from './pdv/etiquetas.js';
+import { aplicaEntradaDeCusto, custoDoMovimento, custo4 } from './custo.js';
 
 const cent = (v) => Math.round((Number(v) || 0) * 100) / 100;
 const num = (v) => { const s = String(v ?? '').trim(); if (!s) return null; const n = Number(s.replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) ? n : NaN; };
@@ -58,24 +59,47 @@ export function combinacoes(eixos) {
 /** O nome da variação: "Camiseta Básica M Preta". Pura. */
 export const nomeDaVariacao = (nome, eixos, atributos) => [nome, ...eixos.map((e) => atributos[e.nome]).filter(Boolean)].join(' ');
 
+const soLetras = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+/**
+ * O SKU da variação, legível no balcão e na etiqueta: as 3 primeiras letras
+ * das duas primeiras palavras do modelo + cada valor ("Camiseta Básica" M
+ * Preta → CAMBAS-M-PRETA). Pura; quem grava garante que não repete.
+ */
+export function skuDaVariacao(nome, eixos, atributos) {
+  const base = String(nome ?? '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => soLetras(w).slice(0, 3)).join('') || 'GRD';
+  return [base, ...eixos.map((e) => soLetras(atributos?.[e.nome]).slice(0, 6)).filter(Boolean)].join('-').slice(0, 40);
+}
+
+/** Um SKU livre na empresa: o sugerido, ou com -2, -3… Dentro de uma transação. */
+async function skuLivre(c, casaId, sku, menosId = null) {
+  for (let n = 1; n < 50; n++) {
+    const tenta = n === 1 ? sku : `${sku}-${n}`;
+    const usado = (await c.query('SELECT 1 FROM produto WHERE casa_id = $1 AND sku = $2 AND id IS DISTINCT FROM $3', [casaId, tenta, menosId])).rowCount;
+    if (!usado) return tenta;
+  }
+  return null;
+}
+
 /** Cria as variações que faltam (a grade nova, ou um tamanho/cor novo). Dentro de uma transação. */
 async function criaVariacoes(c, casaId, grade, { preco, custo, minimo }) {
   const criados = [];
   for (const atributos of combinacoes(grade.eixos)) {
     const nome = nomeDaVariacao(grade.nome, grade.eixos, atributos);
     const chave = chaveDoProduto(nome);
-    const ja = (await c.query('SELECT id, grade_id FROM produto WHERE casa_id = $1 AND chave = $2 AND ativo LIMIT 1', [casaId, chave])).rows[0];
+    const ja = (await c.query('SELECT id, grade_id, sku FROM produto WHERE casa_id = $1 AND chave = $2 AND ativo LIMIT 1', [casaId, chave])).rows[0];
     if (ja?.grade_id === grade.id) continue;
+    // cada variação com o próprio SKU (o que o produto já tinha fica)
+    const sku = ja?.sku ?? await skuLivre(c, casaId, skuDaVariacao(grade.nome, grade.eixos, atributos), ja?.id ?? null);
     if (ja) {
       // um produto solto com o mesmo nome entra na grade (com o estoque que já tem)
-      await c.query('UPDATE produto SET grade_id = $2, atributos = $3, categoria = COALESCE(categoria, $4), atualizado_em = now() WHERE id = $1', [ja.id, grade.id, JSON.stringify(atributos), grade.categoria]);
+      await c.query('UPDATE produto SET grade_id = $2, atributos = $3, categoria = COALESCE(categoria, $4), sku = $5, atualizado_em = now() WHERE id = $1', [ja.id, grade.id, JSON.stringify(atributos), grade.categoria, sku]);
       criados.push(ja.id);
       continue;
     }
     const r = await c.query(
-      `INSERT INTO produto (casa_id, nome, chave, tipo, preco, custo, estoque_minimo, categoria, grade_id, atributos)
-       VALUES ($1, $2, $3, 'produto', $4, $5, $6, $7, $8, $9) RETURNING id`,
-      [casaId, nome, chave, cent(preco), cent(custo), minimo, grade.categoria, grade.id, JSON.stringify(atributos)]);
+      `INSERT INTO produto (casa_id, nome, chave, tipo, preco, custo, estoque_minimo, categoria, grade_id, atributos, sku)
+       VALUES ($1, $2, $3, 'produto', $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+      [casaId, nome, chave, cent(preco), cent(custo), minimo, grade.categoria, grade.id, JSON.stringify(atributos), sku]);
     criados.push(r.rows[0].id);
   }
   return criados;
@@ -137,7 +161,7 @@ export async function gradeComMatriz(casaId, gradeId) {
   if (!g) return null;
   const vs = (await consulta(
     `SELECT p.id, p.nome, p.atributos, p.estoque::float AS estoque, p.estoque_minimo::float AS minimo, p.preco::float AS preco, p.custo::float AS custo,
-            p.codigo_barras AS codigo, COALESCE(s.q, 0)::float AS vendidos
+            p.codigo_barras AS codigo, p.sku, COALESCE(s.q, 0)::float AS vendidos
        FROM produto p LEFT JOIN LATERAL (SELECT sum(i.quantidade) AS q FROM venda_item i JOIN venda v ON v.id = i.venda_id
                                           WHERE i.produto_id = p.id AND v.status = 'confirmada' AND v.data >= current_date - 90) s ON true
       WHERE p.grade_id = $1 AND p.casa_id = $2 AND p.ativo`, [gradeId, casaId])).rows;
@@ -167,12 +191,12 @@ export async function entradaNaGrade(casaId, gradeId, quantidades, { custo = nul
     if (daGrade !== itens.length) return { erro: 'Variação não encontrada nesta grade.' };
     let pecas = 0;
     for (const [id, q] of itens) {
-      const r = (await c.query(
-        `UPDATE produto SET estoque = estoque + $3, custo = COALESCE($4, custo), atualizado_em = now()
-          WHERE id = $1 AND casa_id = $2 AND grade_id = $5 RETURNING estoque`, [id, casaId, q, c2, gradeId])).rows[0];
+      // o custo da entrada passa por um lugar só (custo.js); a variação já foi conferida acima
+      const r = await aplicaEntradaDeCusto(c, { casaId, produtoId: id, quantidade: q, custoUnitario: c2 });
       if (!r) return { erro: 'Variação não encontrada nesta grade.' };
-      await c.query(`INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, motivo) VALUES ($1, $2, 'entrada', $3, $4, 'entrada na grade')`,
-        [casaId, id, q, r.estoque]);
+      await c.query(`INSERT INTO estoque_movimento (casa_id, produto_id, tipo, quantidade, saldo_depois, motivo, custo_unitario, custo_anterior, custo_medio)
+        VALUES ($1, $2, 'entrada', $3, $4, 'entrada na grade', $5, $6, $7)`,
+        [casaId, id, q, r.estoque, ...custoDoMovimento(r)]);
       pecas += q;
     }
     return { ok: true, pecas, variacoes: itens.length };
@@ -184,12 +208,42 @@ export async function precoDaGrade(casaId, gradeId, { preco, custo }) {
   const p = num(preco), c2 = num(custo);
   if (p === null || !(p >= 0)) return { erro: 'Digite o preço.' };
   if (c2 !== null && !(c2 >= 0)) return { erro: 'Custo inválido.' };
-  const r = await consulta(`UPDATE produto SET preco = $3, custo = COALESCE($4, custo), atualizado_em = now() WHERE grade_id = $1 AND casa_id = $2 AND ativo`, [gradeId, casaId, cent(p), c2 === null ? null : cent(c2)]);
+  const r = await consulta(`UPDATE produto SET preco = $3, custo = COALESCE($4, custo), atualizado_em = now() WHERE grade_id = $1 AND casa_id = $2 AND ativo`, [gradeId, casaId, cent(p), c2 === null ? null : custo4(c2)]);
   return r.rowCount ? { ok: true, variacoes: r.rowCount } : { erro: 'Grade não encontrada.' };
 }
 
-/** Códigos de barras internos para as variações que ainda não têm. */
+/** Códigos de barras internos (e SKU) para as variações que ainda não têm. */
 export async function codigosDaGrade(casaId, gradeId) {
+  // grade criada antes do SKU automático: as variações ganham o SKU agora
+  await transacao(async (c) => {
+    const g = (await c.query('SELECT nome, eixos FROM produto_grade WHERE id = $1 AND casa_id = $2', [gradeId, casaId])).rows[0];
+    if (!g) return;
+    for (const v of (await c.query('SELECT id, atributos FROM produto WHERE grade_id = $1 AND casa_id = $2 AND ativo AND sku IS NULL FOR UPDATE', [gradeId, casaId])).rows) {
+      await c.query('UPDATE produto SET sku = $2 WHERE id = $1', [v.id, await skuLivre(c, casaId, skuDaVariacao(g.nome, g.eixos, v.atributos ?? {}), v.id)]);
+    }
+  });
   const ids = (await consulta('SELECT id FROM produto WHERE grade_id = $1 AND casa_id = $2 AND ativo AND codigo_barras IS NULL', [gradeId, casaId])).rows.map((x) => x.id);
   return geraCodigosInternos(casaId, ids);
+}
+
+/**
+ * Uma variação com o que é só dela: SKU, código de barras e preço próprio
+ * (a GG mais cara, por exemplo). Campo vazio = fica como está.
+ */
+export async function editaVariacao(casaId, gradeId, produtoId, { sku = null, codigo = null, preco = null }) {
+  const s = String(sku ?? '').trim().toUpperCase().replace(/\s+/g, '-').slice(0, 40);
+  const cb = String(codigo ?? '').replace(/\D/g, '');
+  const p = String(preco ?? '').trim() ? num(preco) : null;
+  if (s && !/^[A-Z0-9][A-Z0-9._/-]*$/.test(s)) return { erro: 'SKU: use letras, números e hífen.' };
+  if (String(codigo ?? '').trim() && !/^[0-9]{8,14}$/.test(cb)) return { erro: 'Código de barras: de 8 a 14 números.' };
+  if (p !== null && !(p >= 0)) return { erro: 'Preço inválido.' };
+  return transacao(async (c) => {
+    const v = (await c.query('SELECT id, nome FROM produto WHERE id = $1 AND casa_id = $2 AND grade_id = $3 FOR UPDATE', [produtoId, casaId, gradeId])).rows[0];
+    if (!v) return { erro: 'Variação não encontrada nesta grade.' };
+    if (s && (await c.query('SELECT 1 FROM produto WHERE casa_id = $1 AND sku = $2 AND id <> $3', [casaId, s, v.id])).rowCount) return { erro: `O SKU ${s} já é de outro produto.` };
+    if (cb && (await c.query('SELECT 1 FROM produto WHERE casa_id = $1 AND codigo_barras = $2 AND id <> $3', [casaId, cb, v.id])).rowCount) return { erro: `O código ${cb} já é de outro produto.` };
+    await c.query(`UPDATE produto SET sku = COALESCE($2, sku), codigo_barras = COALESCE($3, codigo_barras), preco = COALESCE($4, preco), atualizado_em = now() WHERE id = $1`,
+      [v.id, s || null, cb || null, p === null ? null : cent(p)]);
+    return { ok: true, nome: v.nome };
+  });
 }

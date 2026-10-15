@@ -94,7 +94,9 @@ function celulaDaNota(v, d) {
 function corpoVendas(d, soProprias = false) {
   const t = d.total;
   if (!t.vendas) return vazio(`Nenhuma venda ${soProprias ? 'sua ' : ''}em ${esc(d.periodo.rotulo)}.`);
-  const sit = { recebida: '<span class="selo bom">recebida</span>', parcial: '<span class="selo med">parcial</span>', 'em aberto': '<span class="selo med">em aberto</span>' };
+  const sit = { recebida: '<span class="selo bom">recebida</span>', parcial: '<span class="selo med">parcial</span>', 'em aberto': '<span class="selo med">em aberto</span>',
+    'no cartão': '<span class="selo bom" title="Paga no cartão: falta a operadora depositar">no cartão</span>',
+    devolvida: '<span class="selo med">devolvida</span>' };
   const linhas = d.linhas.map((v) => `<tr>
     ${td('Venda', `<span class="n">#${v.numero}</span>`)}
     ${td('Data', data(v.data))}
@@ -258,8 +260,8 @@ function corpoEstoque(d) {
     baixo: '<span class="selo med">repor</span>',
     ok: '<span class="selo bom">ok</span>',
   };
-  const linhas = d.linhas.map((l) => `<tr>
-    ${td('Produto', `<b>${esc(l.nome)}</b>`)}
+  const linha = (l, variacao = false) => `<tr${variacao ? ' class="var"' : ''}>
+    ${td('Produto', variacao ? `<span class="cinza">↳</span> ${esc(l.nome)}` : `<b>${esc(l.nome)}</b>`)}
     ${td('Estoque', `<b class="n${l.estoque < 0 ? ' barro' : ''}">${qtd(l.estoque)}</b>`, 'd')}
     ${td('Mínimo', l.minimo !== null ? `<span class="n">${qtd(l.minimo)}</span>` : '<span class="cinza">—</span>', 'd')}
     ${td('Situação', SIT[l.situacao])}
@@ -269,7 +271,22 @@ function corpoEstoque(d) {
     ${td('Preço', l.preco > 0 ? `<span class="n">${reais(l.preco)}</span>` : '<span class="cinza">—</span>', 'd')}
     ${td('Margem', l.margem !== null ? `<span class="n">${l.margem}%</span>` : '<span class="cinza">—</span>', 'd')}
     ${td('Parado', `<span class="n">${reais(l.valorEmEstoque)}</span>`, 'd')}
-  </tr>`).join('');
+  </tr>`;
+  // produto com grade: uma linha com a soma do modelo, e as variações embaixo (na posição da pior delas)
+  const grades = new Map((d.grades ?? []).map((g) => [g.id, g]));
+  const feitas = new Set();
+  const linhas = d.linhas.map((l) => {
+    if (!l.gradeId || !grades.has(l.gradeId)) return linha(l);
+    if (feitas.has(l.gradeId)) return '';
+    feitas.add(l.gradeId);
+    const g = grades.get(l.gradeId);
+    return `<tr class="grade">${td('Produto', `<b>${esc(g.nome)}</b> <span class="cinza">· ${g.variacoes} variações</span> <a href="/produtos/grades/${esc(g.id)}">abrir a grade</a>`)}
+      ${td('Estoque', `<b class="n">${qtd(g.estoque)}</b>`, 'd')}${td('Mínimo', '<span class="cinza">—</span>', 'd')}
+      ${td('Situação', g.repor ? `<span class="selo med">${g.repor} para repor</span>` : '<span class="selo bom">ok</span>')}
+      ${td('Saiu em 30 dias', `<span class="n">${qtd(g.saiu30)}</span>`, 'd')}${td('Dá para', '', 'd')}${td('Custo', '', 'd')}${td('Preço', '', 'd')}${td('Margem', '', 'd')}
+      ${td('Parado', `<span class="n">${reais(g.valorEmEstoque)}</span>`, 'd')}</tr>
+      ${d.linhas.filter((x) => x.gradeId === l.gradeId).map((x) => linha(x, true)).join('')}`;
+  }).join('');
   return `<div class="tiles">
     ${tile('Produtos', t.produtos)}
     ${tile('Dinheiro parado em estoque', reais0(t.valor), t.semCusto ? `${t.semCusto} sem custo cadastrado não entram` : 'pelo custo de compra')}
@@ -303,12 +320,17 @@ function corpoDre(d) {
   <div class="cx tab" style="padding-top:4px">
     <table class="rel"><tbody>
       ${linha('Faturamento (vendas do período)', a.faturamento)}
-      ${linha('− Custo do que foi vendido', a.custos)}
+      ${a.devolucoes ? linha('− Devoluções de venda', a.devolucoes, '<span class="cinza">saem da receita no mês em que voltaram</span>') : ''}
+      ${a.devolucoes ? linha('= Receita líquida', a.receitaLiquida) : ''}
+      ${linha('− Custo do que foi vendido', a.custos, a.cmv !== null && a.cmv !== undefined ? '<span class="cinza">pelo custo médio de cada item vendido</span>' : '')}
       ${linha('= Lucro bruto', a.lucroBruto, a.margemBruta === null ? '' : `<span class="cinza">margem bruta ${String(a.margemBruta).replace('.', ',')}%</span>`)}
       ${linha('− Contas do negócio', a.despesas)}
       ${linha('= Resultado do período', a.resultado, a.resultado < 0 ? '<span class="barro">no vermelho</span>' : '<span class="verde">no azul</span>')}
+      ${a.distribuicao ? `${linha('− Retirada do dono (pró-labore)', a.distribuicao, '<span class="cinza">o que o dono tirou do que o negócio gerou</span>')}
+      ${linha('= Sobra no negócio', a.sobra)}` : ''}
     </tbody></table>
     ${grupo('Custo do que foi vendido', d.custos)}
+    ${a.compraParaEstoque ? `<div class="dica" style="margin-top:6px">Compras de mercadoria no período: ${reais(a.compraParaEstoque)}. Elas viram estoque e entram no custo quando a mercadoria é vendida.</div>` : ''}
     ${grupo('Contas do negócio, por categoria', d.despesas)}
     <div class="grupo"><span>Últimos meses</span><span class="cinza">resultado de cada mês</span></div>
     <table class="rel"><tbody>${d.meses.map((m) => `<tr>
@@ -536,7 +558,8 @@ export function tabelaDoRelatorio(qual, d) {
       break;
     case 'dre':
       colunas = [col('Linha'), col('Valor', 'r')];
-      linhas = [['Faturamento', d.atual.faturamento], ['Custo do que foi vendido', d.atual.custos], ['Lucro bruto', d.atual.lucroBruto],
+      linhas = [['Faturamento', d.atual.faturamento], ['Devoluções de venda', d.atual.devolucoes ?? 0], ['Receita líquida', d.atual.receitaLiquida ?? d.atual.faturamento],
+        ['Custo do que foi vendido', d.atual.custos], ['Lucro bruto', d.atual.lucroBruto],
         ['Contas do negócio', d.atual.despesas], ['Resultado', d.atual.resultado],
         ...d.custos.map((c) => [`Custo · ${c.rotulo}`, c.total]), ...d.despesas.map((c) => [`Conta · ${c.rotulo}`, c.total])];
       break;

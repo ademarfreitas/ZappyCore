@@ -4,7 +4,7 @@
 import { consulta, fecha } from '../src/banco.js';
 import { interpreta, qualRelatorio } from '../src/parser.js';
 import { registraVenda, registraGasto, registraRecebimento } from '../src/registro.js';
-import { relatorio, relReceber, relInadimplentes, relVendas, relClientes, relPagar, IDADES, FAIXAS, RELATORIOS } from '../src/relatorios.js';
+import { relatorio, relReceber, relInadimplentes, relVendas, relClientes, relPagar, IDADES, FAIXAS, RELATORIOS, formaDaVenda } from '../src/relatorios.js';
 import { textoDoRelatorioPedido, textoMenuRelatorios } from '../src/relatorios-texto.js';
 import { paginaRelatorio, paginaRelatorios, csvDoRelatorio } from '../src/html-relatorios.js';
 import { painel } from '../src/consultas.js';
@@ -97,6 +97,18 @@ try {
   confere('clientes + balcão = faturamento', cent(cli.total.faturamento + balcao) === ven.total.faturamento);
   confere('o vencido por cliente bate com os inadimplentes', cli.total.vencido === ina.total.vencido);
   confere('as fatias somam 100%', Math.abs(soma(cli.linhas.map((c) => c.fatia)) - 100) <= 0.5);
+
+  console.log('\na forma da venda é a do pagamento, não "tem cliente = a prazo"');
+  confere('fiado continua a prazo; parcelado mostra as vezes', ven.linhas.some((v) => v.cliente === 'Ana' && v.forma === 'a prazo')
+    && ven.linhas.some((v) => v.cliente === 'Bruno' && v.forma === '3x'), JSON.stringify(ven.linhas.map((v) => [v.cliente, v.forma])));
+  await registraVenda(casa, { ...interpreta('vendi 200 pro Eva no pix'), aVista: true, meio: 'pix' }, HOJE);
+  const comPix = await relVendas(casa, HOJE, 'mes');
+  confere('Pix de cliente cadastrado: "Pix" e recebida (antes saía "a prazo")', comPix.linhas.some((v) => v.cliente === 'Eva' && v.forma === 'Pix' && v.situacao === 'recebida'),
+    JSON.stringify(comPix.linhas.find((v) => v.cliente === 'Eva')));
+  confere('PDV: cartão 3x é "crédito 3x"; dividido; vale-troca', formaDaVenda({ pagamentos: [{ forma: 'credito', parcelas: 3 }], parcelas: 3 }) === 'crédito 3x'
+    && formaDaVenda({ pagamentos: [{ forma: 'dinheiro' }, { forma: 'pix' }] }) === 'dividido' && formaDaVenda({ pagamentos: [{ forma: 'vale' }] }) === 'vale-troca');
+  confere('sem forma guardada: entrou no dia é à vista, senão a prazo', formaDaVenda({ aVista: true }) === 'à vista' && formaDaVenda({ aVista: false }) === 'a prazo'
+    && formaDaVenda({}) === 'à vista');
 
   const pag = await relPagar(casa, HOJE);
   confere('contas a pagar: aluguel com vencimento e as duas parcelas', pag.linhas.length === 3 && pag.total.aberto === 1800, JSON.stringify(pag.total));

@@ -46,12 +46,16 @@ export function leNotaXml(texto) {
     const eans = [txt(prod, 'cEAN'), txt(prod, 'cEANTrib')].map((x) => String(x ?? '').replace(/\D/g, '')).filter((x) => x && gtinValido(x));
     const quantidade = num(prod, 'qCom');
     const bruto = num(prod, 'vProd');
-    const custoTotal = cent(bruto - num(prod, 'vDesc') + num(prod, 'vFrete') + num(prod, 'vSeg') + num(prod, 'vOutro') + num(ipi, 'vIPI') + num(icms, 'vICMSST') + num(icms, 'vFCPST'));
+    const frete = num(prod, 'vFrete'), seguro = num(prod, 'vSeg'), outras = num(prod, 'vOutro');
+    const custoTotal = cent(bruto - num(prod, 'vDesc') + frete + seguro + outras + num(ipi, 'vIPI') + num(icms, 'vICMSST') + num(icms, 'vFCPST'));
+    // rastro: lote e validade que o fornecedor informa (remédio, alimento, bebida)
+    const rastro = todas(prod, 'rastro').map((r) => ({ lote: (txt(r.corpo, 'nLote') ?? '').slice(0, 40), quantidade: num(r.corpo, 'qLote'),
+      validade: /^\d{4}-\d{2}-\d{2}$/.test(txt(r.corpo, 'dVal') ?? '') ? txt(r.corpo, 'dVal') : null })).filter((r) => r.lote);
     return {
       n: nItem, codigo: txt(prod, 'cProd'), ean: eans[0] ?? null, nome: (txt(prod, 'xProd') ?? '').replace(/\s+/g, ' ').slice(0, 120),
       ncm: /^\d{8}$/.test(txt(prod, 'NCM') ?? '') ? txt(prod, 'NCM') : null, cfop: txt(prod, 'CFOP'), cest: txt(prod, 'CEST'),
       unidade: (txt(prod, 'uCom') ?? 'UN').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'UN',
-      quantidade, valorUnitario: num(prod, 'vUnCom'), bruto: cent(bruto), custoTotal,
+      quantidade, valorUnitario: num(prod, 'vUnCom'), bruto: cent(bruto), desconto: cent(num(prod, 'vDesc')), despesas: cent(frete + seguro + outras), custoTotal, rastro,
       custoUnitario: quantidade > 0 ? Math.round((custoTotal / quantidade) * 10000) / 10000 : 0,
     };
   }).filter((i) => i.quantidade > 0 && i.nome);
@@ -67,7 +71,7 @@ export function leNotaXml(texto) {
       uf: txt(tag(emit, 'enderEmit') ?? '', 'UF'), cidade: txt(tag(emit, 'enderEmit') ?? '', 'xMun'), telefone: txt(tag(emit, 'enderEmit') ?? '', 'fone') },
     destinatario: (txt(dest, 'CNPJ') ?? txt(dest, 'CPF') ?? '').replace(/\D/g, '') || null,
     itens,
-    totais: { produtos: num(tot, 'vProd'), frete: num(tot, 'vFrete'), desconto: num(tot, 'vDesc'), ipi: num(tot, 'vIPI'), st: num(tot, 'vST'), nota: num(tot, 'vNF') },
+    totais: { produtos: num(tot, 'vProd'), frete: num(tot, 'vFrete'), seguro: num(tot, 'vSeg'), outras: num(tot, 'vOutro'), desconto: num(tot, 'vDesc'), ipi: num(tot, 'vIPI'), st: num(tot, 'vST'), nota: num(tot, 'vNF') },
     duplicatas,
   };
 }

@@ -105,15 +105,44 @@ function blocoPendencias(f, publico) {
       ${!publico && p.link ? `<a class="bt2" href="${esc(p.link)}">Resolver</a>` : '<span></span>'}</li>`).join('')}</ul></section>`;
 }
 
+/**
+ * Fechamento do mês (fechamento.js): o checklist de antes de fechar, o botão
+ * de fechar (dono ou contador) e o de reabrir (só o dono). O checklist avisa,
+ * não impede.
+ */
+function blocoFechamento(fe, { publico, base, form }) {
+  if (!fe) return '';
+  const nome = nomeDoMes(fe.chave);
+  const itens = fe.checklist.itens.map((i) => `<li class="${i.n ? 'medio' : 'baixo'}"><span class="bola" aria-hidden="true"></span><div><div class="t">${esc(i.rotulo)}: ${i.n}${i.valor ? ` · ${reais(i.valor)}` : ''}</div>
+      <div class="x">${i.n ? 'Vale resolver antes de fechar.' : 'Nada pendente.'}</div></div>
+      ${!publico && i.n ? `<a class="bt2" href="${esc(i.link)}">Resolver</a>` : '<span></span>'}</li>`).join('');
+  const campoForm = publico ? '' : `<input type="hidden" name="form" value="${esc(form)}">`;
+  const acao = fe.fechado
+    ? (!publico && fe.podeReabrir
+      ? `<form method="post" action="/contador/reabrir" style="margin-top:12px">${campoForm}<input type="hidden" name="mes" value="${esc(fe.chave)}"><button class="bt2" type="submit">Reabrir ${esc(nome)}</button>
+         <div class="nota-f">A reabertura fica registrada na auditoria. Depois de corrigir, feche de novo.</div></form>`
+      : `<div class="nota-f">Só o dono reabre um mês fechado.</div>`)
+    : fe.podeFechar
+      ? `<form method="post" action="${esc(publico ? `${base}/fechar` : '/contador/fechar')}" style="margin-top:12px">${campoForm}<input type="hidden" name="mes" value="${esc(fe.chave)}"><button class="bt" type="submit">Fechar ${esc(nome)}</button>
+         <div class="nota-f">Fechado, nada com data neste mês se lança, muda, paga, desfaz ou apaga — no site, no WhatsApp e na API.</div></form>`
+      : `<div class="nota-f">O mês ainda não terminou: dá para fechar a partir do dia 1º do mês que vem.</div>`;
+  const outros = fe.meses.filter((m) => m.chave !== fe.chave).slice(0, 6);
+  return `<section class="cx" id="fechamento"><h2>Fechamento de ${esc(nome)} · ${fe.fechado ? '🔒 fechado' : 'aberto'}</h2>
+    <div class="dica">${fe.fechado ? 'Este mês está como foi entregue ao contador.' : 'Confira antes de fechar:'}</div>
+    ${fe.fechado ? '' : `<ul class="pend">${itens}</ul>`}
+    ${acao}
+    ${outros.length ? `<div class="nota-f">Outros meses fechados: ${outros.map((m) => `<a href="${esc(base)}?mes=${esc(m.chave)}#fechamento">${esc(nomeDoMes(m.chave))}</a>`).join(' · ')}</div>` : ''}</section>`;
+}
+
 function blocoResumo(f) {
   const r = f.receitas;
   const nats = Object.keys(r.porNatureza);
   const linhasNat = nats.map((k) => `<tr><td>${esc(NATUREZAS[k] ?? k)}${k === 'a_classificar' ? ' ⚠️' : ''}</td><td class="d">${reais(r.comNota[k] ?? 0)}</td><td class="d">${reais(r.semNota[k] ?? 0)}</td><td class="d">${reais(r.porNatureza[k])}</td></tr>`).join('');
   const cats = Object.entries(f.porCategoria).sort((a, b) => b[1] - a[1]);
   return `<section class="kpis">
-      <div class="kpi"><div class="rot">Receita bruta</div><div class="val">${reais(r.total)}</div><div class="sub">${r.vendas} ${r.vendas === 1 ? 'venda' : 'vendas'} no mês</div></div>
+      <div class="kpi"><div class="rot">Receita bruta</div><div class="val">${reais(r.total)}</div><div class="sub">${r.vendas} ${r.vendas === 1 ? 'venda' : 'vendas'} no mês${r.devolucoes ? ` · já sem ${reais(r.devolucoes)} de devoluções` : ''}</div></div>
       <div class="kpi"><div class="rot">Despesas</div><div class="val">${reais(f.totalDespesas)}</div><div class="sub">${f.despesas.length} lançamentos</div></div>
-      <div class="kpi"><div class="rot">Resultado</div><div class="val ${f.resultado < 0 ? 'barro' : 'verde'}">${reais(f.resultado)}</div><div class="sub">receita − despesas</div></div>
+      <div class="kpi"><div class="rot">Resultado</div><div class="val ${f.resultado < 0 ? 'barro' : 'verde'}">${reais(f.resultado)}</div><div class="sub">o mesmo do painel${f.prolaboreDoMes ? ` · ${reais(f.sobra)} depois do pró-labore` : ''}</div></div>
       <div class="kpi"><div class="rot">Em aberto no fim do mês</div><div class="val" style="font-size:20px">${reais(f.aberto.receber.valor)}</div><div class="sub">a receber · ${reais(f.aberto.pagar.valor)} a pagar</div></div>
     </section>
     <div class="cont-grade">
@@ -219,7 +248,7 @@ function blocoLinks(links, novoLink, contador) {
  * A tela. `publico` = a do contador (link): sem configuração, sem links,
  * downloads pelo caminho do link.
  */
-export function paginaContador({ dono = null, plano = null, f, ano, hoje, form = '', nonce = null, links = [], novoLink = null, aviso = null, publico = false, base = '/contador', empresa = null }) {
+export function paginaContador({ dono = null, plano = null, f, ano, hoje, form = '', nonce = null, links = [], novoLink = null, aviso = null, erro = null, publico = false, base = '/contador', empresa = null, fechamento = null }) {
   const regime = f.cfg.regime;
   const especificos = regime === 'mei' ? blocosMei(f, ano, publico, base) : regime === 'simples' ? blocosSimples(f, publico) : regime === 'autonomo' ? blocoCarneLeao(f) : '';
   if (links && !publico) links.form = form;
@@ -229,9 +258,14 @@ export function paginaContador({ dono = null, plano = null, f, ano, hoje, form =
   ${publico ? `<div class="alerta-f info">${ic('equipe', 20)}<div><b>Acesso do contador — somente leitura</b>Números organizados pela empresa no Zappy Core. Os valores de imposto são estimativas de referência; a apuração oficial é sua.</div></div>` : ''}
   ${cabecalho({ f, publico, base, empresa })}
   ${aviso ? `<div class="tudo-ok" role="status">${esc(aviso)}</div>` : ''}
+  ${erro ? `<div class="alerta-f urgente" role="alert">${esc(erro)}</div>` : ''}
   ${alertas(f, hoje, publico)}
   ${blocoPendencias(f, publico)}
+  ${blocoFechamento(fechamento, { publico, base, form })}
   ${blocoResumo(f)}
+  <section class="cx"><h2 style="margin-top:0">Plano de contas</h2>
+    <div class="dica">Cada categoria já cai numa conta contábil, e o pacote sai com a conta débito e a crédito de cada lançamento (arquivo 06), pronto para importar. ${publico ? 'Você pode trocar as contas pelas do seu plano.' : 'O contador pode trocar as contas pelas do plano dele, pelo link.'}
+    <a href="${esc(base)}/mapa?mes=${esc(f.mes.chave)}">Ver e ajustar o plano de contas</a></div></section>
   ${especificos}
   ${publico ? '' : blocoConfig(f, form)}
   ${publico ? '' : blocoLinks(links, novoLink, f.cfg)}

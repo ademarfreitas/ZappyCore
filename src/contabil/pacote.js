@@ -8,6 +8,8 @@
  *   03-despesas                 cada saída: categoria, fornecedor, CNPJ/CPF
  *   04-livro-caixa              o extrato do mês com saldo (regime de caixa)
  *   05-contas-em-aberto         a receber e a pagar no fim do mês
+ *   06-lancamentos-contabeis    partidas dobradas: conta débito, conta crédito (mapa.js)
+ *   07-plano-de-contas          o plano usado (referencial ou o do contador)
  *   notas/                      XMLs das notas emitidas (quando há o módulo fiscal)
  *   relatorio-mensal-MEI.html   (MEI) o relatório obrigatório, pronto para imprimir
  *
@@ -23,6 +25,7 @@ import { documentoBonito } from '../empresa.js';
 import { fechamentoDoMes, NATUREZAS } from './apuracao.js';
 import { REGIMES, FONTES } from './regras.js';
 import { relatorioMensalMei } from '../html-contador.js';
+import { mapaDaCasa, lancamentosContabeis, PLANO_REFERENCIAL, rotuloDaChave } from './mapa.js';
 
 const tipoDoc = { pj: 'Empresa (CNPJ)', pf: 'Pessoa física (CPF)', sem: 'Sem documento' };
 
@@ -41,13 +44,15 @@ async function tabelas(casaId, chave, hoje) {
     titulo: `Resumo de ${chave}`,
     colunas: [col('Item'), col('Valor', 'r')],
     linhas: [
-      ['Receita bruta do mês (vendas, pela data da venda)', f.receitas.total],
+      ['Vendas do mês (pela data da venda)', f.receitas.bruta ?? f.receitas.total],
+      ['(−) Devoluções de venda (pela data da devolução)', f.receitas.devolucoes ?? 0],
+      ['Receita bruta do mês (vendas − devoluções)', f.receitas.total],
       ...Object.entries(f.receitas.porNatureza).map(([k, v]) => [`   ${NATUREZAS[k] ?? k}`, v]),
       ['   com nota fiscal emitida', f.receitas.comNotaTotal],
       ['   vendas para empresas (CNPJ)', f.receitas.porCliente.pj],
       ['Despesas do mês (pela data do gasto)', f.totalDespesas],
       ...Object.entries(f.porCategoria).map(([k, v]) => [`   ${k}`, v]),
-      ['Resultado (receita − despesas)', f.resultado],
+      ['Resultado (o mesmo do painel; pró-labore à parte)', f.resultado],
       ['Dinheiro que entrou no mês (caixa)', f.caixa.entrou],
       ['Dinheiro que saiu no mês (caixa)', f.caixa.saiu],
       ['Pró-labore pago no mês', f.caixa.prolabore],
@@ -81,7 +86,22 @@ async function tabelas(casaId, chave, hoje) {
     colunas: [col('Tipo'), col('Vencimento', 'd'), col('Cliente/Fornecedor'), col('CPF/CNPJ'), col('Em aberto', 'r', true)],
     linhas: abertas.map((a) => [a.tipo === 'entrada' ? 'A receber' : 'A pagar', a.vencimento, a.quem ?? '', documentoBonito(a.documento) ?? '', Math.round(a.aberto * 100) / 100]),
   };
-  return { f, tabelas: [['01-resumo', resumo], ['02-receitas', receitas], ['03-despesas', despesas], ['04-livro-caixa', livro], ['05-contas-em-aberto', abertasT]] };
+  // o mapa de contas (mapa.js): cada lançamento com a conta débito e a crédito,
+  // no plano do contador (o que ele trocou) ou no referencial
+  const mapa = await mapaDaCasa(casaId);
+  const partidas = await lancamentosContabeis(casaId, f.mes.de, f.mes.ate, mapa);
+  const lancamentos = {
+    titulo: `Lançamentos contábeis de ${chave}`,
+    colunas: [col('Data', 'd'), col('Conta débito'), col('Nome da conta débito'), col('Conta crédito'), col('Nome da conta crédito'), col('Valor', 'r', true), col('Histórico'), col('CPF/CNPJ')],
+    linhas: partidas.map((l) => [l.data, l.debito, l.nomeDebito, l.credito, l.nomeCredito, l.valor, l.historico, documentoBonito(l.documento) ?? '']),
+  };
+  const plano = {
+    titulo: 'Plano de contas usado',
+    colunas: [col('Conta'), col('Nome'), col('Grupo'), col('Categoria do Zappy'), col('Origem')],
+    linhas: PLANO_REFERENCIAL.map((p) => [mapa[p.chave].conta, mapa[p.chave].nome, p.grupo, rotuloDaChave(p.chave), mapa[p.chave].mudou ? 'trocada pelo contador' : 'referencial']),
+  };
+  return { f, tabelas: [['01-resumo', resumo], ['02-receitas', receitas], ['03-despesas', despesas], ['04-livro-caixa', livro], ['05-contas-em-aberto', abertasT],
+    ['06-lancamentos-contabeis', lancamentos], ['07-plano-de-contas', plano]] };
 }
 
 function leiaMe(f, empresa, notas) {
@@ -97,6 +117,8 @@ function leiaMe(f, empresa, notas) {
     '  03-despesas          cada saída: categoria, fornecedor e CNPJ/CPF',
     '  04-livro-caixa       extrato do mês com saldo (regime de caixa)',
     '  05-contas-em-aberto  a receber e a pagar no fim do mês',
+    '  06-lancamentos-contabeis  cada lançamento com conta débito e conta crédito, pronto para importar',
+    '  07-plano-de-contas   o plano usado nos lançamentos (o referencial, ou o que você trocou no link)',
     notas ? `  notas/               XMLs de ${notas} nota(s) fiscal(is) do mês (produção)` : '  (sem notas fiscais emitidas pelo sistema neste mês)',
     f.cfg.regime === 'mei' ? '  relatorio-mensal-MEI.html  Relatório Mensal das Receitas Brutas (Res. CGSN 140/2018) — imprimir e guardar' : '',
     '',

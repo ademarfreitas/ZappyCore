@@ -28,7 +28,7 @@ import { esc, moldura, topo, ic } from './html.js';
 import { logotipo } from './marca.js';
 import { FORMAS } from './pdv/caixa.js';
 import { BANDEIRAS } from './pdv/venda.js';
-import { REEMBOLSOS } from './pdv/devolucao.js';
+import { REEMBOLSOS, ESCOLHAS } from './pdv/devolucao.js';
 import { documentoBonito } from './empresa.js';
 import { PORTA_AGENTE } from './pdv/cupom.js';
 import { aplicaPromocoes } from './pdv/promocoes.js';
@@ -69,7 +69,7 @@ const ESTILO_CAIXA = `
 .qtd{width:90px;font:inherit;font-size:15px;padding:6px 8px;border:1px solid var(--borda);border-radius:8px}
 `;
 
-export function paginaAbrirCaixa({ dono, plano, form, nonce, recentes = [], erro = null, podeVerTurnos = false }) {
+export function paginaAbrirCaixa({ dono, plano, form, nonce, recentes = [], erro = null, podeVerTurnos = false, depositos = [] }) {
   const corpo = `${topo(dono, 'pdv', '', plano)}<style>${ESTILO_CAIXA}</style>
 <main class="env">
   <div class="secao" style="margin-top:0"><div><h1>PDV — frente de caixa</h1><div class="dica">Venda no balcão com leitor de código de barras, troco, Pix, cartão, caderneta, vale-troca e devolução.</div></div>
@@ -79,6 +79,7 @@ export function paginaAbrirCaixa({ dono, plano, form, nonce, recentes = [], erro
     <form method="post" action="/pdv/abrir"><input type="hidden" name="form" value="${esc(form)}">
       <label>Operador<input name="operador" value="${esc(dono.nome ?? '')}" maxlength="80" style="font-size:16px;font-weight:500"></label>
       <label>Fundo de troco (R$)<input name="fundo" inputmode="decimal" placeholder="0,00" autofocus autocomplete="off"></label>
+      ${depositos.length ? `<label>Vende do depósito<select name="deposito">${depositos.map((d) => `<option value="${esc(d.id ?? '')}">${esc(d.nome)}</option>`).join('')}</select></label>` : ''}
       <button class="bt" type="submit">Abrir o caixa</button>
     </form></section>
   ${podeVerTurnos && recentes.length ? `<section class="cx"><h2>Últimos caixas</h2><div style="overflow-x:auto"><table class="rel" style="margin-top:10px">
@@ -113,6 +114,12 @@ function linhasZ(r, contado = null) {
     <span class="sep"></span>
     <span><b>Dinheiro esperado na gaveta</b></span><span>${reais(r.esperado.dinheiro)}</span>
     ${contado ? `<span><b>Dinheiro contado</b></span><span>${reais(contado.dinheiro)}</span>` : ''}
+    ${r.vales ? `<span class="sep"></span>
+    <span>Vale-troca emitido · usado no turno</span><span>${reais(r.vales.troca.emitido)} · ${reais(r.vales.troca.usado)}</span>
+    <span>Cashback dado · usado no turno</span><span>${reais(r.vales.cashback.emitido)} · ${reais(r.vales.cashback.usado)}</span>
+    <span><b>A loja deve em vale-troca</b></span><span>${reais(r.vales.emAberto.troca)}</span>
+    <span><b>A loja deve em cashback</b></span><span>${reais(r.vales.emAberto.cashback)}</span>
+    <span class="cinza" style="grid-column:1/-1;font-size:12px">Saldo em aberto${s.fechado_em ? ' no fechamento' : ' agora'}, de todos os turnos e dentro da validade: é mercadoria que o cliente ainda vai levar sem pagar.</span>` : ''}
   </div>`;
 }
 
@@ -178,6 +185,7 @@ body:has(.pdv){padding:0!important;background:#EEF1F5;overflow:hidden}
 .leitor.bip i{background:#F5C450;box-shadow:0 0 0 4px rgba(245,196,80,.35)}
 .fila{display:none;background:#F5C450!important;color:#3B2A00!important;border-color:#F5C450!important}
 .fila.tem{display:inline-flex}
+.recusada{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--borda)}.recusada>span{flex:1 1 180px}
 .pdv-corpo{display:grid;grid-template-columns:minmax(0,1fr) 430px;min-height:0}
 .lado-prod{display:flex;flex-direction:column;min-height:0;padding:14px;gap:12px}
 .busca{display:flex;gap:8px}
@@ -590,7 +598,9 @@ function conclui(pin){var bt=$('#p-add');if(bt.disabled)return;bt.disabled=true;
     if(r.precisaAprovacao){return pedePin(r.motivo,r.errado,function(p){conclui(p);});}
     conclui.envio=null;if(r.erro){E.pagos=[];guarda();pinta2();escolhe(forma,true);msg(r.erro,true);return;}fim(r,troco,tel);})
   .catch(function(e){libera();if(e&&e.recusada){conclui.envio=null;E.pagos=[];guarda();pinta2();msg(e.message,true);return;}
-    conclui.envio=null;var f=fila();delete corpo.aprovacao;f.push(corpo);salvaFila(f);fim({numero:null,offline:true,total:total(),corpo:corpo,troco:troco},troco,tel);});}
+    conclui.envio=null;var f=fila();delete corpo.aprovacao;
+    // sem internet: leva o caixa e a hora em que a venda aconteceu (o servidor grava nesse caixa, mesmo que já fechado)
+    corpo.offline=true;corpo.sessao=D.sessao;corpo.feitaEm=new Date().toISOString();f.push(corpo);salvaFila(f);fim({numero:null,offline:true,total:total(),corpo:corpo,troco:troco},troco,tel);});}
 // resposta que não é JSON: 5xx ou queda = sem internet (vai para a fila); 4xx = recusada (não adianta repetir)
 function envia(corpo){return fetch('/pdv/venda',{method:'POST',headers:{'content-type':'application/json','x-form':D.form},body:JSON.stringify(corpo)}).then(function(r){
   if(r.status>=500)throw new Error('servidor');return r.json().catch(function(){if(r.status>=400){var e=new Error(r.status===403?'Sessão expirada. Recarregue a página.':'O servidor recusou a venda.');e.recusada=true;throw e;}throw new Error('resposta');});});}
@@ -685,11 +695,31 @@ sondaAgente();setInterval(sondaAgente,60000);
 $('#ok-nova').addEventListener('click',function(){fecha('#m-ok');busca.focus();});
 var fila=function(){try{return JSON.parse(localStorage.getItem(FILA)||'[]');}catch(e){return [];}};
 var salvaFila=function(f){try{localStorage.setItem(FILA,JSON.stringify(f));}catch(e){}var b=$('#fila');b.textContent=f.length+(f.length===1?' venda':' vendas')+' sem internet';b.classList.toggle('tem',f.length>0);};
+// A venda da fila que o servidor recusa (desconto sem PIN, caderneta acima do
+// limite, sessão expirada) NUNCA é descartada: o cliente já pagou e levou. Ela
+// passa para "para o gerente resolver" — reenviar (com o PIN, se for o caso)
+// ou apagar com confirmação. Antes ela sumia com um aviso de 3 segundos.
+var RECUSADAS='pdv-recusadas-'+D.casa;
+var recusadas=function(){try{return JSON.parse(localStorage.getItem(RECUSADAS)||'[]');}catch(e){return [];}};
+var salvaRecusadas=function(l){try{localStorage.setItem(RECUSADAS,JSON.stringify(l));}catch(e){}var b=$('#recusadas');b.textContent=l.length+(l.length===1?' venda':' vendas')+' para o gerente';b.classList.toggle('tem',l.length>0);};
+var guardaRecusada=function(x,motivo,pin){var l=recusadas().filter(function(y){return y.corpo.envio!==x.envio;});l.push({corpo:x,motivo:motivo,pin:!!pin,quando:Date.now()});salvaRecusadas(l);};
 function sobeFila(){var f=fila();if(!f.length||sobeFila.ocupado)return;sobeFila.ocupado=true;var x=f[0];
   var tira=function(){var g=fila().filter(function(y){return y.envio!==x.envio;});salvaFila(g);sobeFila.ocupado=false;return g;};
-  envia(x).then(function(r){var g=tira();if(r.erro||r.precisaAprovacao)msg('Uma venda guardada não subiu: '+(r.erro||r.motivo+' (refaça com o gerente)'),true);if(g.length)sobeFila();})
-  .catch(function(e){if(e&&e.recusada){tira();msg('Uma venda guardada foi recusada: '+e.message,true);return;}sobeFila.ocupado=false;});}
-salvaFila(fila());setInterval(sobeFila,15000);window.addEventListener('online',sobeFila);sobeFila();
+  envia(x).then(function(r){if(r.erro||r.precisaAprovacao){guardaRecusada(x,r.erro||r.motivo,r.precisaAprovacao);msg('Uma venda guardada precisa do gerente: '+(r.erro||r.motivo),true);}var g=tira();if(g.length)sobeFila();})
+  .catch(function(e){if(e&&e.recusada){guardaRecusada(x,e.message,false);tira();msg('Uma venda guardada precisa do gerente: '+e.message,true);return;}sobeFila.ocupado=false;});}
+salvaFila(fila());salvaRecusadas(recusadas());setInterval(sobeFila,15000);window.addEventListener('online',sobeFila);sobeFila();
+function abreRecusadas(){var l=recusadas(),box=$('#l-recusadas');box.textContent='';if(!l.length){fecha('#m-recusadas');return;}
+  l.forEach(function(x){var tot=r2((x.corpo.pagamentos||[]).reduce(function(s,p){return s+(Number(p.valor)||0);},0));
+    var tira=function(){salvaRecusadas(recusadas().filter(function(y){return y.corpo.envio!==x.corpo.envio;}));abreRecusadas();};
+    var manda=function(pin){var c=Object.assign({},x.corpo);if(pin)c.aprovacao={pin:pin};envia(c).then(function(r){
+      if(r.precisaAprovacao)return pedePin(r.motivo,r.errado,manda);if(r.erro){x.motivo=r.erro;guardaRecusada(x.corpo,r.erro,false);abreRecusadas();return msg(r.erro,true);}
+      tira();msg('Venda nº '+r.numero+' registrada.');}).catch(function(e){msg(e&&e.message?e.message:'Sem internet. Tente de novo depois.',true);});};
+    box.appendChild(el('div',{class:'recusada'},[el('span',{},[brl(tot)+' · '+(x.corpo.itens||[]).length+' itens'+(x.corpo.cliente?' · '+x.corpo.cliente.nome:''),el('br'),
+      el('small',{text:new Date(x.quando).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+' · '+(x.motivo||'recusada')})]),
+      el('button',{type:'button',class:'bp ok',onclick:function(){if(x.pin)pedePin(x.motivo,false,manda);else manda(null);},text:x.pin?'Aprovar com PIN':'Enviar de novo'}),
+      el('button',{type:'button',class:'bp',onclick:function(){if(confirm('Apagar esta venda do aparelho? Ela não vai para o caixa nem baixa o estoque. Só faça isso se o cliente não levou a mercadoria.'))tira();},text:'Apagar'})]));});
+  abre('#m-recusadas');}
+$('#recusadas').addEventListener('click',abreRecusadas);
 
 // ---------------- câmera (código de barras pelo celular)
 var cam=$('#cam');if(!('BarcodeDetector' in window))cam.style.display='none';
@@ -724,11 +754,13 @@ grade(filtra(''));desenha();busca.focus();
 })();
 `;
 
+const NOME_MAQ = { simulada: 'maquininha simulada', mercadopago: 'Mercado Pago Point', stone: 'maquininha Stone', cielo: 'Cielo LIO' };
+
 export function paginaPdv({ dono, sessao, produtos, clientes, vendedores = [], operadorId = null, promocoes = [], form, nonce, pix, nfce, nfceAuto = false, cfg, maq = null, supervisor = false, podeCadastrar = false, podeConfigurar = false, podeRelatorio = false, podeEtiquetas = false }) {
   const m = maq ?? { provedor: 'nenhum', integrada: false, pixIntegrado: false };
   const dados = { sessao: sessao.id, casa: dono.casaId, form, pix, nfce, nfceAuto, formas: FORMAS, bandeiras: BANDEIRAS, supervisor, podeCadastrar,
     impressao: cfg.impressao, agente: PORTA_AGENTE, empresa: dono.negocio ?? '',
-    maq: { provedor: m.provedor, cartao: !!m.integrada, pix: !!m.pixIntegrado, nome: { simulada: 'maquininha simulada', mercadopago: 'Mercado Pago Point' }[m.provedor] ?? null },
+    maq: { provedor: m.provedor, cartao: !!m.integrada, pix: !!m.pixIntegrado, nome: NOME_MAQ[m.provedor] ?? null },
     cfg: { taxas: cfg.taxas, descontoMax: cfg.descontoMax, exigeDesconto: !!cfg.exigeGerente.desconto, balanca: { prefixo: cfg.balanca.prefixo, digitos: cfg.balanca.digitosCodigo, tipo: cfg.balanca.tipo } },
     produtos: produtos.map((p) => ({ id: p.id, nome: p.nome, tipo: p.tipo, preco: p.preco, estoque: p.estoque, cb: p.cb, sku: p.sku, cat: p.categoria ?? null })),
     promos: promocoes,
@@ -754,6 +786,7 @@ export function paginaPdv({ dono, sessao, produtos, clientes, vendedores = [], o
     <span class="leitor" id="leitor" title="Passe o código de barras a qualquer momento — até com o pagamento aberto"><i></i>leitor pronto</span>
     <div class="acs">
       <button class="fila" id="fila" type="button"></button>
+      <button class="fila" id="recusadas" type="button" title="Vendas feitas sem internet que o servidor não aceitou"></button>
       <a href="/pdv/impressora" class="esconde-cel" id="imp-status" title="Impressora e gaveta">🖨 navegador</a>
       <button type="button" class="esconde-cel" id="abre-gaveta" title="Abrir a gaveta sem venda (fica registrado)">Abrir gaveta</button>
       <a href="/pdv/vendas" class="esconde-cel">Vendas do caixa</a>
@@ -804,7 +837,7 @@ export function paginaPdv({ dono, sessao, produtos, clientes, vendedores = [], o
     ${m.pixIntegrado ? '<button class="bp" type="button" id="p-pix-manual" style="margin-top:8px">Recebi pelo app do banco (concluir sem esperar a confirmação)</button>' : ''}</div>
   <div class="tef" id="p-tef" aria-live="polite"><div class="tef-ic" id="tef-ic">💳</div><div class="tef-q"><b id="tef-tit"></b><div id="tef-sub"></div></div><button class="bp" type="button" id="tef-cancela">Cancelar <span class="atalho">Esc</span></button></div>
   <div id="p-cartao">
-    ${m.integrada ? `<div class="info-m" style="margin-top:10px">💳 Integrada à <b>${esc({ simulada: 'maquininha simulada', mercadopago: 'Mercado Pago Point' }[m.provedor] ?? 'maquininha')}</b>: o valor vai para a maquininha e a aprovação volta sozinha, com bandeira e autorização.
+    ${m.integrada ? `<div class="info-m" style="margin-top:10px">💳 Integrada à <b>${esc(NOME_MAQ[m.provedor] ?? 'maquininha')}</b>: o valor vai para a maquininha e a aprovação volta sozinha, com bandeira e autorização.
       <label style="display:inline-flex;gap:5px;align-items:center;margin-left:6px"><input type="checkbox" id="p-manual"> cobrar em outra maquininha (digitar à mão)</label></div>` : ''}
     <div id="p-manual-box"><div class="dupla">
       <label class="campo-m">Bandeira<select id="p-band"><option value="">—</option>${Object.entries(BANDEIRAS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
@@ -843,6 +876,11 @@ export function paginaPdv({ dono, sessao, produtos, clientes, vendedores = [], o
 <div class="modal" id="m-espera" role="dialog" aria-modal="true" aria-label="Vendas em espera"><div class="caixa-m">
   <h3>Vendas em espera</h3><div class="dica">Toque para retomar. O carrinho atual (se houver) vai para a espera.</div>
   <div class="lista-cli" id="l-espera"></div><div class="acoes-m"><button class="bp" type="button" data-fecha>Fechar</button></div>
+</div></div>
+
+<div class="modal" id="m-recusadas" role="dialog" aria-modal="true" aria-label="Vendas para o gerente resolver"><div class="caixa-m">
+  <h3>Vendas para o gerente resolver</h3><div class="dica">Feitas sem internet e não aceitas pelo servidor. O cliente já pagou: aprove ou envie de novo. Ficam guardadas neste aparelho até alguém resolver.</div>
+  <div class="lista-cli" id="l-recusadas"></div><div class="acoes-m"><button class="bp" type="button" data-fecha>Fechar</button></div>
 </div></div>
 
 <div class="modal" id="m-vend" role="dialog" aria-modal="true" aria-label="Vendedor"><div class="caixa-m">
@@ -945,8 +983,8 @@ export function paginaDevolucao({ dono, plano, form, nonce, sessao, venda = null
         <td class="d">${i.pode > 0 ? `<input class="qtd" name="q_${esc(i.id)}" inputmode="decimal" placeholder="0" aria-label="Quantidade de ${esc(i.descricao)}" max="${i.pode}">` : 'tudo devolvido'}</td></tr>`).join('')}</tbody></table></div>
       <div class="cx-abrir" style="max-width:none">
         <label>Como devolver o valor</label>
-        <div class="opcoes">${Object.entries(REEMBOLSOS).filter(([k]) => k !== 'caderneta' || (v.cliente_id && v.deve > 0)).map(([k, rot], i) => `<label><input type="radio" name="reembolso" value="${k}"${i === 0 ? ' checked' : ''}> ${esc(rot)}${k === 'caderneta' ? ` (deve ${reais(v.deve)})` : ''}</label>`).join('')}</div>
-        <div class="dica" style="margin-top:6px">Vale-troca: a loja não perde o dinheiro e o cliente leva outra coisa. Dinheiro sai da gaveta; Pix sai do banco; estorno sai da maquininha.</div>
+        <div class="opcoes">${Object.entries(ESCOLHAS).map(([k, rot], i) => `<label><input type="radio" name="reembolso" value="${k}"${i === 0 ? ' checked' : ''}> ${esc(rot)}</label>`).join('')}</div>
+        <div class="dica" style="margin-top:6px">O valor volta na forma em que foi pago (venda dividida: na proporção de cada forma). Cartão: estorno nas parcelas que ainda não caíram${v.formas.some((f) => f.forma === 'debito' || f.forma === 'credito') ? ' (ou vale-troca, se escolher)' : ''}. Caderneta: abate a dívida${v.cliente_id && v.deve > 0 ? ` (deve ${reais(v.deve)})` : ''}, sem dinheiro. Vale e cashback: voltam como vale e cashback. A escolha vale para o que foi pago em dinheiro e Pix: dinheiro sai da gaveta, Pix sai do banco, vale-troca não tira dinheiro da loja.</div>
         <label>Motivo<input name="motivo" maxlength="200" style="font-size:15px;font-weight:400" placeholder="Ex.: tamanho errado, defeito"></label>
         ${pin ? `<label>PIN do gerente${motivoPin ? ` — ${esc(motivoPin)}` : ''}<input name="pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off"${pedePin ? ' autofocus' : ''}></label>` : ''}
         <button class="bt" type="submit" style="max-width:360px">Registrar devolução</button>
@@ -966,7 +1004,8 @@ export function paginaDevolucao({ dono, plano, form, nonce, sessao, venda = null
 
 /** Comprovante de devolução (80 mm) — com o vale-troca em destaque quando houver. */
 export function paginaComprovanteDevolucao({ d, empresa, nonce, feita = false }) {
-  const texto = [`*${empresa?.negocio_nome ?? ''}*`, `Devolução nº ${d.numero} (venda nº ${d.venda_numero ?? '—'})`, `${REEMBOLSOS[d.reembolso]}: ${reais(d.valor)}`,
+  const texto = [`*${empresa?.negocio_nome ?? ''}*`, `Devolução nº ${d.numero} (venda nº ${d.venda_numero ?? '—'})`,
+    ...(d.formas?.length ? d.formas : [{ forma: d.reembolso, valor: d.valor }]).map((f) => `${REEMBOLSOS[f.forma] ?? f.forma}: ${reais(f.valor)}`),
     d.vale ? `\n🎟️ *Vale-troca ${d.vale}* — ${reais(d.vale_saldo)}${d.vale_validade ? ` até ${dataBr(d.vale_validade)}` : ''}\nApresente este código na próxima compra.` : null].filter(Boolean).join('\n');
   const fone = String(d.cliente_tel ?? '').replace(/\D/g, '');
   const zap = fone ? `https://wa.me/${fone.length <= 11 ? `55${fone}` : fone}?text=${encodeURIComponent(texto)}` : `https://wa.me/?text=${encodeURIComponent(texto)}`;
@@ -980,7 +1019,8 @@ h1{font-size:14px;text-align:center;margin:0}p{margin:2px 0;text-align:center}ta
 <div class="cupom"><h1>${esc(empresa?.negocio_nome ?? '')}</h1>${empresa?.cnpj ? `<p>${esc(documentoBonito(empresa.cnpj))}</p>` : ''}
 <hr><p>DEVOLUÇÃO nº ${d.numero} · ${hora(d.criado_em)}</p><p>Venda nº ${d.venda_numero ?? '—'}${d.cliente ? ` · ${esc(d.cliente)}` : ''}</p>
 <table>${d.itens.map((i) => `<tr><td>${String(i.quantidade).replace('.', ',')}× ${esc(i.descricao)}</td><td class="v">${reais(i.valor)}</td></tr>`).join('')}
-<tr class="tot"><td>${esc(REEMBOLSOS[d.reembolso] ?? d.reembolso)}</td><td class="v">${reais(d.valor)}</td></tr></table>
+<tr class="tot"><td>Devolvido</td><td class="v">${reais(d.valor)}</td></tr>
+${(d.formas?.length ? d.formas : [{ forma: d.reembolso, valor: d.valor }]).map((f) => `<tr><td>${esc(REEMBOLSOS[f.forma] ?? f.forma)}</td><td class="v">${reais(f.valor)}</td></tr>`).join('')}</table>
 ${d.motivo ? `<p style="text-align:left;margin-top:6px">Motivo: ${esc(d.motivo)}</p>` : ''}${d.aprovado_por ? `<p style="text-align:left">Aprovado: ${esc(d.aprovado_por)}</p>` : ''}
 ${d.vale ? `<div class="vale">VALE-TROCA<b>${esc(d.vale)}</b>Saldo ${reais(d.vale_saldo)}${d.vale_validade ? `<br>Válido até ${dataBr(d.vale_validade)}` : ''}<br><small>Apresente na próxima compra.</small></div>` : ''}
 <hr><p>Não é documento fiscal.</p></div>
@@ -1060,10 +1100,12 @@ sonda();})();</script>`;
 
 export function paginaConfigPdv({ dono, plano, form, nonce, cfg, aviso = null, erro = null, maq = null, dispositivos = null, erroDispositivos = null }) {
   const mq = maq ?? { provedor: 'nenhum', temToken: false, deviceId: null };
-  const provedores = [['nenhum', 'Sem integração — o operador digita a bandeira e a autorização'], ['mercadopago', 'Mercado Pago Point (cartão) + Pix com confirmação'], ['simulada', 'Maquininha simulada (para treinar a equipe)']];
+  const provedores = [['nenhum', 'Sem integração — o operador digita a bandeira e a autorização'], ['mercadopago', 'Mercado Pago Point (cartão) + Pix com confirmação'],
+    ['stone', 'Stone (Smart POS) — cartão'], ['cielo', 'Cielo LIO — cartão'], ['simulada', 'Maquininha simulada (para treinar a equipe)']];
+  const guardado = (sim) => (sim ? ' <span style="color:#0B5C42">(guardado, cifrado — deixe em branco para manter)</span>' : '');
   const secaoMaquininha = `<section class="cx cx-abrir" style="max-width:none;grid-column:1/-1"><h2>Maquininha e Pix integrados</h2>
     <div class="dica">Integrada, o PDV manda o valor para a maquininha e a aprovação volta sozinha — com bandeira, autorização e parcelas, sem digitar. No Pix, o QR é do Mercado Pago e a venda conclui quando o pagamento cai.
-      Stone, PagBank, Cielo e Getnet integram por app no próprio terminal e ainda não estão disponíveis: com elas, use "Sem integração".</div>
+      PagBank e Getnet integram só por app no próprio terminal e ainda não estão disponíveis: com elas, use "Sem integração".</div>
     <form method="post" action="/pdv/config"><input type="hidden" name="form" value="${esc(form)}"><input type="hidden" name="acao" value="maquininha">
       <label>Provedor<select name="provedor">${provedores.map(([k, r]) => `<option value="${k}"${mq.provedor === k ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select></label>
       <div class="lin"><label>Access token do Mercado Pago ${mq.temToken ? '<span style="color:#0B5C42">(guardado, cifrado — deixe em branco para manter)</span>' : ''}<input name="token" type="password" autocomplete="off" placeholder="APP_USR-…" style="font-size:14px"></label>
@@ -1072,6 +1114,17 @@ export function paginaConfigPdv({ dono, plano, form, nonce, cfg, aviso = null, e
         : `<input name="device" value="${esc(mq.deviceId ?? '')}" placeholder="salve o token e as maquininhas da conta aparecem aqui" style="font-size:14px">`}</label>
       ${erroDispositivos ? `<div class="aviso">${esc(erroDispositivos)}</div>` : ''}
       <div class="dica">Onde achar o token: Mercado Pago → Seu negócio → Configurações → Credenciais de produção. Ao salvar com a maquininha escolhida, ela é posta no <b>modo PDV</b> (passa a receber as cobranças do Zappy).</div>
+      <h3 style="margin:14px 0 4px">Stone</h3>
+      <div class="lin"><label>Secret Key (Pagar.me)${guardado(mq.provedor === 'stone' && mq.temToken)}<input name="stone_chave" type="password" autocomplete="off" placeholder="sk_…" style="font-size:14px"></label>
+        <label>Código de parceiro (ServiceRefererName)<input name="stone_parceiro" value="${esc(mq.parceiro ?? '')}" autocomplete="off" style="font-size:14px"></label></div>
+      <label>Número de série da maquininha<input name="stone_serial" value="${esc(mq.provedor === 'stone' ? mq.deviceId ?? '' : '')}" placeholder="6C582505" style="font-size:14px"></label>
+      <div class="dica">A chave fica no Partner Hub da Stone (Integração → Setup → Connect Stone) ou no Dash da Pagar.me (Desenvolvimento → Chaves). Para a aprovação chegar na hora, cadastre o webhook <b>charge.paid</b> apontando para <code>/pdv/maquininha/aviso/stone</code> no endereço do seu Zappy; sem ele, o PDV confere o pedido a cada 10 segundos. Estorno na Stone é só na maquininha ou no Portal Stone.</div>
+      <h3 style="margin:14px 0 4px">Cielo LIO</h3>
+      <div class="lin"><label>Client-Id${guardado(mq.provedor === 'cielo' && mq.temToken)}<input name="cielo_client" type="password" autocomplete="off" style="font-size:14px"></label>
+        <label>Access-Token<input name="cielo_token" type="password" autocomplete="off" style="font-size:14px"></label></div>
+      <div class="lin"><label>Merchant-Id<input name="cielo_merchant" value="${esc(mq.merchantId ?? '')}" autocomplete="off" style="font-size:14px"></label>
+        <label>Ambiente<select name="cielo_ambiente"><option value="producao">Produção</option><option value="sandbox"${mq.ambiente === 'sandbox' ? ' selected' : ''}>Sandbox (teste)</option></select></label></div>
+      <div class="dica">As credenciais vêm do cadastro de desenvolvedor da Cielo (integração remota da LIO). O pedido aparece na LIO da loja: o operador abre o pedido, escolhe débito ou crédito e o cliente passa o cartão. Estorno na Cielo é só na própria LIO.</div>
       <button class="bt" type="submit">Salvar a maquininha</button></form></section>`;
   const t = (k, rot) => `<div class="lin"><label>${rot} — taxa (%)<input name="${k}_pct" inputmode="decimal" value="${String(cfg.taxas[k].pct).replace('.', ',')}" style="font-size:16px"></label>
     <label>cai na conta em (dias)<input name="${k}_dias" inputmode="numeric" value="${cfg.taxas[k].dias}" style="font-size:16px"></label></div>`;
@@ -1116,9 +1169,11 @@ export function paginaRelatorioPdv({ dono, plano, nonce, r }) {
     ${kpi('Margem (venda − custo)', reais(r.vendas.margem))}
     ${kpi('Descontos', reais(r.vendas.descontos), r.vendas.aprovados ? `${r.vendas.aprovados} com o gerente` : '')}
     ${kpi('Taxas da maquininha', reais(r.taxas), 'estimadas pelas taxas configuradas')}
-    ${kpi('A receber da maquininha', reais(r.maquininha.aReceber), r.maquininha.proximo ? `próximo depósito ${dataBr(r.maquininha.proximo)}` : 'nada pendente')}
-    ${kpi('Vales-troca em aberto', reais(r.vales.saldo), `${r.vales.n} vale(s)`)}
-    ${kpi('Diferenças de caixa', reais(r.caixas.saldoDiferencas), `${r.caixas.comDiferenca.length} de ${r.caixas.fechados} caixas`)}
+    ${kpi('A receber da maquininha', reais(r.maquininha.aReceber), r.maquininha.proximo ? `hoje, de todas as vendas no cartão (não só deste período) · próximo depósito ${dataBr(r.maquininha.proximo)}` : 'nada pendente')}
+    ${kpi('A loja deve em vales', reais(r.vales.saldo), `hoje, de todos os períodos: vale-troca ${reais(r.vales.troca ?? 0)} · cashback ${reais(r.vales.cashback ?? 0)}`)}
+    ${kpi('Vale-troca no período', `${reais(r.vales.troca_emitido ?? 0)} emitido`, `${reais(r.vales.troca_usado ?? 0)} usado em compras`)}
+    ${kpi('Cashback no período', `${reais(r.vales.cashback_emitido ?? 0)} dado`, `${reais(r.vales.cashback_usado ?? 0)} usado em compras`)}
+    ${kpi('Diferenças de caixa', reais(r.caixas.saldoDiferencas), `${r.caixas.comDiferenca.length} de ${r.caixas.fechados} caixas fechados no período${r.caixas.saldoDiferencas < 0 ? ' · a falta já saiu do financeiro' : ''}`)}
   </div>
   <div class="duas" style="margin-top:16px">
     <section class="cx"><h2>Por forma de pagamento</h2><table class="rel" style="margin-top:8px"><thead><tr><th>Forma</th><th class="d">Vezes</th><th class="d">Valor</th><th class="d">Taxa</th></tr></thead>

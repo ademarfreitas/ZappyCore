@@ -8,6 +8,8 @@
  */
 import { consulta, semAcentoSql } from './banco.js';
 import { periodo as periodoDe, competencia, resultadoPorMes } from './consultas.js';
+import { resultadoDoPeriodo } from './resultado.js';
+import { ajustesDoPeriodo } from './cmv.js';
 import { riscoDoCliente } from './analise.js';
 import { decifra } from './cifra.js';
 
@@ -33,7 +35,8 @@ export const CATEGORIA = {
   mercadoria: 'Mercadoria', servico_terceiro: 'Serviço de terceiro', pessoal_neg: 'Pessoal',
   estrutura: 'Aluguel, luz e contas', impostos: 'Impostos e taxas', transporte_neg: 'Transporte e frete',
   marketing: 'Divulgação', prolabore: 'Pró-labore', outros_neg: 'Outros',
-  taxas_cartao: 'Taxas de cartão', devolucao: 'Devolução de venda', quebra_caixa: 'Diferença de caixa',
+  taxas_cartao: 'Taxas de cartão', devolucao: 'Devolução de venda', quebra_caixa: 'Diferença de caixa', sobra_caixa: 'Sobra de caixa',
+  reembolso: 'Reembolso de devolução',
 };
 
 // --------------------------------------------------------------- clientes
@@ -115,6 +118,26 @@ export async function relClientes(casaId, hoje, codigo = 'mes') {
 
 // ----------------------------------------------------------------- vendas
 
+const FORMA_VENDA = { dinheiro: 'dinheiro', pix: 'Pix', debito: 'débito', credito: 'crédito', caderneta: 'caderneta',
+  vale: 'vale-troca', prazo: 'a prazo', parcelado: 'parcelado', misto: 'dividido', vista: 'à vista' };
+
+/**
+ * Como a venda foi paga. Vale o que o caixa (PDV) ou a venda guardou; só sem
+ * isso, o jeito que o dinheiro entrou. "Tem cliente" não quer dizer "a prazo":
+ * o Pix de um cliente cadastrado é à vista, e o cartão no balcão sem cliente
+ * não é dinheiro na mão.
+ */
+export function formaDaVenda({ pagamentos = [], formaPagamento = null, parcelas = 0, aVista = null }) {
+  if (new Set(pagamentos.map((p) => p.forma)).size > 1) return 'dividido';
+  const f = pagamentos[0]?.forma ?? formaPagamento;
+  const vezes = Math.max(Number(pagamentos[0]?.parcelas) || 1, parcelas);
+  if (f === 'credito' && vezes > 1) return `crédito ${vezes}x`;
+  if ((f === 'parcelado' || f === 'prazo' || f === 'caderneta') && vezes > 1) return `${vezes}x`;
+  if (FORMA_VENDA[f]) return FORMA_VENDA[f];
+  if (parcelas > 1) return `${parcelas}x`;
+  return aVista === false ? 'a prazo' : 'à vista';
+}
+
 /** `filtro.vendedorId`: só as vendas dele (o perfil Vendedor vê só as próprias). */
 export async function relVendas(casaId, hoje, codigo = 'mes', { vendedorId = null } = {}) {
   const p = periodoDe(codigo, hoje);
@@ -128,7 +151,17 @@ export async function relVendas(casaId, hoje, codigo = 'mes', { vendedorId = nul
                  FROM venda_item vi WHERE vi.venda_id = v.id) AS itens,
               (SELECT COUNT(*) FROM movimento m WHERE m.venda_id = v.id AND m.tipo = 'entrada') AS parcelas,
               (SELECT COALESCE(SUM(m.valor_baixado), 0) FROM movimento m
-                WHERE m.venda_id = v.id AND m.tipo = 'entrada') AS recebido
+                WHERE m.venda_id = v.id AND m.tipo = 'entrada') AS recebido,
+              -- entrou tudo no dia da venda (ou antes): foi à vista, tenha cliente ou não
+              (SELECT bool_and(m.situacao = 'baixado' AND m.baixado_em <= v.data) FROM movimento m
+                WHERE m.venda_id = v.id AND m.tipo = 'entrada' AND m.cancelado_em IS NULL) AS a_vista,
+              -- o que a operadora do cartão ainda vai depositar (baixa sozinho no dia)
+              (SELECT COALESCE(SUM(m.valor - m.valor_baixado), 0) FROM movimento m
+                WHERE m.venda_id = v.id AND m.tipo = 'entrada' AND m.auto_liquida AND m.situacao = 'pendente' AND m.cancelado_em IS NULL) AS no_cartao,
+              v.forma_pagamento,
+              (SELECT COALESCE(SUM(d.valor), 0) FROM devolucao d WHERE d.venda_id = v.id) AS devolvido,
+              (SELECT json_agg(json_build_object('forma', p.forma, 'parcelas', p.parcelas, 'valor', p.valor))
+                 FROM venda_pagamento p WHERE p.venda_id = v.id) AS pagamentos
          FROM venda v LEFT JOIN cliente cl ON cl.id = v.cliente_id
          LEFT JOIN funcionario fu ON fu.id = v.vendedor_id
         WHERE v.casa_id = $1 AND v.status = 'confirmada' AND v.data BETWEEN $2 AND $3
@@ -148,12 +181,20 @@ export async function relVendas(casaId, hoje, codigo = 'mes', { vendedorId = nul
   ]);
 
   const linhas = vendas.rows.map((v) => {
-    const total = n(v.total), recebido = n(v.recebido), parcelas = Number(v.parcelas);
+    const pagamentos = v.pagamentos ?? [];
+    // vale-troca quita a venda sem dinheiro novo: a devolução que gerou o vale também não tirou dinheiro do caixa
+    const vale = cent(pagamentos.filter((p) => p.forma === 'vale').reduce((s, p) => s + n(p.valor), 0));
+    const total = n(v.total), recebido = cent(n(v.recebido) + vale), parcelas = Number(v.parcelas), devolvido = cent(n(v.devolvido));
+    // o que voltou na devolução não é mais devido (abatido da caderneta, virou vale ou foi reembolsado)
+    const falta = cent(Math.max(0, total - devolvido - recebido));
     return {
-      id: v.id, numero: v.numero, data: v.data, cliente: v.cliente, vendedor: v.vendedor ?? null, itens: v.itens, total, recebido,
-      falta: cent(Math.max(0, total - recebido)),
-      forma: !v.cliente ? 'à vista' : parcelas > 1 ? `${parcelas}x` : 'a prazo',
-      situacao: recebido >= total ? 'recebida' : recebido > 0 ? 'parcial' : 'em aberto',
+      id: v.id, numero: v.numero, data: v.data, cliente: v.cliente, vendedor: v.vendedor ?? null, itens: v.itens, total, recebido, falta,
+      forma: formaDaVenda({ pagamentos, formaPagamento: v.forma_pagamento, parcelas, aVista: v.a_vista }),
+      devolvido,
+      situacao: devolvido >= total - 0.004 ? 'devolvida' : falta === 0 ? 'recebida'
+        // cartão: a venda está paga, só falta a operadora depositar
+        : falta > 0 && n(v.no_cartao) >= falta - 0.005 ? 'no cartão'
+          : recebido > 0 ? 'parcial' : 'em aberto',
     };
   });
   const faturamento = cent(linhas.reduce((s, v) => s + v.total, 0));
@@ -180,7 +221,9 @@ export async function relVendas(casaId, hoje, codigo = 'mes', { vendedorId = nul
       faturamento,
       ticket: linhas.length ? cent(faturamento / linhas.length) : 0,
       recebido,
-      aReceber: cent(faturamento - recebido),
+      // faturamento = já entrou + falta entrar + devolvido
+      aReceber: cent(linhas.reduce((s, v) => s + v.falta, 0)),
+      devolvido: cent(linhas.reduce((s, v) => s + v.devolvido, 0)),
     },
   };
 }
@@ -204,7 +247,7 @@ async function contasEmAberto(casaId, hoje, tipo) {
   const r = await consulta(
     `SELECT m.id, m.cliente_id, m.data_caixa::text AS vencimento, m.valor, m.valor_baixado,
             (m.valor - m.valor_baixado) AS aberto, m.parcela_n, m.parcela_total, m.categoria,
-            m.descricao_cifrada, m.descricao_chave,
+            m.descricao_cifrada, m.descricao_chave, m.auto_liquida,
             v.numero AS venda, cl.nome AS cliente, f.nome AS fornecedor,
             (m.data_caixa - $3::date) AS dias
        FROM movimento m
@@ -223,7 +266,9 @@ async function contasEmAberto(casaId, hoje, tipo) {
       vencimento: x.vencimento,
       valor: n(x.valor), pago: n(x.valor_baixado), aberto: n(x.aberto),
       parcela: x.parcela_total ? `${x.parcela_n}/${x.parcela_total}` : null,
-      venda: x.venda, cliente: x.cliente, fornecedor: x.fornecedor,
+      venda: x.venda, fornecedor: x.fornecedor,
+      // parcela do cartão: quem deve é a operadora (o depósito cai sozinho no dia)
+      cliente: x.cliente ?? (x.auto_liquida ? 'Maquininha (cartão)' : null),
       categoria: CATEGORIA[x.categoria] ?? x.categoria,
       descricao: x.descricao_cifrada ? decifra(x.descricao_cifrada, x.descricao_chave) : null,
       diasAteVencer: dias, diasAtraso: Math.max(0, -dias),
@@ -259,7 +304,9 @@ export async function relFornecedores(casaId, hoje, codigo = 'mes') {
             COUNT(m.id) FILTER (WHERE ${aberta}) AS contas,
             MIN(m.data_caixa) FILTER (WHERE ${aberta})::text AS primeiro,
             COALESCE(SUM(m.valor) FILTER (WHERE m.data_fato BETWEEN $3::date AND $4::date), 0) AS comprado,
-            COALESCE(SUM(m.valor_baixado) FILTER (WHERE m.baixado_em BETWEEN $3::date AND $4::date), 0) AS pago,
+            -- pago no período: cada pagamento na data dele (livro movimento_baixa)
+            COALESCE(SUM((SELECT SUM(b.valor) FROM movimento_baixa b
+                           WHERE b.movimento_id = m.id AND b.data BETWEEN $3::date AND $4::date)), 0) AS pago,
             MAX(m.data_fato)::text AS ultimo
        FROM fornecedor f
        LEFT JOIN movimento m ON m.fornecedor_id = f.id AND m.casa_id = f.casa_id
@@ -356,12 +403,12 @@ export async function relInadimplentes(casaId, hoje) {
 
 export async function relEstoque(casaId, hoje) {
   const r = await consulta(
-    `SELECT p.nome, p.estoque, p.estoque_minimo, p.custo, p.preco,
+    `SELECT p.nome, p.estoque, p.estoque_minimo, p.custo, p.preco, p.grade_id, g.nome AS grade,
             COALESCE((SELECT -SUM(e.quantidade) FROM estoque_movimento e
                        WHERE e.produto_id = p.id AND e.tipo = 'saida'
                          AND e.criado_em >= ($2::date - 30)), 0) AS saiu30,
             (SELECT max(e.criado_em)::date::text FROM estoque_movimento e WHERE e.produto_id = p.id) AS mexido
-       FROM produto p
+       FROM produto p LEFT JOIN produto_grade g ON g.id = p.grade_id
       WHERE p.casa_id = $1 AND p.ativo AND p.tipo = 'produto'
       ORDER BY p.nome`,
     [casaId, hoje]);
@@ -380,12 +427,22 @@ export async function relEstoque(casaId, hoje) {
       diasDeEstoque: saiu30 > 0 && estoque > 0 ? Math.floor(estoque / (saiu30 / 30)) : null,
       mexido: x.mexido,
       situacao,
+      gradeId: x.grade_id ?? null,
+      grade: x.grade ?? null,
     };
   });
   const ordem = { negativo: 0, zerado: 1, baixo: 2, ok: 3 };
   linhas.sort((a, b) => ordem[a.situacao] - ordem[b.situacao] || a.nome.localeCompare(b.nome, 'pt-BR'));
+  // produto com grade: a soma do modelo (e a tela abre por variação)
+  const grades = new Map();
+  for (const l of linhas.filter((x) => x.gradeId)) {
+    const g = grades.get(l.gradeId) ?? grades.set(l.gradeId, { id: l.gradeId, nome: l.grade, variacoes: 0, estoque: 0, valorEmEstoque: 0, saiu30: 0, repor: 0 }).get(l.gradeId);
+    g.variacoes++; g.estoque = Math.round((g.estoque + l.estoque) * 1000) / 1000; g.valorEmEstoque = cent(g.valorEmEstoque + l.valorEmEstoque);
+    g.saiu30 = Math.round((g.saiu30 + l.saiu30) * 1000) / 1000; if (l.situacao !== 'ok') g.repor++;
+  }
   return {
     linhas,
+    grades: [...grades.values()],
     total: {
       produtos: linhas.length,
       valor: cent(linhas.reduce((s, l) => s + l.valorEmEstoque, 0)),
@@ -404,44 +461,29 @@ export async function relEstoque(casaId, hoje) {
  */
 export async function relDre(casaId, hoje, codigo = 'mes') {
   const p = periodoDe(codigo, hoje);
-  const [atual, anterior, porCategoria, seis] = await Promise.all([
-    resultadoDe(casaId, p.de, p.ate),
-    resultadoDe(casaId, p.anterior.de, p.anterior.ate),
-    consulta(
-      `SELECT c.id, c.rotulo, c.tipo_dre, COALESCE(SUM(m.valor), 0) AS total
-         FROM movimento m JOIN categoria c ON c.id = m.categoria
-        WHERE m.casa_id = $1 AND m.bolso = 'negocio' AND m.cancelado_em IS NULL AND m.tipo = 'saida'
-          AND ${competencia()} BETWEEN $2 AND $3
-        GROUP BY c.id, c.rotulo, c.tipo_dre ORDER BY 4 DESC`, [casaId, p.de, p.ate]),
+  // a mesma regra do painel, da tendência e da DRE gerencial (resultado.js)
+  const [atual, anterior, seis] = await Promise.all([
+    resultadoDoPeriodo(casaId, p.de, p.ate),
+    resultadoDoPeriodo(casaId, p.anterior.de, p.anterior.ate),
     resultadoPorMes(casaId, p.ate, 6),
   ]);
-  const linhas = porCategoria.rows.map((x) => ({ id: x.id, rotulo: x.rotulo, tipo: x.tipo_dre, total: cent(x.total) }));
+  // a compra de mercadoria do período, que virou estoque (cmv.js): a tela explica por que ela não é custo
+  const aj = (await ajustesDoPeriodo([casaId], p.de, p.ate)).porCasa[casaId];
+  const enxuto = (r) => ({
+    // faturamento = vendas do período (bruto); a devolução sai em seguida e dá a receita líquida
+    faturamento: cent(r.faturamento + r.devolucoes), devolucoes: r.devolucoes, receitaLiquida: r.faturamento, cmv: r.cmv,
+    custos: r.custos, despesas: r.despesas, lucroBruto: r.lucroBruto, resultado: r.resultado,
+    distribuicao: r.distribuicao, sobra: r.sobra, margemBruta: r.margemBruta, margem: r.margem,
+  });
+  const linhas = atual.categorias.filter((l) => l.total !== 0);
   return {
     periodo: p,
-    atual,
-    anterior,
+    atual: { ...enxuto(atual), compraParaEstoque: aj?.controlaEstoque ? aj.compraMercadoria : 0 },
+    anterior: enxuto(anterior),
     custos: linhas.filter((l) => l.tipo === 'custo'),
     despesas: linhas.filter((l) => l.tipo === 'despesa'),
     meses: seis,
-    total: atual,
-  };
-}
-
-async function resultadoDe(casaId, de, ate) {
-  const r = await consulta(
-    `SELECT c.tipo_dre, COALESCE(SUM(m.valor), 0) AS total
-       FROM movimento m JOIN categoria c ON c.id = m.categoria
-      WHERE m.casa_id = $1 AND m.bolso = 'negocio' AND m.cancelado_em IS NULL AND m.tipo <> 'transferencia'
-        AND ${competencia()} BETWEEN $2 AND $3
-      GROUP BY c.tipo_dre`, [casaId, de, ate]);
-  const por = Object.fromEntries(r.rows.map((x) => [x.tipo_dre, cent(x.total)]));
-  const faturamento = por.receita ?? 0, custos = por.custo ?? 0, despesas = por.despesa ?? 0;
-  const lucroBruto = cent(faturamento - custos);
-  const resultado = cent(lucroBruto - despesas);
-  return {
-    faturamento, custos, despesas, lucroBruto, resultado,
-    margemBruta: faturamento > 0 ? Math.round((lucroBruto / faturamento) * 1000) / 10 : null,
-    margem: faturamento > 0 ? Math.round((resultado / faturamento) * 1000) / 10 : null,
+    total: enxuto(atual),
   };
 }
 

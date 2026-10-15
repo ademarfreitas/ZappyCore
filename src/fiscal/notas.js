@@ -80,7 +80,8 @@ export async function configDaCasa(casaId) {
     tem_certificado_direto: !!r.certificado_cifrado,
     emissor_nfce: r.emissor_nfce ?? 'provedor',
     nfce_serie_direta: Number(r.nfce_serie_direta ?? 10),
-    proximo_nfce: Number(r.proximo_nfce ?? 1),
+    // o próximo número do ambiente em uso (cada ambiente tem a sua sequência)
+    proximo_nfce: Number((r.ambiente === 'producao' ? r.proximo_nfce : r.proximo_nfce_homologacao) ?? 1),
     tem_csc_homologacao: !!r.csc_homologacao, tem_csc_producao: !!r.csc_producao,
   };
 }
@@ -277,13 +278,21 @@ async function emissorDaNota(casaId, n) {
 }
 
 /**
+ * O contador de cada ambiente: homologação tem a sua numeração, separada da de
+ * produção. Antes era uma só — os testes em homologação consumiam números e a
+ * primeira nota de verdade saía com um buraco na sequência (migração 071).
+ */
+export const contadorDo = (base, ambiente) => (ambiente === 'producao' ? base : `${base}_homologacao`);
+
+/**
  * Número da NFC-e direta: a nota rejeitada que volta a ser emitida reaproveita o
  * MESMO número (rejeição não consome número); nota nova reserva o próximo (atômico).
  */
 async function reservaNfce(casaId, n, cfg) {
   if (n.emissor === 'sefaz' && n.numero && String(n.serie) === String(cfg.nfce_serie_direta)) return { numero: Number(n.numero), serie: Number(n.serie) };
+  const col = contadorDo('proximo_nfce', n.ambiente);
   const numero = Number((await consulta(
-    `UPDATE fiscal_config SET proximo_nfce = proximo_nfce + 1 WHERE casa_id = $1 RETURNING proximo_nfce - 1 AS n`, [casaId])).rows[0].n);
+    `UPDATE fiscal_config SET ${col} = ${col} + 1 WHERE casa_id = $1 RETURNING ${col} - 1 AS n`, [casaId])).rows[0].n);
   await consulta(`UPDATE nota_fiscal SET emissor = 'sefaz', numero = $3, serie = $4 WHERE casa_id = $1 AND id = $2`, [casaId, n.id, String(numero), String(cfg.nfce_serie_direta)]);
   return { numero, serie: cfg.nfce_serie_direta };
 }
@@ -319,8 +328,9 @@ export async function defineEmissorNfce(casaId, { direto, serie = null }) {
 
 /** Reserva o próximo número da DPS (atômico) e grava o Id na nota antes de enviar. */
 async function reservaDps(casaId, n, documento, municipio) {
+  const col = contadorDo('proximo_dps', n.ambiente);
   const numero = Number((await consulta(
-    `UPDATE fiscal_config SET proximo_dps = proximo_dps + 1 WHERE casa_id = $1 RETURNING proximo_dps - 1 AS n`, [casaId])).rows[0].n);
+    `UPDATE fiscal_config SET ${col} = ${col} + 1 WHERE casa_id = $1 RETURNING ${col} - 1 AS n`, [casaId])).rows[0].n);
   const id = idDaDps({ municipio, documento, serie: SERIE_DPS, numero });
   await consulta('UPDATE nota_fiscal SET dps_id = $3 WHERE casa_id = $1 AND id = $2', [casaId, n.id, id]);
   return { numero, id };
@@ -1004,6 +1014,18 @@ export async function marcaAvisado(casaId, id) {
 
 // ------------------------------------------------------------ depois de autorizada
 
+/** A hora da autorização no protocolo da SEFAZ (dhRecbto do nfeProc guardado), ou null. */
+export async function autorizadaNaSefazEm(casaId, id) {
+  const x = (await consulta('SELECT xml FROM nota_fiscal WHERE id = $1 AND casa_id = $2', [id, casaId])).rows[0]?.xml;
+  if (!x) return null;
+  let xml;
+  try { xml = gunzipSync(x).toString('utf8'); } catch { return null; }
+  const prot = xml.slice(xml.indexOf('<protNFe'));
+  const m = prot.match(/<dhRecbto>([^<]+)<\/dhRecbto>/);
+  const t = m ? Date.parse(m[1]) : NaN;
+  return Number.isFinite(t) ? new Date(t) : null;
+}
+
 export async function cancela(casaId, id, justificativa, { pessoaId = null, agora = new Date() } = {}) {
   const j = validaJustificativa(justificativa);
   if (j.erro) return { erro: j.erro };
@@ -1011,7 +1033,10 @@ export async function cancela(casaId, id, justificativa, { pessoaId = null, agor
     const n = await notaDaCasa(casaId, id);
     if (!n) return { erro: 'Nota não encontrada.' };
     if (n.em_contingencia) return { erro: 'Esta NFC-e saiu em contingência e ainda não foi transmitida. Assim que a SEFAZ autorizar (em minutos), dá para cancelar.' };
-    const prazo = prazoDeCancelamento(n, agora);
+    // o prazo conta da hora da AUTORIZAÇÃO na SEFAZ (dhRecbto do protocolo), não
+    // de quando o nosso servidor ficou sabendo — o aviso do provedor ou a
+    // contingência transmitida depois chegam minutos (ou horas) mais tarde
+    const prazo = prazoDeCancelamento({ ...n, emitida_em: (await autorizadaNaSefazEm(casaId, n.id)) ?? n.emitida_em }, agora);
     if (!prazo.pode) return { erro: prazo.texto };
     const p = await emissorDaNota(casaId, n).catch(() => null);
     if (!p) return { erro: 'Empresa sem conexão com o emissor.' };
@@ -1077,11 +1102,15 @@ export async function inutiliza(casaId, entrada, { pessoaId = null } = {}) {
   if (j.erro) return { erro: j.erro };
   const cfg = await configDaCasa(casaId);
   if (!cfg?.documento || cfg.documento.length !== 14) return { erro: 'Inutilização precisa do CNPJ da empresa.' };
-  // número já usado por nota desta empresa não pode ser inutilizado
+  // número já usado por nota desta empresa não pode ser inutilizado — nem o da
+  // nota em processamento ou emitida em contingência (já foi entregue ao cliente
+  // e vai ser transmitida: inutilizar o número dela a deixaria sem valor)
   const usada = (await consulta(
-    `SELECT numero FROM nota_fiscal WHERE casa_id = $1 AND modelo = $2 AND ambiente = $3 AND COALESCE(serie, '1') = $4
-        AND numero ~ '^[0-9]+$' AND numero::bigint BETWEEN $5 AND $6 AND status IN ('autorizada', 'cancelada', 'denegada') LIMIT 1`,
+    `SELECT numero, status, xml_contingencia IS NOT NULL AS contingencia FROM nota_fiscal WHERE casa_id = $1 AND modelo = $2 AND ambiente = $3 AND COALESCE(serie, '1') = $4
+        AND numero ~ '^[0-9]+$' AND numero::bigint BETWEEN $5 AND $6 AND status IN ('autorizada', 'cancelada', 'denegada', 'processando') LIMIT 1`,
     [casaId, modelo, cfg.ambiente, String(serie), ini, fim])).rows[0];
+  if (usada?.contingencia) return { erro: `O número ${usada.numero} é de uma NFC-e emitida em contingência que ainda vai ser transmitida. Não dá para inutilizar.` };
+  if (usada?.status === 'processando') return { erro: `O número ${usada.numero} é de uma nota em processamento na SEFAZ. Espere a resposta antes de inutilizar.` };
   if (usada) return { erro: `O número ${usada.numero} já é de uma nota emitida. Inutilização é só para número que foi pulado.` };
   const p = await provedorDa(casaId, cfg.ambiente);
   if (!p) return { erro: 'Empresa sem conexão com o emissor.' };
@@ -1114,6 +1143,11 @@ export async function devolucao(casaId, id, { pessoaId = null } = {}) {
   const n = await notaDaCasa(casaId, id);
   if (!n) return { erro: 'Nota não encontrada.' };
   if (!['nfe', 'nfce'].includes(n.modelo) || n.status !== 'autorizada') return { erro: 'Devolução é feita sobre NF-e ou NFC-e autorizada.' };
+  // uma devolução por nota: a segunda saía com a quantidade cheia de novo (devolvia
+  // duas vezes o que foi vendido uma). A em digitação ou rejeitada se edita.
+  const ja = (await consulta(
+    `SELECT id, numero, status FROM nota_fiscal WHERE casa_id = $1 AND nota_origem_id = $2 AND status NOT IN ('descartada', 'cancelada', 'denegada') LIMIT 1`, [casaId, n.id])).rows[0];
+  if (ja) return { erro: ja.status === 'autorizada' ? `Esta nota já tem a NF-e de devolução nº ${ja.numero}.` : 'Esta nota já tem uma NF-e de devolução em andamento. Abra e termine a que existe.', jaExiste: ja.id };
   const nat = (await consulta('SELECT id FROM natureza_operacao WHERE casa_id = $1 AND finalidade = 4 AND ativa ORDER BY padrao DESC, nome LIMIT 1', [casaId])).rows[0];
   if (!nat) return { erro: 'Crie uma natureza de operação de devolução (finalidade Devolução) antes.' };
   const cfg = await configDaCasa(casaId);
@@ -1226,7 +1260,7 @@ export async function arquivosDasNotas(casaId, mes) {
     if (!xml) { await guardaXml(casaId, n.id).catch(() => {}); const y = (await consulta('SELECT xml FROM nota_fiscal WHERE id = $1', [n.id])).rows[0]; xml = y?.xml ? gunzipSync(y.xml) : null; }
     if (xml) arquivos.push({ nome: `${pasta}/${n.chave || n.numero}.xml`, dados: xml });
     if (n.xml_cancelamento) arquivos.push({ nome: `${pasta}/${n.chave || n.numero}-cancelamento.xml`, dados: gunzipSync(n.xml_cancelamento) });
-    linhas.push([MODELOS[n.modelo].nome, n.numero, n.serie ?? '', new Date(n.emitida_em).toISOString().slice(0, 10), n.status,
+    linhas.push([MODELOS[n.modelo].nome, n.numero, n.serie ?? '', new Date(n.emitida_em).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }), n.status,
       n.dest?.nome ?? '', n.dest?.documento ?? '', String(Number(n.valor_total).toFixed(2)).replace('.', ','), n.chave ?? ''].map(csv).join(';'));
   }
   arquivos.push({ nome: `resumo-${mes}.csv`, dados: `﻿${linhas.join('\r\n')}\r\n` });

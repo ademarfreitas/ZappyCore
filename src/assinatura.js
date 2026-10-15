@@ -17,7 +17,12 @@ export async function planoDaCasa(casaId, hoje) {
   const r = (await consulta(
     `SELECT c.matriz_id, COALESCE(m.plano, c.plano) AS plano, COALESCE(m.plano_ate, c.plano_ate)::text AS plano_ate,
             COALESCE(m.plano_ciclo, c.plano_ciclo) AS plano_ciclo, COALESCE(m.plano_desde, c.plano_desde)::date::text AS plano_desde,
-            COALESCE(m.teste_ate, c.teste_ate)::text AS teste_ate
+            COALESCE(m.teste_ate, c.teste_ate)::text AS teste_ate,
+            -- tolerância do atraso (planos.js): quem paga tem assinatura viva e o
+            -- último passo do plano não foi um estorno (estorno corta na hora)
+            (EXISTS (SELECT 1 FROM assinatura a WHERE a.casa_id = COALESCE(c.matriz_id, c.id) AND a.status IN ('ativa', 'atrasada'))
+              AND COALESCE((SELECT h.origem FROM plano_historico h WHERE h.casa_id = COALESCE(c.matriz_id, c.id)
+                             ORDER BY h.criado_em DESC LIMIT 1), '') <> 'estorno') AS tolerancia
        FROM casa c LEFT JOIN casa m ON m.id = c.matriz_id WHERE c.id = $1`, [casaId])).rows[0] ?? null;
   const p = planoEfetivo(r, hoje);
   if (r?.matriz_id && !p.recursos.has('multiempresa')) return { ...planoEfetivo(null, hoje), filial: true };

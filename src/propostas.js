@@ -20,6 +20,8 @@ import { achaProduto, baixaNaVenda, EstoqueInsuficiente } from './estoque.js';
 import { marcaOperacao } from './operacoes.js';
 import { cadastraNome, carteiraPadrao } from './registro.js';
 import { MAX_PARCELAS_VENDA } from './numero.js';
+import { creditoDoCliente, podeVenderAPrazo } from './credito.js';
+import { proximoNumeroDeVenda } from './numero-venda.js';
 
 export const FORMAS_ORCAMENTO = [
   ['vista', 'À vista'],
@@ -311,10 +313,20 @@ export async function aprovaProposta(casaId, id, hoje, { nome = null, ip = null,
            FROM proposta_item i LEFT JOIN produto pr ON pr.id = i.produto_id
           WHERE i.proposta_id = $1 AND i.casa_id = $2 ORDER BY i.ordem`, [id, casaId])).rows;
       if (!itens.length) return { erro: 'Orçamento sem itens.' };
+      // a aprovação vira conta a receber: o limite de crédito e os atrasos do
+      // cliente valem aqui como na venda a prazo (antes, o link pulava a trava)
+      if (p.cliente_id) {
+        const ok = podeVenderAPrazo(await creditoDoCliente(casaId, p.cliente_id, hoje, c), n(p.total));
+        if (!ok.ok) {
+          return peloDono
+            ? { erro: `Não aprovei: o cliente ${ok.motivo} Aumente o limite na ficha do cliente ou receba antes.`, semCredito: true }
+            : { erro: 'Não foi possível aprovar este orçamento pelo link. Fale com quem enviou.', semCredito: true };
+        }
+      }
 
       // a mesma trava e a mesma numeração da venda do chat
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [casaId]);
-      const numero = (await c.query('SELECT COALESCE(MAX(numero), 0) + 1 AS n FROM venda WHERE casa_id = $1', [casaId])).rows[0].n;
+      const numero = await proximoNumeroDeVenda(c, casaId);
       const total = n(p.total);
       const venda = (await c.query(
         `INSERT INTO venda (casa_id, numero, cliente_id, data, status, total, custo_total, vendedor_id, desconto, proposta_id)
@@ -328,15 +340,17 @@ export async function aprovaProposta(casaId, id, hoje, { nome = null, ip = null,
       for (const [k, i] of itens.entries()) {
         const d = k === itens.length - 1 ? cent(resta) : cent(bruto ? n(p.desconto) * (n(i.total) / bruto) : 0);
         resta = cent(resta - d);
-        const custo = i.produto_id ? n(i.produto_custo) : 0;
+        // o custo do item é o custo médio no momento da aprovação (o da baixa do estoque): é o CMV
+        let custo = i.produto_id ? n(i.produto_custo) : 0;
+        if (i.produto_id && i.produto_tipo === 'produto') {
+          const e = await baixaNaVenda(c, casaId, { produtoId: i.produto_id, quantidade: n(i.quantidade), vendaId: venda.id });
+          if (e && !e.servico) custo = n(e.produto.custo);
+        }
         custoTotal += custo * n(i.quantidade);
         await c.query(
           `INSERT INTO venda_item (venda_id, casa_id, produto_id, descricao, quantidade, preco_unitario, custo_unitario, desconto)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
           [venda.id, casaId, i.produto_id, i.descricao, i.quantidade, i.preco_unitario, custo, d]);
-        if (i.produto_id && i.produto_tipo === 'produto') {
-          await baixaNaVenda(c, casaId, { produto: i.produto_nome, quantidade: n(i.quantidade), vendaId: venda.id });
-        }
       }
       await c.query('UPDATE venda SET custo_total = $2 WHERE id = $1', [venda.id, cent(custoTotal)]);
 

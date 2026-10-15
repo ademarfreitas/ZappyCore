@@ -117,7 +117,7 @@ try {
   console.log('\nmaquininha, devolução e vale-troca');
   const { definePin, aprovacao, liquidaRecebiveis } = await import('../src/pdv/config.js');
   const calca = (await criaProduto(loja.casa, { nome: 'Calça PDV', preco: 100, custo: 40, estoque: 5, estoque_minimo: 0 })).produto;
-  r = await vende({ envio: randomUUID(), itens: [{ produtoId: calca.id, quantidade: 1, preco: 100 }], pagamentos: [{ forma: 'credito', valor: 100, parcelas: 2, bandeira: 'visa', autorizacao: 'AUT77' }] });
+  r = await vende({ envio: randomUUID(), itens: [{ produtoId: calca.id, quantidade: 1, preco: 100 }], pagamentos: [{ forma: 'credito', valor: 100, parcelas: 2, bandeira: 'visa', autorizacao: 'AUT77' }], cliente: { id: maria } });
   j = await r.json();
   confere('crédito 2x na Visa: vende', r.status === 200 && j.ok, JSON.stringify(j));
   const vCard = j.vendaId;
@@ -127,6 +127,9 @@ try {
      WHERE m.casa_id = $1 AND c.papel = 'maquininha' AND m.auto_liquida AND m.cancelado_em IS NULL ORDER BY m.data_caixa, m.tipo`, [loja.casa])).rows;
   confere('na conta da maquininha: dois recebíveis a cair e as taxas, pendentes', rec.filter((x) => x.tipo === 'entrada').length === 2
     && rec.some((x) => x.categoria === 'taxas_cartao') && rec.every((x) => x.situacao === 'pendente'), JSON.stringify(rec));
+  confere('cartão com cliente: quem deve as parcelas é a operadora, não a Dona Maria',
+    Number((await consulta(`SELECT count(*) FROM movimento WHERE venda_id = $1 AND auto_liquida AND cliente_id IS NOT NULL`, [vCard])).rows[0].count) === 0
+    && (await consulta('SELECT cliente_id FROM venda WHERE id = $1', [vCard])).rows[0].cliente_id === maria);
   confere('quando cai, dá baixa sozinho', (await liquidaRecebiveis('2099-12-31', loja.casa)) >= 3);
 
   r = await pega(`/pdv/devolucao?venda=${vCard}`);

@@ -10,6 +10,7 @@ import { esc, moldura, topo } from './html.js';
 import { cartaoDaAssinatura } from './html-planos.js';
 import { PLANOS, ORDEM, CICLOS } from './planos.js';
 import { STATUS_DA_ASSINATURA, STATUS_DO_PAGAMENTO, FORMAS, precoDe } from './pagamento/assinaturas.js';
+import { qrSvg } from './pix.js';
 
 const reais = (v) => `R$ ${Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const dataBR = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '—');
@@ -70,6 +71,24 @@ const AVISOS = {
   igual: ['feito', 'Esse já é o seu plano.'],
   diferenca: ['feito', 'Para subir agora, pague só a diferença dos dias que faltam no período. O plano novo vale assim que ela for confirmada; depois, a cobrança normal já vem com o valor novo.'],
 };
+
+/**
+ * O Pix do atraso: QR e copia e cola da cobrança vencida, na própria tela.
+ * Sem JavaScript: o copia e cola fica num campo que se seleciona com um toque.
+ */
+function blocoPix(pix) {
+  if (!pix?.copiaECola && !pix?.link) return '';
+  return `<section class="cx" id="pix">
+    <div class="secao" style="margin-top:0"><div><h2>Pague com Pix — libera na hora</h2>
+      <div class="dica">${reais(pix.valor)} · venceu em ${dataBR(pix.vencimento)}. Assim que o banco confirma, o plano volta a contar sozinho.</div></div></div>
+    ${pix.copiaECola ? `<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start">
+      <div style="width:200px;max-width:100%">${qrSvg(pix.copiaECola, { tamanho: 200 })}</div>
+      <label style="flex:1;min-width:220px;font-size:12px;font-weight:600;color:var(--meio)">Pix copia e cola
+        <textarea readonly rows="4" style="width:100%;font:12px ui-monospace,Consolas,monospace;margin-top:4px;padding:8px;border:1px solid var(--borda);border-radius:9px">${esc(pix.copiaECola)}</textarea></label>
+    </div>` : ''}
+    ${pix.link ? `<div class="acoes-ass"><a class="bt2" href="${esc(pix.link)}" target="_blank" rel="noopener noreferrer">Abrir a fatura (Pix, boleto ou cartão)</a></div>` : ''}
+  </section>`;
+}
 
 function selo(status) {
   const cls = { ativa: 'bom', aguardando: 'med', atrasada: 'alto', cancelada: 'neutro' }[status] ?? 'neutro';
@@ -181,7 +200,7 @@ function indicacao(x) {
 }
 
 export function paginaAssinatura({ dono, plano, assinatura, pagamentos = [], indica = null, pedido = null, cicloPedido = null, form, nonce,
-  aviso = null, erro = null, precisaDocumento = false, ligada = true, contato = null }) {
+  aviso = null, erro = null, precisaDocumento = false, ligada = true, contato = null, pix = null }) {
   const av = AVISOS[aviso];
   const corpo = `${topo(dono, '', '', plano)}
 <style>${ESTILO}</style>
@@ -190,6 +209,7 @@ export function paginaAssinatura({ dono, plano, assinatura, pagamentos = [], ind
     <div class="dica">Seu plano, a próxima cobrança e os pagamentos. <a href="/planos">Comparar os planos</a></div></div></div>
   ${av ? `<div class="${av[0]}" role="status">${esc(av[1])}</div>` : ''}
   ${cartaoDaAssinatura(plano)}
+  ${blocoPix(pix)}
   ${blocoAssinatura(assinatura, form, pagamentos)}
   ${escolha({ a: assinatura, plano, pedido, cicloPedido, form, precisaDocumento, ligada, erro, contato })}
   ${historico(pagamentos)}

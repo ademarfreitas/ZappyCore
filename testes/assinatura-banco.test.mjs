@@ -14,13 +14,14 @@ const { consulta, fecha } = await import('../src/banco.js');
 const A = await import('../src/pagamento/assinaturas.js');
 const { codigoDaCasa, registraIndicacao, codigoDoTexto, resumoDaIndicacao, DIAS_DA_INDICACAO } = await import('../src/indicacao.js');
 const { vencimentoDoCiclo } = await import('../src/planos.js');
+const { planoDaCasa } = await import('../src/assinatura.js');
 
 let passou = 0, falhou = 0;
 const confere = (n, c, d = '') => {
   if (c) { passou++; console.log(`  ok   ${n}`); }
   else { falhou++; console.log(`  FALHOU ${n} ${String(d).slice(0, 400)}`); }
 };
-const TELS = ['5534900008801', '5534900008802'];
+const TELS = ['5534900008801', '5534900008802', '5534900008803'];
 const CPF = '52998224725', CNPJ = '11222333000181';
 const casas = [];
 const hoje = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
@@ -171,6 +172,46 @@ try {
   confere('histórico do plano: origem estorno', histE?.origem === 'estorno');
   x = await aviso('PAYMENT_CHARGEBACK_REQUESTED', pay3.id);
   confere('o mesmo pagamento de novo: não tira duas vezes', !x.estorno);
+
+  console.log('\ntolerância de 5 dias no atraso');
+  {
+    const caio = await cria('Assinatura Caio Ltda', TELS[2]);
+    await consulta('UPDATE casa SET teste_ate = NULL WHERE id = $1', [caio]);   // sem teste grátis (DIAS_DE_TESTE = 0)
+    const base = soma(-40);
+    await A.contrata(caio, { plano: 'essencial', ciclo: 'mensal', hoje: base, documento: CNPJ });
+    const subC = [...falsa.assinaturas.values()].find((s) => s.externalReference === caio);
+    const primeira = falsa.abertasDe(subC.id)[0];
+    falsa.paga(primeira.id);
+    await A.processaAviso({ id: `evt_tol_${Date.now()}_1`, event: 'PAYMENT_RECEIVED', payment: { id: primeira.id } }, { hoje: base });
+    const V = (await casa(caio)).plano_ate;
+    const segunda = falsa.abertasDe(subC.id)[0];
+    confere('pagou o primeiro: vence um ciclo depois, e a próxima cobrança é nesse dia', V === vencimentoDoCiclo(base, 'mensal') && segunda?.dueDate === V, JSON.stringify({ V, due: segunda?.dueDate }));
+    falsa.vence(segunda.id);
+    await A.processaAviso({ id: `evt_tol_${Date.now()}_2`, event: 'PAYMENT_OVERDUE', payment: { id: segunda.id } }, { hoje: A.somaDias(V, 1) });
+    confere('a cobrança venceu: assinatura atrasada', (await A.assinaturaDaCasa(caio)).status === 'atrasada');
+    const p4 = await planoDaCasa(caio, A.somaDias(V, 4));
+    confere('dia 4 de atraso: continua liberado (Essencial), com o aviso', !p4.leitura && p4.codigo === 'essencial' && p4.emAtraso && p4.diasDeAtraso === 4, JSON.stringify(p4));
+    const p6 = await planoDaCasa(caio, A.somaDias(V, 6));
+    confere('dia 6 de atraso: somente leitura', p6.leitura && p6.venceu && !p6.emAtraso);
+    const pix = await A.pixEmAberto(caio);
+    confere('o Pix do atraso: copia e cola da cobrança vencida, valor e vencimento', pix?.id === segunda.id && /falsa-pay_/.test(pix.copiaECola ?? '') && pix.valor === 89.9 && pix.vencimento === V, JSON.stringify(pix));
+    const pedidosAntes = falsa.pedidos.filter((p) => /pixQrCode/.test(p.caminho)).length;
+    await A.pixEmAberto(caio);
+    confere('o copia e cola fica guardado: a segunda tela não chama o provedor', falsa.pedidos.filter((p) => /pixQrCode/.test(p.caminho)).length === pedidosAntes);
+    // pagou no dia 6 (já em leitura): o aviso do Asaas libera na hora, e o ciclo anda do vencimento
+    const dia6 = A.somaDias(V, 6);
+    falsa.paga(segunda.id, dia6);
+    const xp = await A.processaAviso({ id: `evt_tol_${Date.now()}_3`, event: 'PAYMENT_RECEIVED', payment: { id: segunda.id } }, { hoje: dia6 });
+    const pPago = await planoDaCasa(caio, dia6);
+    confere('pagou: o plano volta na hora, sem atraso', xp.mudou && !pPago.leitura && !pPago.emAtraso && pPago.codigo === 'essencial', JSON.stringify(xp));
+    confere('o novo vencimento anda do vencimento pago (não do dia em que pagou)', (await casa(caio)).plano_ate === vencimentoDoCiclo(V, 'mensal'));
+    confere('assinatura ativa de novo', (await A.assinaturaDaCasa(caio)).status === 'ativa');
+    // estorno corta sem tolerância, mesmo com a assinatura viva
+    falsa.estorna(segunda.id, 'REFUNDED');
+    await A.processaAviso({ id: `evt_tol_${Date.now()}_4`, event: 'PAYMENT_REFUNDED', payment: { id: segunda.id } }, { hoje: dia6 });
+    const pEst = await planoDaCasa(caio, A.somaDias(dia6, 1));
+    confere('estornado: somente leitura no dia seguinte, sem os 5 dias', pEst.leitura && !pEst.emAtraso, JSON.stringify({ ate: (await casa(caio)).plano_ate }));
+  }
 
   console.log('\nsem chave');
   delete process.env.ASAAS_TOKEN;

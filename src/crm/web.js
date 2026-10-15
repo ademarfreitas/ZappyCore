@@ -288,7 +288,7 @@ export function rotasDoCrm(d) {
     const tela = async (filtro, valores = {}, erros = {}) => {
       const [medidas, etiquetas, produtos] = await Promise.all([clientesComMedidas(dono.casaId, h), etiquetasDaCasa(dono.casaId), produtosAtivos(dono.casaId)]);
       const compradores = await compradoresDoProduto(dono.casaId, filtro.produto);
-      const grupo = filtraClientes(medidas.clientes, filtro, { compradores }).filter((c) => c.telefone);
+      const grupo = filtraClientes(medidas.clientes, filtro, { compradores }).filter((c) => c.telefone && !c.descadastrado);
       const previa = { relacionamento: grupo.length, oferta: grupo.filter((c) => c.ofertas).length, semAceite: grupo.filter((c) => !c.ofertas).length, exemplos: grupo.sort((a, b) => b.total - a.total).slice(0, 8) };
       pagina(res, (n) => paginaNovaCampanha({ dono, plano: dono.plano, nonce: n, form: tokenDoForm(req), valores, erros, filtro, previa, etiquetas, produtos }));
     };

@@ -66,6 +66,9 @@ confere('"dia 10"', achaDiaDeVencimento('vence dia 10') === 10);
 confere('"para o dia 5"', achaDiaDeVencimento('para o dia 5') === 5);
 confere('dia 45 não existe', achaDiaDeVencimento('dia 45') === null);
 confere('sem dia é null', achaDiaDeVencimento('vendi 500') === null);
+confere('"2 mil e 300" é 2300 (antes ficava 2000)', v('vendi 2 mil e 300 pro João no pix') === 2300 && v('recebi 2 mil e 500 do Zé') === 2500);
+confere('"2 mil e 3 camisetas": o 3 é quantidade', v('vendi 2 mil e 3 camisetas') === 2000);
+confere('"3 m de tecido" não é R$ 3 milhões', v('vendi 3 m de tecido por 50') !== 3000000 && v('5 mi') === 5000000);
 
 console.log(`\n${passou} ok, ${falhou} falharam\n`);
 process.exitCode = falhou ? 1 : 0;
