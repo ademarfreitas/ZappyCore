@@ -49,7 +49,10 @@ isso os nomes antigos na infraestrutura.
 | Notas fiscais | Focus NFe (provedor) + emissão direta (NFS-e Nacional e NFC-e SEFAZ) atrás de `FISCAL_DIRETO=1` |
 | Fonte do último deploy | `gcloud builds list` → `gs://run-sources-financas-da-casa-2026-southamerica-east1/services/financas/*.zip` |
 
-Produção em 06/10/2026: revisão **financas-00073**, migrações até a **049**.
+Produção em 21/10/2026: revisão **financas-00076-kxb** (main 21d5cc2), migrações até a **071**.
+Voltar, se precisar: `gcloud run services update-traffic financas --to-revisions financas-00075-8cw=100`.
+No Mac: Node em `.node/` (fora do Git; `export PATH="$PWD/.node/bin:$PATH"`), sem
+`.env.local` nem PowerShell — publicar com `gcloud run deploy` direto, usando a lista de `--update-secrets` do publicar.ps1.
 
 ## Comandos
 

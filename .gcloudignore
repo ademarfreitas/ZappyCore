@@ -23,6 +23,7 @@ testes/
 
 # Dependências e build
 node_modules/
+.node/
 dist/
 build/
 
