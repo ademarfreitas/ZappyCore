@@ -25,6 +25,7 @@
     "solicitacoes": "node --env-file=.env.local scripts/solicitacoes.mjs",
     "plano": "node --env-file=.env.local scripts/plano.mjs",
     "entrar": "node --env-file=.env.local scripts/entrar.mjs",
+    "conta-teste": "node --env-file=.env.local scripts/conta-teste.mjs",
     "envios": "node --env-file=.env.local scripts/envios.mjs",
     "admin": "node --env-file=.env.local scripts/admin.mjs",
     "sandbox": "node --env-file=.env.local scripts/sandbox.mjs",
