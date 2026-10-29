@@ -21,6 +21,8 @@ import { consulta } from './banco.js';
 import { resultado, competencia } from './consultas.js';
 import { narrativa } from './copiloto.js';
 import { registraAviso } from './avisos.js';
+import { planoDaCasa } from './assinatura.js';
+import { proativo } from './envios.js';
 
 const cent = (v) => Math.round(Number(v ?? 0) * 100) / 100;
 const reais = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -175,11 +177,13 @@ export async function mandaResumoDoMes(casa, hoje, envia, { ia = narrativa } = {
     aviso = await registraAviso(casa.id, { tipo: 'resumo_mes', texto, link: '/painel', importante: true });
     if (aviso.whatsapp) {
       const modelo = process.env.WHATSAPP_MODELO_RESUMO || null;
+      // proativo: conta no teto de WhatsApp da empresa; acima dele, fica só no painel (o aviso já está lá)
+      const env = proativo(casa.id, envia, await planoDaCasa(casa.id, hoje));
       for (const p of await donos(casa.id, hoje)) {
         let ok = false;
         try {
-          ok = p.na_janela ? await envia.texto(p.telefone, texto)
-            : modelo ? await envia.modelo(p.telefone, modelo, [p.nome || 'tudo bem', texto.split('\n').find((x) => x.startsWith('Faturou')) ?? 'o resumo do mês está no painel']) : false;
+          ok = p.na_janela ? await env.texto(p.telefone, texto)
+            : modelo ? await env.modelo(p.telefone, modelo, [p.nome || 'tudo bem', texto.split('\n').find((x) => x.startsWith('Faturou')) ?? 'o resumo do mês está no painel']) : false;
         } catch { ok = false; }
         if (ok) saiu++;
       }

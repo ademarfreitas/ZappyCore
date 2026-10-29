@@ -459,7 +459,24 @@ export function paginaNovaCampanha({ dono, plano, nonce, form, valores, erros = 
   return pagina(dono, plano, 'Nova campanha', corpo, nonce, SCRIPT_CAMPANHA);
 }
 
-export function paginaCampanha({ dono, plano, nonce, campanha, fila, retorno, podeEditar }) {
+/**
+ * O bloco "Mandar pelo Zappy" (créditos de campanha, creditos.js): quantos
+ * alcança, o saldo e o botão. `zappy` = { alvos, saldo, ligado, form, aviso }.
+ */
+function blocoZappy(campanha, zappy) {
+  if (!zappy) return '';
+  const { alvos, saldo, ligado, form, aviso } = zappy;
+  const usa = Math.min(alvos, Math.max(0, saldo));
+  const msg = aviso ? `<div class="feito" style="background:var(--entra-fundo);border:1px solid #CFE6DC;color:var(--entra-forte);border-radius:9px;padding:10px 14px;font-size:13.5px;margin-bottom:8px">${esc(aviso)}</div>` : '';
+  if (!ligado) return `<section class="cx" style="margin-top:16px"><h2 style="margin:0">Mandar pelo Zappy</h2><div class="dica">Em breve: a campanha sai sozinha, pelo número do Zappy, usando créditos. Por enquanto, use o botão de cada cliente (sai pelo seu WhatsApp, sem custo).</div></section>`;
+  return `<section class="cx" style="margin-top:16px">${msg}<h2 style="margin:0">Mandar pelo Zappy, de uma vez</h2>
+    <div class="dica" style="margin:4px 0 10px">Sai pelo número do Zappy para quem aceitou receber ofertas e ainda não recebeu: <b>${alvos}</b> ${alvos === 1 ? 'cliente' : 'clientes'}. Cada mensagem usa 1 crédito; você tem <b>${saldo}</b>. Se o WhatsApp recusar alguma, o crédito volta.</div>
+    ${alvos && usa ? `<form method="post" action="/crm/campanhas/${esc(campanha.id)}/zappy"><input type="hidden" name="form" value="${esc(form)}"><button class="bt3 forte" type="submit">Mandar para ${usa} (usa ${usa} ${usa === 1 ? 'crédito' : 'créditos'})</button> <a class="bt3" href="/creditos">Comprar créditos</a></form>`
+      : `<a class="bt3 forte" href="/creditos">${alvos ? 'Comprar créditos' : 'Ver créditos'}</a>`}
+  </section>`;
+}
+
+export function paginaCampanha({ dono, plano, nonce, campanha, fila, retorno, podeEditar, zappy = null }) {
   const enviados = fila.fila.filter((x) => x.enviado).length;
   const corpo = `<a class="volta" href="/crm/campanhas">← Campanhas</a>
   <div class="secao" style="margin-top:4px"><div><h1>${esc(campanha.nome)}</h1><div class="dica">${campanha.tipo === 'oferta' ? 'Oferta — só para quem aceitou' : 'Relacionamento'} · criada ${quando(campanha.criado_em)}</div></div></div>
@@ -475,6 +492,6 @@ export function paginaCampanha({ dono, plano, nonce, campanha, fila, retorno, po
     <details style="margin-bottom:8px"><summary class="dica" style="cursor:pointer">Ver a mensagem</summary><div style="white-space:pre-wrap;font-size:13.5px;background:#F7F9FC;border-radius:9px;padding:10px 12px;margin-top:6px">${esc(campanha.mensagem)}</div></details>
     ${fila.fila.map((x) => `<div class="acao-l"><div class="q"><div class="nm"><a href="/clientes/${esc(x.id)}">${esc(x.nome)}</a> ${seloSegmento(x.segmento)}</div><div class="ds">${x.enviado ? `✓ enviada ${quando(x.enviado)}` : 'ainda não'}</div></div>
       ${podeEditar ? `<a class="bt3 ${x.enviado ? 'mini' : 'zapc'}" href="/crm/campanhas/${esc(campanha.id)}/enviar/${esc(x.id)}" target="_blank" rel="noopener noreferrer">${x.enviado ? 'Reenviar' : '💬 Enviar'}</a>` : ''}</div>`).join('') || '<div class="vazio">Ninguém no grupo (ou ninguém com WhatsApp e aceite).</div>'}
-  </section>`;
+  </section>${podeEditar ? blocoZappy(campanha, zappy) : ''}`;
   return pagina(dono, plano, campanha.nome, corpo, nonce, 'document.querySelectorAll(\'a[href*="/enviar/"]\').forEach(function(a){a.addEventListener("click",function(){setTimeout(function(){location.reload();},1500);});});');
 }

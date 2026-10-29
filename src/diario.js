@@ -25,6 +25,8 @@ import { abreTarefa, atualizaTarefas, tarefasDaCasa } from './tarefas.js';
 import { planoDaCasa } from './assinatura.js';
 import { registraAviso } from './avisos.js';
 import { ehPrimeiroDiaUtil, mandaResumoDoMes } from './resumo-mes.js';
+import { proativo } from './envios.js';
+import { geraPropostas, textoDasPropostas } from './agentes.js';
 
 const cent = (v) => Math.round(Number(v ?? 0) * 100) / 100;
 const reais = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -160,7 +162,7 @@ export function textoDoDia(r, { nome = '', empresa = '' } = {}) {
 }
 
 /** O resumo em uma linha (o {{2}} da mensagem-modelo: a Meta não aceita quebra de linha). Puro. */
-export function linhaDoDia(r) {
+export function linhaDoDia(r, propostas = 0) {
   const p = [];
   p.push(`vendas ${reaisCurto(r.dia.receita)}${r.dia.variacaoPct !== null ? ` (${pctTxt(r.dia.variacaoPct)})` : ''}`);
   if (r.dia.vendas) p.push(`ticket ${reaisCurto(r.dia.ticket)}`);
@@ -170,6 +172,8 @@ export function linhaDoDia(r) {
   if (r.receber.vencido > 0) p.push(`vencido ${reaisCurto(r.receber.vencido)}`);
   if (r.estoqueCritico) p.push(`${r.estoqueCritico} produto${r.estoqueCritico === 1 ? '' : 's'} em estoque crítico`);
   p.push(r.totalDePontos ? `${r.totalDePontos} ponto${r.totalDePontos === 1 ? '' : 's'} de atenção` : 'nenhum alerta');
+  // o modelo não leva a lista: diz quantas e o dono responde "sugestões" (a resposta abre a janela)
+  if (propostas) p.push(`${propostas === 1 ? '1 sugestão' : `${propostas} sugestões`} para aprovar (responda sugestões)`);
   const s = p.join('; ');
   return (s.charAt(0).toUpperCase() + s.slice(1)).slice(0, 900);
 }
@@ -237,25 +241,36 @@ export async function mandaResumo(casa, hoje, envia, { plano = null, painel = nu
   const novo = (await consulta(
     `INSERT INTO envio_diario (casa_id, tipo, dia) VALUES ($1, 'resumo', $2) ON CONFLICT DO NOTHING RETURNING casa_id`, [casa.id, hoje])).rowCount;
   if (!novo) return { saiu: 0, ja: true };
-  let saiu = 0;
+  let saiu = 0, env = null, propostas = [];
   try {
+    const p = plano ?? await planoDaCasa(casa.id, hoje);
+    // proativo: conta no teto de WhatsApp da empresa (envios.js)
+    env = proativo(casa.id, envia, p);
     const acoes = painel ? (await painel(casa.id, hoje).catch(() => null))?.analise?.acoes ?? [] : [];
-    await alertasDaCasa(casa.id, hoje, { plano, acoes });
+    await alertasDaCasa(casa.id, hoje, { plano: p, acoes });
     const r = await dadosDoDia(casa.id, hoje);
+    // as propostas dos agentes vão DENTRO do resumo: nenhuma mensagem a mais (agentes.js)
+    propostas = await geraPropostas(casa.id, hoje, { plano: p }).catch((e) => { console.error('agentes:', e.message); return []; });
+    const blocoPropostas = textoDasPropostas(propostas);
     const modelo = process.env.WHATSAPP_MODELO_RESUMO || null;
     for (const d of await destinatarios(casa.id, cfg.para, hoje)) {
       let ok = false;
       try {
+        const texto = textoDoDia(r, { nome: d.nome, empresa: casa.negocio_nome ?? '' });
         ok = d.na_janela
-          ? await envia.texto(d.telefone, textoDoDia(r, { nome: d.nome, empresa: casa.negocio_nome ?? '' }))
-          : modelo ? await envia.modelo(d.telefone, modelo, [d.nome || 'tudo bem', linhaDoDia(r)]) : false;
+          ? await env.texto(d.telefone, blocoPropostas ? `${texto}\n\n${blocoPropostas}` : texto)
+          : modelo ? await env.modelo(d.telefone, modelo, [d.nome || 'tudo bem', linhaDoDia(r, propostas.length)]) : false;
       } catch { ok = false; }
       if (ok) saiu++;
     }
   } finally {
-    if (!saiu) await consulta(`DELETE FROM envio_diario WHERE casa_id = $1 AND tipo = 'resumo' AND dia = $2`, [casa.id, hoje]);
+    if (!saiu && env?.bloqueado) {
+      // acabaram as mensagens proativas do mês: o resumo fica no painel e não tenta de novo hoje
+      await registraAviso(casa.id, { tipo: 'resumo', link: propostas.length ? '/sugestoes' : '/painel', importante: false,
+        texto: `O resumo de hoje está no painel: as mensagens automáticas do Zappy deste mês acabaram e voltam no dia 1º.${propostas.length ? ` ${propostas.length === 1 ? 'Há 1 sugestão' : `Há ${propostas.length} sugestões`} esperando você em Sugestões.` : ''}` }).catch(() => {});
+    } else if (!saiu) await consulta(`DELETE FROM envio_diario WHERE casa_id = $1 AND tipo = 'resumo' AND dia = $2`, [casa.id, hoje]);
   }
-  return { saiu };
+  return { saiu, bloqueado: !!env?.bloqueado };
 }
 
 /**

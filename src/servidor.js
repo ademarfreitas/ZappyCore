@@ -39,7 +39,7 @@ import {
 import { consulta } from './banco.js';
 import { hoje as hojeNoBrasil } from './data.js';
 import { erroSemDados } from './log.js';
-import { pode, noLimite, textoTrancado, textoDosPlanos, RECURSOS, planoQueTem, podeLancar, textoSemPlano } from './planos.js';
+import { pode, noLimite, textoTrancado, textoDosPlanos, RECURSOS, planoQueTem, podeLancar, textoSemPlano, PLANOS } from './planos.js';
 import { planoDaCasa, iniciaTeste, quantos } from './assinatura.js';
 import { paginaPlanos } from './html-planos.js';
 import { paginaEmpresa } from './html-empresa.js';
@@ -48,7 +48,8 @@ import { paginaCliente } from './html-cliente.js';
 import { JS_MUNICIPIOS } from './municipios.js';
 import { ESTILO_CADASTRO, corpoConciliacao } from './html-cadastro.js';
 import { paginaEntrar, paginaSenha, paginaSegundaEtapa } from './html-login.js';
-import { estadoMfa, preparaMfa, confirmaMfa, desativaMfa, resolveDesafio } from './mfa.js';
+import { estadoMfa, preparaMfa, confirmaMfa, desativaMfa, resolveDesafio, mandaCodigoDoDesafio, infoDoDesafio } from './mfa.js';
+import { ERROS_DO_ENVIO as ERROS_DO_CODIGO } from './codigo-telefone.js';
 import { limpaCodigos, guardaEmail } from './login.js';
 import { entraComSenha, contaDe, defineSenha, MINUTOS_TRAVADO } from './senha.js';
 import { paginaTermos, paginaPrivacidade, textoDoAceite, BOTOES_ACEITE } from './juridico.js';
@@ -99,7 +100,13 @@ import { blocoCrmDaFicha } from './html-crm.js';
 import { fechamentoDoMes, textoDoFechamento } from './contabil/apuracao.js';
 import { assinaturaDaCasa, textoDaAssinatura } from './pagamento/assinaturas.js';
 import { primeirosPassos, ocultaPassos } from './passos.js';
-import { contaNoPlano, textoDoLimite, SEMPRE_LIBERADO } from './uso-whatsapp.js';
+import { contaNoPlano, textoDoLimite, SEMPRE_LIBERADO, avisaHoje, textoDoUsoJusto } from './uso-whatsapp.js';
+import { usoJusto, proativo, enviadasDaCasa, precos, cabeNoTeto } from './envios.js';
+import {
+  geraPropostas, decide as decideProposta, leResposta, textoDaLista, textoDaDecisao, historicoDePropostas, agentesDaCasa, salvaAgentes, tiposAtivos,
+  TIPOS as TIPOS_DE_AGENTE, ORDEM as ORDEM_DOS_AGENTES,
+} from './agentes.js';
+import { PACOTES, compraPacote, saldoDeCreditos, comprasDePacote, extratoDeCreditos } from './creditos.js';
 import { quemGere, empresasDoGrupo, consolidado, validaEmpresa, criaEmpresa, entraNaEmpresa } from './empresas.js';
 import { paginaEmpresas } from './html-empresas.js';
 import { dadosDoComando, lancamentosDaLinha } from './comando.js';
@@ -122,7 +129,7 @@ import { taxasContratadas, salvaTaxaContratada, apagaTaxaContratada } from './pd
 import { sugestoesDoExtrato, sugereRepasse, confirmaRepasse, desfazRepasse, repassesRecentes, aReceberPorDia } from './pdv/repasse.js';
 import { criaChave, chavesDaCasa, revogaChave, autentica as autenticaApi, respondeApi, criaWebhook, webhooksDaCasa, apagaWebhook, disparaEvento, entregaFila, EVENTOS as EVENTOS_API } from './api-publica.js';
 import { sugestoes, criaPedido, pedidosDaCasa, pedidoDaCasa, mudaSituacao, textoDoPedido as textoDoPedidoCompra } from './reposicao.js';
-import { paginaOrcamento, paginaProjecao, paginaMes, paginaTarefas, paginaAprovacoes, paginaAuditoria, paginaContratos, paginaComissoes, paginaConciliacao, paginaMaquininha, paginaIntegracoes, paginaReposicao } from './html-gestao2.js';
+import { paginaOrcamento, paginaProjecao, paginaMes, paginaTarefas, paginaAprovacoes, paginaAuditoria, paginaContratos, paginaComissoes, paginaConciliacao, paginaMaquininha, paginaIntegracoes, paginaReposicao, paginaSugestoes, paginaCreditos } from './html-gestao2.js';
 import { pedeAjuda, achaAjuda, textoDaAjuda } from './ajuda.js';
 import { depoimentosPublicados } from './depoimentos.js';
 import { codigoDoTexto, registraIndicacao, resumoDaIndicacao, textoDaIndicacao } from './indicacao.js';
@@ -349,6 +356,13 @@ async function responde(mensagem, valor) {
       if (u.acima) {
         console.warn('acima do limite de mensagens do plano');
         if (u.avisar) await enviaTexto(de, textoDoLimite(limite, plano, APP_URL));
+        return;
+      }
+      // plano sem limite: as respostas do mês não passam do uso justo (% do preço do plano, envios.js)
+      const justo = await usoJusto(quem.casa_id, plano, PLANOS[plano.codigo]?.mensal).catch(() => ({ acima: false }));
+      if (justo.acima) {
+        console.warn('acima do uso justo do WhatsApp');
+        if (await avisaHoje(quem.casa_id, hojeISO().slice(0, 7), hojeISO()).catch(() => false)) await enviaTexto(de, textoDoUsoJusto(APP_URL));
         return;
       }
     }
@@ -598,6 +612,18 @@ async function lancamento(telefone, texto, estado, { origem = 'texto', pronto = 
     const sim = mAprova[1].startsWith('aprov');
     const d = await decide(quem.casa_id, { numero: Number(mAprova[2]) }, sim, { pessoaId: quem.pessoa_id, acesso });
     return await enviaTexto(telefone, d.erro && !d.ok ? `⚠️ ${d.erro}` : sim ? `✅ Aprovação #${mAprova[2]} aprovada${d.resultado?.ok ? ' e executada.' : '.'}` : `Aprovação #${mAprova[2]} recusada.`);
+  }
+  // os agentes (agentes.js): "sugestões" lista as de hoje; "sim 1", "sim todas", "não 2" decidem
+  const respProposta = leResposta(cmd);
+  if (respProposta || /^(sugestoes|sugestao|minhas sugestoes|ver sugestoes|sugestoes de hoje)$/.test(cmd)) {
+    await guardaRascunho(telefone, estado, null);
+    if (await trancado('tarefas')) return;
+    const hoje = hojeISO();
+    if (!respProposta) return await enviaTexto(telefone, textoDaLista(await geraPropostas(quem.casa_id, hoje, { plano })));
+    const res = await decideProposta(quem.casa_id, respProposta, {
+      hoje, acesso, pessoaId: quem.pessoa_id, appUrl: APP_URL, envia: { texto: enviaTexto, modelo: enviaModelo },
+    });
+    return await enviaTexto(telefone, textoDaDecisao(res));
   }
   if (/^como (foi|esta|ta|anda|vai) (o |meu )?mes( ate agora)?$/.test(cmd) || /^resumo do mes$/.test(cmd)) {
     await guardaRascunho(telefone, estado, null);
@@ -2539,13 +2565,15 @@ function recursoDaRota(c) {
   if (c === '/conciliacao' || c === '/conciliacao/maquininha') return 'conciliacao';
   if (c === '/integracoes') return 'api';
   if (c === '/compras/reposicao') return 'reposicao';
+  if (c === '/sugestoes') return 'tarefas';
+  if (c === '/creditos') return 'crm';
   if (c === '/comissoes') return 'comissoes';
   if (c === '/fiscal' || c.startsWith('/fiscal/')) return 'fiscal';
   if (c === '/empresas' || c.startsWith('/empresas/')) return 'multiempresa';
   return null;
 }
 /** Sem plano ativo ainda dá para: ajustar os dados da empresa e mandar fatura (receber o que já existe). */
-const POST_EM_LEITURA = new Set(['/painel/passos/ocultar', '/avisos/lidos', '/empresa/avisos', '/empresa/resumo', '/empresa', '/empresa/logo', '/entrar', '/entrar/verificacao', '/conta/senha', '/conta/mfa', '/assinatura', '/assinatura/atualizar', '/assinatura/cancelar']);
+const POST_EM_LEITURA = new Set(['/painel/passos/ocultar', '/avisos/lidos', '/empresa/avisos', '/empresa/resumo', '/empresa', '/empresa/logo', '/entrar', '/entrar/verificacao', '/entrar/verificacao/whatsapp', '/conta/senha', '/conta/mfa', '/assinatura', '/assinatura/atualizar', '/assinatura/cancelar']);
 
 /** Id que não é de ninguém: vendedor sem funcionário ligado vê zero vendas, nunca todas. */
 const SEM_NINGUEM = '00000000-0000-0000-0000-000000000000';
@@ -3512,8 +3540,12 @@ async function entraComSenhaWeb(req, res) {
     return html(res, paginaEntrar({ erro: 'Muitas tentativas deste computador. Espere alguns minutos.', valor: email }), cabecalhosSeguros(null));
   }
   const r = await entraComSenha(email, f.get('senha') ?? '', req.headers['user-agent']);
-  // duas etapas ligada: falta o código do app
-  if (r.mfa) return html(res, paginaSegundaEtapa({ desafio: r.desafio }), cabecalhosSeguros(null));
+  // a segunda etapa (mfa.js): o código do app, ou o que foi para o WhatsApp
+  if (r.mfa) {
+    if (r.metodo === 'whatsapp') console.log('login com senha: código mandado no WhatsApp');
+    return html(res, paginaSegundaEtapa({ desafio: r.desafio, metodo: r.metodo, final: r.final,
+      erro: r.erroDoEnvio ? ERROS_DO_CODIGO[r.erroDoEnvio] ?? ERROS_DO_CODIGO.falhou : null }), cabecalhosSeguros(null));
+  }
   if (r.ok) {
     console.log('entrou com senha');
     res.writeHead(302, { location: '/painel', 'set-cookie': cookieDeSessao(r.sessao), 'cache-control': 'no-store' }).end();
@@ -3537,8 +3569,25 @@ async function segundaEtapaWeb(req, res) {
     res.writeHead(302, { location: '/painel', 'set-cookie': cookieDeSessao(r.sessao), 'cache-control': 'no-store' }).end();
     return;
   }
-  if (r.motivo === 'errado') return html(res, paginaSegundaEtapa({ desafio, erro: `Código errado. ${r.restam > 0 ? `Restam ${r.restam} tentativas.` : ''}` }), cabecalhosSeguros(null));
+  if (r.motivo === 'errado') {
+    const info = await infoDoDesafio(desafio);
+    return html(res, paginaSegundaEtapa({ desafio, metodo: info?.metodo ?? r.metodo, final: info?.final, erro: `Código errado. ${r.restam > 0 ? `Restam ${r.restam} tentativas.` : ''}` }), cabecalhosSeguros(null));
+  }
   html(res, paginaEntrar({ erro: 'A verificação expirou. Entre de novo com o e-mail e a senha.' }), cabecalhosSeguros(null));
+}
+
+/** POST /entrar/verificacao/whatsapp — manda (de novo) o código no WhatsApp; serve também a quem está sem o app. */
+async function codigoNoWhatsappWeb(req, res) {
+  if (!mesmaOrigem(req)) { res.writeHead(403).end(); return; }
+  const f = await campos(req);
+  if (!f) { res.writeHead(400).end(); return; }
+  const desafio = (f.get('desafio') ?? '').slice(0, 80);
+  if (ipAcimaDoLimite(req, 10, 15)) return html(res, paginaEntrar({ erro: 'Muitas tentativas deste computador. Espere alguns minutos.' }), cabecalhosSeguros(null));
+  const r = await mandaCodigoDoDesafio(desafio);
+  if (r.erro === 'expirado') return html(res, paginaEntrar({ erro: 'A verificação expirou. Entre de novo com o e-mail e a senha.' }), cabecalhosSeguros(null));
+  const info = await infoDoDesafio(desafio);
+  html(res, paginaSegundaEtapa({ desafio, metodo: info?.metodo ?? 'whatsapp', final: info?.final,
+    aviso: r.ok ? 'Código novo mandado no WhatsApp.' : null, erro: r.erro ? ERROS_DO_CODIGO[r.erro] : null }), cabecalhosSeguros(null));
 }
 
 /** POST /conta/mfa — ligar (preparar + confirmar) ou desligar as duas etapas. */
@@ -3779,6 +3828,41 @@ async function gestao2Web(req, res, url) {
     const equipe = (await consulta(`SELECT id, nome FROM funcionario WHERE casa_id = $1 AND ativo ORDER BY nome`, [dono.casaId])).rows;
     return mostra(paginaTarefas({ dono, plano, tarefas, equipe, form, filtro: s, aviso: { encaminhar: 'Enviada no WhatsApp.', feita: 'Tarefa concluída.', nova: 'Tarefa criada.' }[feito] ?? null }));
   }
+  if (c === '/sugestoes') {
+    // os agentes (agentes.js): aprovar e recusar pede a permissão de cada tipo (conferida no decide); ligar e desligar é do dono
+    const podeConfigurar = dono.acesso.pode('empresa');
+    let erro = null;
+    if (campos) {
+      const acao = campos.get('acao');
+      if (acao === 'config') {
+        if (!podeConfigurar) { res.writeHead(403).end(); return; }
+        await salvaAgentes(dono.casaId, campos);
+        return volta('/sugestoes?feito=config');
+      }
+      const res0 = await decideProposta(dono.casaId, { numeros: [Number(campos.get('numero'))], sim: acao === 'sim' }, {
+        hoje, acesso: dono.acesso, pessoaId: dono.pessoaId, appUrl: '', envia: { texto: enviaTexto, modelo: enviaModelo },
+      });
+      const r = res0[0];
+      if (r?.ok) return volta(`/sugestoes?feito=${r.texto === 'recusada' ? 'recusada' : 'aprovada'}`);
+      erro = r?.erro ?? 'Sugestão não encontrada.';
+    }
+    const [pend, historico, cfg, enviadas, pr] = await Promise.all([
+      geraPropostas(dono.casaId, hoje, { plano }), historicoDePropostas(dono.casaId), agentesDaCasa(dono.casaId), enviadasDaCasa(dono.casaId), precos(),
+    ]);
+    const teto = cabeNoTeto(enviadas, plano, 0, pr);
+    return mostra(paginaSugestoes({ dono, plano, hoje: pend, historico, cfg, tipos: TIPOS_DE_AGENTE, ordem: ORDEM_DOS_AGENTES, ativos: tiposAtivos({ ligado: true, tipos: Object.fromEntries(ORDEM_DOS_AGENTES.map((t) => [t, true])) }, plano),
+      podeConfigurar, teto, form, erro, aviso: { config: 'Agentes salvos.', aprovada: 'Sugestão aprovada: o resultado está em "Últimas sugestões".', recusada: 'Sugestão recusada.' }[feito] ?? null }));
+  }
+  if (c === '/creditos') {
+    let erro = null;
+    if (campos) {
+      const r = await compraPacote(dono.casaId, campos.get('pacote'), hoje);
+      if (r.link) { res.writeHead(303, { location: r.link, 'cache-control': 'no-store' }).end(); return; }
+      erro = r.falta === 'documento' ? 'Para comprar, preencha o CNPJ ou CPF da empresa em Minha Empresa.' : r.erro ?? 'Não consegui abrir a cobrança.';
+    }
+    const [saldo, compras, extrato] = await Promise.all([saldoDeCreditos(dono.casaId), comprasDePacote(dono.casaId), extratoDeCreditos(dono.casaId)]);
+    return mostra(paginaCreditos({ dono, plano, saldo, pacotes: PACOTES, compras, extrato, ligado: !!process.env.WHATSAPP_MODELO_CAMPANHA, form, erro }));
+  }
   if (c === '/aprovacoes') {
     const alc = await alcadasDaCasa(dono.casaId);
     let erro = null;
@@ -3965,7 +4049,17 @@ async function gestao2Web(req, res, url) {
 }
 
 /** As rotas de gestão2 (para o despacho). */
-const ROTAS_GESTAO2 = new Set(['/gerencial/orcamento', '/gerencial/projecao', '/gerencial/mes', '/tarefas', '/aprovacoes', '/auditoria', '/contratos', '/comissoes', '/conciliacao', '/conciliacao/maquininha', '/integracoes', '/compras/reposicao']);
+const ROTAS_GESTAO2 = new Set(['/gerencial/orcamento', '/gerencial/projecao', '/gerencial/mes', '/tarefas', '/sugestoes', '/creditos', '/aprovacoes', '/auditoria', '/contratos', '/comissoes', '/conciliacao', '/conciliacao/maquininha', '/integracoes', '/compras/reposicao']);
+
+/**
+ * Aviso que o Zappy manda sozinho ao titular (alerta, régua): proativo, conta
+ * no teto de WhatsApp da empresa (envios.js). Acima do teto, fica só no painel.
+ */
+async function avisaTitular(casaId, texto) {
+  const t = (await consulta("SELECT telefone FROM pessoa WHERE casa_id = $1 AND papel = 'titular' AND telefone IS NOT NULL LIMIT 1", [casaId])).rows[0]?.telefone;
+  if (!t) return;
+  await proativo(casaId, { texto: enviaTexto }, await planoDaCasa(casaId, hojeISO())).texto(t, texto);
+}
 
 /** Avisa os aprovadores (titular e, se a empresa permitir, gerentes) no WhatsApp. */
 async function avisaAprovadores(casaId, a, quem) {
@@ -4052,7 +4146,7 @@ function estoqueWeb() {
 /** O CRM (crm/web.js). Montado na primeira vez que é pedido. */
 let rotasDeCrm = null;
 function crmWeb() {
-  rotasDeCrm ??= rotasDoCrm({ donoOuEntrar, html, tokenDoForm, corpoCru, corpoRecusado, cabecalhosSeguros, hojeISO });
+  rotasDeCrm ??= rotasDoCrm({ donoOuEntrar, html, tokenDoForm, corpoCru, corpoRecusado, cabecalhosSeguros, hojeISO, envia: { texto: enviaTexto, modelo: enviaModelo } });
   return rotasDeCrm;
 }
 
@@ -4230,6 +4324,7 @@ const servidor = http.createServer(async (req, res) => {
     if (temBanco() && req.method === 'POST' && url.pathname === '/entrar') return await entraComSenhaWeb(req, res);
     if (temBanco() && req.method === 'POST' && url.pathname === '/conta/senha') return await senhaWeb(req, res, url);
     if (temBanco() && req.method === 'POST' && url.pathname === '/entrar/verificacao') return await segundaEtapaWeb(req, res);
+    if (temBanco() && req.method === 'POST' && url.pathname === '/entrar/verificacao/whatsapp') return await codigoNoWhatsappWeb(req, res);
     if (temBanco() && req.method === 'POST' && url.pathname === '/conta/mfa') return await mfaWeb(req, res);
 
     res.writeHead(404).end();
@@ -4325,10 +4420,7 @@ servidor.listen(PORTA, () => {
   if (temBanco() && process.env.REGUA_COBRANCA === '1') {
     const cobra = () => rodaRegua(hojeISO(), { modelo: enviaModelo }, {
       appUrl: APP_URL,
-      avisa: async (casaId, texto) => {
-        const t = (await consulta("SELECT telefone FROM pessoa WHERE casa_id = $1 AND papel = 'titular' AND telefone IS NOT NULL LIMIT 1", [casaId])).rows[0]?.telefone;
-        if (t) await enviaTexto(t, texto);
-      },
+      avisa: avisaTitular,
     }).then((r) => { if (r.enviadas || r.aguardando || r.falharam) console.log(`régua de cobrança: ${r.enviadas} enviadas, ${r.aguardando} para aprovar, ${r.falharam} falharam`); })
       .catch((e) => console.error('régua de cobrança falhou:', e.message));
     setTimeout(cobra, 150_000).unref();
@@ -4339,10 +4431,7 @@ servidor.listen(PORTA, () => {
   if (temBanco() && process.env.RESUMO_DIARIO === '1') {
     const agenda = () => rodaAgenda(hojeISO(), { texto: enviaTexto, modelo: enviaModelo }, {
       painel: (casaId, hoje) => dadosDoPainel(casaId, hoje),
-      avisa: async (casaId, texto) => {
-        const t = (await consulta("SELECT telefone FROM pessoa WHERE casa_id = $1 AND papel = 'titular' AND telefone IS NOT NULL LIMIT 1", [casaId])).rows[0]?.telefone;
-        if (t) await enviaTexto(t, texto);
-      },
+      avisa: avisaTitular,
     }).then((r) => { if (r.resumos || r.alertas) console.log(`agenda: ${r.resumos} resumo(s), ${r.alertas} alerta(s) novo(s)`); })
       .catch((e) => console.error('agenda falhou:', e.message));
     setTimeout(agenda, 90_000).unref();

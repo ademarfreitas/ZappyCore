@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { contaEnvio } from './envios.js';
+import { contaEnvio, remetente } from './envios.js';
 
 const APP_SECRET = process.env.META_APP_SECRET;
 const TOKEN = process.env.WHATSAPP_TOKEN;
@@ -56,8 +56,10 @@ async function envia(corpo) {
     console.error('Meta recusou o envio:', resposta.status, [e.type, e.code, e.error_subcode].filter(Boolean).join(' · ') || 'sem código');
     return false;
   }
-  // cada mensagem entregue à Meta é cobrada (serviço) ou é modelo: conta por empresa (envios.js)
-  await contaEnvio(numeroId, corpo.to, corpo.type === 'template' ? 'modelo' : 'servico')
+  // cada mensagem entregue à Meta é cobrada (serviço) ou é modelo: conta por empresa (envios.js).
+  // O envio proativo e a campanha dizem de qual empresa são (quem recebe pode ser o cliente da loja).
+  const r = remetente.getStore();
+  await contaEnvio(numeroId, corpo.to, r?.tipo ?? (corpo.type === 'template' ? 'modelo' : 'servico'), r?.casaId ?? null)
     .catch((e2) => console.error('contagem de envio falhou:', e2.message));
   return true;
 }

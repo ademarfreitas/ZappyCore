@@ -244,11 +244,31 @@ function blocoLinks(links, novoLink, contador) {
     <form method="post" action="/contador/link" style="margin-top:10px"><input type="hidden" name="form" value="${esc(links.form ?? '')}"><button class="bt" type="submit">${ic('mais', 16)}&nbsp;Criar link para o contador</button></form></section>`;
 }
 
+/** O escritório de contabilidade conectado (painel do contador, contabil/escritorio.js). */
+function blocoEscritorio(escritorio, achado, form) {
+  const campo = `<input type="hidden" name="form" value="${esc(form)}">`;
+  const procurar = (rotulo) => `<form method="post" action="/contador/escritorio" style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">${campo}
+      <input type="hidden" name="acao" value="procurar">
+      <label style="display:flex;flex-direction:column;gap:4px;font-size:13px">Código do escritório<input name="codigo" maxlength="12" autocomplete="off" style="text-transform:uppercase;width:160px" required></label>
+      <button class="bt2" type="submit">${rotulo}</button></form>`;
+  const confirma = achado ? `<div class="alerta-f info" style="margin-top:12px"><div style="min-width:0;width:100%"><b>Conectar ${esc(achado.nome)}?</b>
+      O escritório passa a ver os números desta empresa (só leitura), baixar o pacote do mês e fechar o mês. Você desconecta quando quiser.
+      <form method="post" action="/contador/escritorio" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">${campo}<input type="hidden" name="acao" value="conectar"><input type="hidden" name="codigo" value="${esc(achado.codigo)}">
+      <button class="bt" type="submit">Conectar</button><a class="bt2" href="/contador#escritorio">Agora não</a></form></div></div>` : '';
+  const atual = escritorio
+    ? `<div class="link-c" style="margin-top:12px"><span><b>${esc(escritorio.nome)}</b> · conectado em ${dataBR(new Date(escritorio.conectado_em).toISOString().slice(0, 10))}</span>
+      <form method="post" action="/contador/escritorio" style="margin:0">${campo}<input type="hidden" name="acao" value="desconectar"><button class="bt2" type="submit">Desconectar</button></form></div>`
+    : '';
+  return `<section class="cx" id="escritorio"><h2>Escritório de contabilidade</h2>
+    <div class="dica">Se o seu contador usa o painel do contador do Zappy Core, conecte o escritório dele com o código que ele passar. Ele vê esta empresa junto com as outras que atende, sem você precisar mandar link todo mês.</div>
+    ${atual}${confirma}${procurar(escritorio ? 'Trocar de escritório' : 'Procurar')}</section>`;
+}
+
 /**
  * A tela. `publico` = a do contador (link): sem configuração, sem links,
  * downloads pelo caminho do link.
  */
-export function paginaContador({ dono = null, plano = null, f, ano, hoje, form = '', nonce = null, links = [], novoLink = null, aviso = null, erro = null, publico = false, base = '/contador', empresa = null, fechamento = null }) {
+export function paginaContador({ dono = null, plano = null, f, ano, hoje, form = '', nonce = null, links = [], novoLink = null, aviso = null, erro = null, publico = false, base = '/contador', empresa = null, fechamento = null, escritorio = null, escritorioAchado = null }) {
   const regime = f.cfg.regime;
   const especificos = regime === 'mei' ? blocosMei(f, ano, publico, base) : regime === 'simples' ? blocosSimples(f, publico) : regime === 'autonomo' ? blocoCarneLeao(f) : '';
   if (links && !publico) links.form = form;
@@ -268,6 +288,7 @@ export function paginaContador({ dono = null, plano = null, f, ano, hoje, form =
     <a href="${esc(base)}/mapa?mes=${esc(f.mes.chave)}">Ver e ajustar o plano de contas</a></div></section>
   ${especificos}
   ${publico ? '' : blocoConfig(f, form)}
+  ${publico ? '' : blocoEscritorio(escritorio, escritorioAchado, form)}
   ${publico ? '' : blocoLinks(links, novoLink, f.cfg)}
   <p class="fontes">Regras usadas (conferidas em set/2026): ${Object.values(FONTES).map(esc).join(' · ')}. Estimativas de imposto são referência para planejar; a apuração oficial é do contador.</p>
 </main>`;

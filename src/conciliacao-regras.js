@@ -175,13 +175,25 @@ async function pendentes(casaId) {
  * lançamento sugerido (dando baixa se estava em aberto) ou cria o da regra.
  * Um lançamento serve a uma linha só: a de nota maior fica com ele.
  */
-export async function aceitaEmLote(casaId, { minimo = LOTE_MINIMO, pessoaId = null } = {}) {
+/** As linhas que o lote aceitaria: [{ l, s }], a nota maior primeiro. */
+async function filaDoLote(casaId, minimo) {
   const linhas = await pendentes(casaId);
+  if (!linhas.length) return [];
   const sug = await sugestoesPontuadas(casaId, linhas);
   // o depósito da maquininha vai pelo repasse (pdv/repasse.js): regra nenhuma cria lançamento para ele
   const cartao = await sugestoesDoExtrato(casaId, linhas);
-  const fila = linhas.map((l) => ({ l, s: sug.get(l.id)?.sugestao })).filter((x) => x.s && x.s.confianca >= minimo && !(x.s.tipo === 'regra' && cartao.has(x.l.id)))
+  return linhas.map((l) => ({ l, s: sug.get(l.id)?.sugestao })).filter((x) => x.s && x.s.confianca >= minimo && !(x.s.tipo === 'regra' && cartao.has(x.l.id)))
     .sort((a, b) => b.s.confianca - a.s.confianca);
+}
+
+/** Quantas linhas o "aceitar em lote" pegaria agora, e quanto somam (para a proposta do agente). */
+export async function previaDoLote(casaId, { minimo = LOTE_MINIMO } = {}) {
+  const fila = await filaDoLote(casaId, minimo);
+  return { quantas: fila.length, valor: cent(fila.reduce((s, x) => s + Math.abs(Number(x.l.valor)), 0)) };
+}
+
+export async function aceitaEmLote(casaId, { minimo = LOTE_MINIMO, pessoaId = null } = {}) {
+  const fila = await filaDoLote(casaId, minimo);
   let feitas = 0, criadas = 0;
   // linha de mês fechado (fechamento.js): o banco recusa; o lote pula ela e segue com as outras
   const tenta = (f) => f().catch((e) => { if (ehMesFechado(e)) return { erro: mensagemMesFechado(e) }; throw e; });

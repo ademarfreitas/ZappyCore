@@ -9,6 +9,7 @@
  *   POST /contador/link/<id>/cancelar      cancela
  *   POST /contador/fechar · /reabrir       fecha o mês / reabre (só o dono) — fechamento.js
  *   GET  /contador/mapa  POST              o plano de contas (mapa.js)
+ *   POST /contador/escritorio              conecta (procurar → confirmar) ou desconecta o escritório de contabilidade (escritorio.js)
  *   GET  /c/<código>[?mes=] · /pacote.zip · /relatorio-mei · /mapa   o acesso do contador
  *   POST /c/<código>/mapa                  o contador troca o plano de contas (a única escrita do link)
  *   POST /c/<código>/fechar                o contador fecha o mês (não reabre)
@@ -26,6 +27,7 @@ import { paginaContador, relatorioMensalMei } from '../html-contador.js';
 import { mapaDaCasa, salvaMapa, lancamentosContabeis } from './mapa.js';
 import { paginaMapaContabil } from '../html-mapa-contabil.js';
 import { checklistDoMes, mesEstaFechado, mesesFechados, fechaMes, reabreMes } from '../fechamento.js';
+import { escritorioDaEmpresa, escritorioPorCodigo, conectaEscritorio, desconectaEscritorio } from './escritorio.js';
 
 const DIAS_DO_LINK = 30;
 const hash = (t) => createHash('sha256').update(String(t)).digest('hex');
@@ -49,13 +51,13 @@ export function rotasDoContador(d) {
   async function tela(req, res, url, dono, extra = {}) {
     const hoje = hojeISO();
     const chave = mesValido(url.searchParams.get('mes'), hoje);
-    const [f, links, fech] = await Promise.all([fechamentoDoMes(dono.casaId, chave), linksDa(dono.casaId), fechamentoDaTela(dono.casaId, chave, hoje)]);
+    const [f, links, fech, escritorio] = await Promise.all([fechamentoDoMes(dono.casaId, chave), linksDa(dono.casaId), fechamentoDaTela(dono.casaId, chave, hoje), escritorioDaEmpresa(dono.casaId)]);
     const ano = f.cfg.regime === 'mei' ? await resumoDoAno(dono.casaId, Number(chave.slice(0, 4))) : null;
     const n = nonce();
     fech.podeReabrir = !!dono.acesso?.titular;
     html(res, paginaContador({ dono, plano: dono.plano, f, ano, hoje, form: tokenDoForm(req), nonce: n, links, fechamento: fech,
-      novoLink: extra.novoLink ?? null, erro: extra.erro ?? null,
-      aviso: extra.aviso ?? { salvo: 'Configuração salva.', cancelado: 'Link cancelado.', fechado: 'Mês fechado. Nada com data nele muda até o dono reabrir.', reaberto: 'Mês reaberto. A reabertura ficou na auditoria.' }[url.searchParams.get('feito')] ?? null }), cabecalhosSeguros(n));
+      novoLink: extra.novoLink ?? null, erro: extra.erro ?? null, escritorio, escritorioAchado: extra.escritorioAchado ?? null,
+      aviso: extra.aviso ?? { salvo: 'Configuração salva.', cancelado: 'Link cancelado.', fechado: 'Mês fechado. Nada com data nele muda até o dono reabrir.', reaberto: 'Mês reaberto. A reabertura ficou na auditoria.', conectado: 'Escritório conectado. Ele já vê esta empresa no painel do contador.', desconectado: 'Escritório desconectado. Ele não vê mais esta empresa.' }[url.searchParams.get('feito')] ?? null }), cabecalhosSeguros(n));
   }
 
   // o bloco "Fechamento do mês": fechado ou não, o checklist e os meses fechados
@@ -220,6 +222,31 @@ export function rotasDoContador(d) {
         : await reabreMes(dono.casaId, chave, { pessoaId: dono.pessoaId, titular: !!dono.acesso?.titular });
       if (r.ok) { vai(res, `/contador?mes=${chave}&feito=${c === '/contador/fechar' ? 'fechado' : 'reaberto'}#fechamento`); return true; }
       await tela(Object.assign(req, { method: 'GET' }), res, new URL(`/contador?mes=${encodeURIComponent(chave)}`, 'http://x'), dono, { erro: r.erro });
+      return true;
+    }
+    if (post && c === '/contador/escritorio') {
+      const f = await formulario(req, res);
+      if (!f) return true;
+      const reabre = (extra) => tela(Object.assign(req, { method: 'GET' }), res, new URL('/contador', 'http://x'), dono, extra);
+      const acao = f.get('acao');
+      if (acao === 'desconectar') {
+        await desconectaEscritorio(dono.casaId, { pessoaId: dono.pessoaId });
+        vai(res, '/contador?feito=desconectado#escritorio');
+        return true;
+      }
+      if (acao === 'procurar') {
+        // mostra o nome antes de conectar: código digitado errado não entrega a empresa a outro escritório
+        const e = await escritorioPorCodigo(f.get('codigo'));
+        await reabre(e ? { escritorioAchado: { nome: e.nome, codigo: e.codigo } } : { erro: 'Não achei um escritório de contabilidade com esse código. Confira com o seu contador.' });
+        return true;
+      }
+      if (acao === 'conectar') {
+        const r = await conectaEscritorio(dono.casaId, f.get('codigo'), { pessoaId: dono.pessoaId });
+        if (r.erro) { await reabre({ erro: r.erro }); return true; }
+        vai(res, '/contador?feito=conectado#escritorio');
+        return true;
+      }
+      res.writeHead(400).end();
       return true;
     }
     const cancelar = c.match(/^\/contador\/link\/([0-9a-f-]{36})\/cancelar$/);

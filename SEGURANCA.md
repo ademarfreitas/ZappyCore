@@ -19,6 +19,20 @@
   responde **a mesma tela** exista ou não o cadastro: a página não serve para
   descobrir se um número é cliente. Formulário de outro site é recusado pela
   conferência de origem, e o cookie de sessão é `HttpOnly; Secure; SameSite`
+- **Entrar com e-mail e senha: sempre em duas etapas** (decisão de 29/10/2026).
+  Quem ligou o app autenticador digita o código do app; os outros donos e
+  funcionários recebem um código de 6 dígitos no WhatsApp (`mfa.js`,
+  `codigo-telefone.js`): só o hash fica no banco, amarrado ao desafio; 5
+  minutos, 5 tentativas, até 3 envios com 30 s entre eles. "Estou sem o app"
+  troca o desafio para o código no WhatsApp. O link mágico continua entrando
+  direto (quem o recebe já provou que tem o telefone). Canal: WhatsApp (modelo
+  de autenticação `WHATSAPP_MODELO_CODIGO`); SMS ficou de reserva, sem provedor.
+- **Contador e parceiros** entram em `/parceiro/entrar` com e-mail, senha e
+  código no WhatsApp, sempre (`parceiro-acesso.js`). A primeira senha nasce do
+  link secreto do painel (gerado no console) e só vale com o código; depois
+  disso o link não abre mais o painel — um link novo do console só serve para
+  criar outra senha. Sessão de 12 h, cookie `Path=/parceiro; HttpOnly; Secure;
+  SameSite=Strict`, e todo POST confere a origem.
 
 ## A sutileza que muda o regime legal
 

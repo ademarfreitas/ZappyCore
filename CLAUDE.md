@@ -106,6 +106,7 @@ conferir as páginas no ar → commit/push (combinado).
 ## Documentos
 
 PLANOS.md · PDV.md · FISCAL.md · FISCAL-DIRETO.md · ASSINATURA.md · CONTADOR.md ·
+AGENTES.md (custo do WhatsApp, sugestões, créditos de campanha) ·
 CRM.md · SEGURANCA.md · INFRA.md · AUDITORIA-2026-10-05.md (achados e correções) ·
 CONCORRENTES.md (mercado brasileiro) · SIMULACAO-CUSTOS-2026-10.md ·
 PROPOSTA-ESTRATEGICA-2026-10.md · TESTES-ENTERPRISE.md · TESTES-BETA.md.

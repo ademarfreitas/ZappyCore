@@ -57,4 +57,6 @@ export const ARQUIVOS_COM_BANCO = [
   'regua-banco.test.mjs',
   'boleto-banco.test.mjs',
   'custo-devolucao-banco.test.mjs',
+  'agentes-banco.test.mjs',
+  'escritorio-banco.test.mjs',
 ];

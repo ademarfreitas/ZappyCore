@@ -29,7 +29,7 @@
  */
 import { consulta } from './banco.js';
 import { PLANOS, planoEfetivo, diasAte } from './planos.js';
-import { FRANQUIA, PRECO_MENSAGEM } from './envios.js';
+import { FRANQUIA, PRECO_MENSAGEM, PRECO_MARKETING, USO_JUSTO_PCT } from './envios.js';
 
 // ------------------------------------------------------------ acesso
 
@@ -54,7 +54,9 @@ export const PARAMETROS_PADRAO = {
   meta_preco_mensagem: PRECO_MENSAGEM,   // R$ por resposta do bot (mensagem de serviço), Brasil
   meta_franquia: FRANQUIA,               // respostas grátis por mês, por número
   meta_cobra_desde: '2026-10-01',        // antes disso a Meta não cobrava a resposta
-  claude_entrada_usd_milhao: 4,          // Claude Opus 5.5 (o principal da leitura; o rápido entra convertido a este preço)
+  meta_preco_marketing: PRECO_MARKETING, // R$ por mensagem de marketing (campanha com crédito)
+  whatsapp_uso_justo_pct: USO_JUSTO_PCT, // % do preço do plano que as respostas podem custar no mês
+  claude_entrada_usd_milhao: 4,         // Claude Opus 5.5 (o principal da leitura; o rápido entra convertido a este preço)
   claude_saida_usd_milhao: 20,
   groq_audio_usd_hora: 0.04,             // Whisper large-v3-turbo, transcrição de áudio
   nota_fiscal_reais: 0.14,               // Focus NFe, por nota de produção
@@ -64,6 +66,8 @@ export const PARAMETROS = {
   meta_preco_mensagem: { rotulo: 'Meta: R$ por resposta do bot', min: 0, max: 5 },
   meta_franquia: { rotulo: 'Meta: respostas grátis por mês', min: 0, max: 1000000, inteiro: true },
   meta_cobra_desde: { rotulo: 'Meta: cobra as respostas a partir de', data: true },
+  meta_preco_marketing: { rotulo: 'Meta: R$ por mensagem de marketing (campanha)', min: 0, max: 5 },
+  whatsapp_uso_justo_pct: { rotulo: 'Uso justo: % do plano que as respostas podem custar no mês (0 = sem trava)', min: 0, max: 100 },
   claude_entrada_usd_milhao: { rotulo: 'Claude: US$ por milhão de tokens de entrada', min: 0, max: 1000 },
   claude_saida_usd_milhao: { rotulo: 'Claude: US$ por milhão de tokens de saída', min: 0, max: 1000 },
   groq_audio_usd_hora: { rotulo: 'Groq: US$ por hora de áudio', min: 0, max: 100 },
@@ -143,14 +147,16 @@ export async function removeCustoFixo(id) {
  * `opcoes`: { totalServico (respostas de todos no mês), par (premissas), mes ('YYYY-MM') }.
  * Aceita só o número (totalServico), com as premissas padrão.
  */
-export function custoDoCliente({ servico = 0, modelo = 0, tokensEntrada = 0, tokensSaida = 0, segundosAudio = 0, notas = 0 }, opcoes = {}) {
+export function custoDoCliente({ servico = 0, modelo = 0, proativo = 0, marketing = 0, tokensEntrada = 0, tokensSaida = 0, segundosAudio = 0, notas = 0 }, opcoes = {}) {
   const o = typeof opcoes === 'number' ? { totalServico: opcoes } : opcoes;
   const par = o.par ?? PARAMETROS_PADRAO;
   const total = o.totalServico ?? servico;
   const cobra = !o.mes || `${o.mes}-01` >= String(par.meta_cobra_desde);
   const pagas = cobra ? Math.max(0, total - par.meta_franquia) : 0;
   const respostas = total > 0 ? servico * (pagas / total) * par.meta_preco_mensagem : 0;
-  const modelos = modelo * par.meta_preco_mensagem;
+  // o que o Zappy manda por conta própria (resumo, alerta, proposta, régua) conta inteiro; a
+  // campanha paga com crédito, pelo preço de marketing (o crédito vendido cobre — creditos.js)
+  const modelos = (modelo + proativo) * par.meta_preco_mensagem + marketing * (par.meta_preco_marketing ?? PRECO_MARKETING);
   const iaFoto = ((tokensEntrada / 1e6) * par.claude_entrada_usd_milhao + (tokensSaida / 1e6) * par.claude_saida_usd_milhao) * par.cambio_usd;
   const iaAudio = (segundosAudio / 3600) * par.groq_audio_usd_hora * par.cambio_usd;
   const fiscal = notas * par.nota_fiscal_reais;
@@ -265,6 +271,10 @@ export function triagem(c) {
   if (c.receita > 0 && c.custo.total > c.receita) {
     add('margem', 2, `Custa ${reais(c.custo.total)} no mês e paga ${reais(c.receita)}.`,
       'Rever: uso muito acima do plano (fotos, áudios, mensagens).', null);
+  } else if (c.receita > 0 && c.custo.whatsapp > c.receita * 0.15) {
+    // o WhatsApp sozinho passou de 15% do que a empresa paga: o uso justo trava em 30% (envios.js)
+    add('margem', 2, `WhatsApp custou ${reais(c.custo.whatsapp)} no mês (${Math.round((c.custo.whatsapp / c.receita) * 100)}% do que paga).`,
+      'Acompanhar: muitas respostas do bot ou muito envio proativo. O uso justo trava as respostas em 30% do plano.', null);
   } else if (c.receita === 0 && c.custo.total >= 5) {
     add('margem', 3, `Sem receita e já custou ${reais(c.custo.total)} no mês.`, 'Acompanhar: uso alto em teste ou sem plano.', null);
   }
@@ -305,7 +315,8 @@ export async function clientes(hoje, { mes = hoje.slice(0, 7), incluiTeste = fal
                COUNT(DISTINCT a.dia) FILTER (WHERE a.dia > $2::date - 30) AS dias30,
                MAX(a.dia)::text AS ultimo
           FROM ativ a WHERE a.dia <= $2::date GROUP BY 1),
-      e AS (SELECT casa_id, SUM(enviadas) FILTER (WHERE tipo = 'servico') AS servico, SUM(enviadas) FILTER (WHERE tipo = 'modelo') AS modelo
+      e AS (SELECT casa_id, SUM(enviadas) FILTER (WHERE tipo = 'servico') AS servico, SUM(enviadas) FILTER (WHERE tipo = 'modelo') AS modelo,
+                   SUM(enviadas) FILTER (WHERE tipo = 'proativo') AS proativo, SUM(enviadas) FILTER (WHERE tipo = 'marketing') AS marketing
               FROM envio_mes WHERE mes = $1::date GROUP BY 1),
       ia AS (SELECT casa_id, fotos, audios, segundos_audio, tokens_entrada, tokens_saida FROM uso_ia WHERE mes = $1::date),
       nf AS (SELECT casa_id,
@@ -383,7 +394,7 @@ function montaCliente(x, hoje, servicoDoNumero, par, mes) {
   const s = saude({ diasSemUso, dias14: num(x.dias14), modulos: modulos.length, situacao });
   const pagoDesde = x.primeiro_pagamento ?? (plano.contratado && plano.desde ? plano.desde : null);
   const receita = receitaMensal(plano);
-  const uso = { servico: num(x.servico), modelo: num(x.modelo), tokensEntrada: num(x.tokens_entrada), tokensSaida: num(x.tokens_saida),
+  const uso = { servico: num(x.servico), modelo: num(x.modelo), proativo: num(x.proativo), marketing: num(x.marketing), tokensEntrada: num(x.tokens_entrada), tokensSaida: num(x.tokens_saida),
     segundosAudio: num(x.segundos_audio), notas: num(x.notas) };
   const custo = custoDoCliente(uso, { totalServico: servicoDoNumero, par, mes });
   const lim = plano.limites ?? {};
@@ -538,9 +549,11 @@ export async function historicoDeCustos(hoje, par) {
   return meses.map((m) => {
     const servico = Number(env.rows.find((x) => x.mes === m && x.tipo === 'servico')?.n ?? 0);
     const modelo = Number(env.rows.find((x) => x.mes === m && x.tipo === 'modelo')?.n ?? 0);
+    const proativo = Number(env.rows.find((x) => x.mes === m && x.tipo === 'proativo')?.n ?? 0);
+    const marketing = Number(env.rows.find((x) => x.mes === m && x.tipo === 'marketing')?.n ?? 0);
     const i = ia.rows.find((x) => x.mes === m) ?? {};
     const notas = Number(nf.rows.find((x) => x.mes === m)?.n ?? 0);
-    const c = custoDoCliente({ servico, modelo, tokensEntrada: Number(i.te ?? 0), tokensSaida: Number(i.ts ?? 0), segundosAudio: Number(i.sa ?? 0), notas },
+    const c = custoDoCliente({ servico, modelo, proativo, marketing, tokensEntrada: Number(i.te ?? 0), tokensSaida: Number(i.ts ?? 0), segundosAudio: Number(i.sa ?? 0), notas },
       { totalServico: servico, par, mes: m });
     return { mes: m, respostas: servico, modelos: modelo, fotos: Number(i.fotos ?? 0), audios: Number(i.audios ?? 0), notas, ...c };
   });
