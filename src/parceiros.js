@@ -303,7 +303,11 @@ export async function permiteContador(casaId, sim) {
  */
 export async function abreAcessoDeContador(parceiro, casaId) {
   if (parceiro?.tipo !== 'contador') return null;
-  const ok = (await consulta('SELECT 1 FROM casa WHERE id = $1 AND parceiro_id = $2 AND parceiro_ve_contador', [casaId, parceiro.id])).rowCount;
+  // cliente que trouxe e deu a permissão, ou empresa que conectou o escritório pelo código (contabil/escritorio.js)
+  const ok = (await consulta(
+    `SELECT 1 FROM casa c WHERE c.id = $1 AND ((c.parceiro_id = $2 AND c.parceiro_ve_contador)
+        OR EXISTS (SELECT 1 FROM contador_empresa ce WHERE ce.casa_id = c.id AND ce.parceiro_id = $2 AND ce.revogado_em IS NULL))`,
+    [casaId, parceiro.id])).rowCount;
   if (!ok) return null;
   const token = randomBytes(32).toString('base64url');
   await consulta(`INSERT INTO acesso_contador (casa_id, token_hash, expira_em, parceiro_id) VALUES ($1, $2, now() + interval '1 day', $3)`,

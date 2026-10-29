@@ -69,6 +69,34 @@ acessos, não aparece em buscador (`noindex`, `no-referrer`) e é só leitura:
 a mesma tela do dono, sem configuração e sem botões de alterar. Com o
 WhatsApp do contador cadastrado, o link vai pronto para ele.
 
+## O painel do contador (várias empresas)
+
+`src/contabil/escritorio.js`, tela em `html-parceiros.js` (`paginaCarteira`),
+migração 073. O escritório de contabilidade é um parceiro do tipo **contador**
+(PARCEIROS no console) e entra pelo link secreto do painel dele:
+`/parceiro/<código>/carteira`.
+
+- **Quem aparece**: as empresas que o escritório trouxe e que deram a
+  permissão (Minha Empresa → Parceiro), e as que **conectaram o escritório pelo
+  código** em Contador e impostos (bloco "Escritório de contabilidade": a
+  empresa digita o código, vê o nome, confirma; troca ou desconecta quando
+  quiser). Conectar não mexe na comissão. Uma empresa tem um escritório por vez;
+  trocar ou desconectar derruba os acessos abertos do anterior.
+- **Por empresa, no mês** (padrão: o mês passado): regime, receita, DAS
+  estimado (Simples), o que falta (checklist do fechamento + pendências) e a
+  situação: *falta resolver*, *pronta para fechar*, *mês em andamento*,
+  *fechado*. Pronta = mês terminado, checklist limpo e nenhuma pendência alta
+  (venda sem natureza, venda para CNPJ sem nota).
+- **Ações**: "Abrir" (o Contador e impostos da empresa, pelo acesso de um dia
+  de sempre), o pacote de uma, **os pacotes de todas num ZIP** (um ZIP por
+  empresa + `00-carteira-AAAA-MM.csv`, até 80 empresas) e **fechar as
+  prontas** (confere de novo cada uma; só a origem do próprio site; fica na
+  auditoria com canal `contador`). Reabrir continua sendo só do dono.
+
+Falta: login do escritório com e-mail e senha (hoje é o link secreto, como o
+painel do parceiro) e cadastro do escritório pelo próprio contador (hoje é
+pelo console).
+
 ## As regras (e como atualizar)
 
 Tudo em `src/contabil/regras.js`, com a fonte no topo do arquivo:

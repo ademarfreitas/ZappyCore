@@ -4,6 +4,10 @@
  *   GET  /p/<CÓDIGO>                         o link do parceiro → /comecar com o código
  *   GET  /parceiro/<código secreto>          o painel do parceiro (só leitura)
  *   POST /parceiro/<código>/contador/<id>    o parceiro contador abre o Contador e impostos do cliente
+ *   GET  /parceiro/<código>/carteira[?mes=&ver=]          o painel do contador: todas as empresas do escritório
+ *   GET  /parceiro/<código>/carteira/pacotes.zip?mes=     os pacotes do mês de todas, num ZIP
+ *   GET  /parceiro/<código>/carteira/<id>/pacote.zip      o pacote de uma
+ *   POST /parceiro/<código>/carteira/fechar               fecha o mês das prontas (contabil/escritorio.js)
  *   GET  /empresa/parceiro  POST             a empresa vê quem a trouxe e dá (ou tira) a permissão
  *
  * E no console (chamadas de admin-web.js, com a sessão de administrador):
@@ -23,7 +27,10 @@ import {
   parceiroDoPainel, painelDoParceiro, abreAcessoDeContador, parceiroDaEmpresa, permiteContador,
   listaParceiros, cadastraParceiro, atualizaParceiro, novoLinkDoPainel, marcaComoPaga, vinculaPeloConsole,
 } from './parceiros.js';
-import { paginaPainelDoParceiro, paginaParceiroDaEmpresa, paginaParceirosNoConsole, paginaParceiroNoConsole } from './html-parceiros.js';
+import { paginaPainelDoParceiro, paginaParceiroDaEmpresa, paginaParceirosNoConsole, paginaParceiroNoConsole, paginaCarteira } from './html-parceiros.js';
+import {
+  carteiraDoMes, fechaProntas, pacotesDoMes, pacoteDaEmpresa, filtraCarteira, contaCarteira, nomeDeArquivo, FILTROS, mesDaCarteira,
+} from './contabil/escritorio.js';
 
 const nonce = () => randomBytes(16).toString('base64');
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -32,6 +39,58 @@ export function rotasDosParceiros(d) {
   const { donoOuEntrar, html, tokenDoForm, corpoCru, corpoRecusado, cabecalhosSeguros, hojeISO, appUrl, ipAcimaDoLimite, linkInvalido } = d;
   const vai = (res, para) => res.writeHead(303, { location: para, 'cache-control': 'no-store' }).end();
   const PUBLICO = (n) => ({ ...cabecalhosSeguros(n), 'x-robots-tag': 'noindex, nofollow', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store, private' });
+
+  const zipResposta = (res, dados, nome) => {
+    res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="${nome}"`, 'cache-control': 'no-store, private', 'x-robots-tag': 'noindex' });
+    res.end(dados);
+  };
+
+  async function carteira(req, res, url, [, token, sub, casaId]) {
+    const get = req.method === 'GET', post = req.method === 'POST';
+    if (ipAcimaDoLimite(req, 60, 60)) { req.resume(); res.writeHead(429).end(); return; }
+    if (!(get && sub !== 'fechar') && !(post && sub === 'fechar')) { req.resume(); res.writeHead(405).end(); return; }
+    const p = await parceiroDoPainel(token);
+    if (!p || p.tipo !== 'contador') { req.resume(); linkInvalido(res); return; }
+    const hoje = hojeISO();
+    const base = `/parceiro/${token}`;
+    if (post) {
+      // como o "fechar" do link do contador: o link é o segredo e a origem tem de ser a do site
+      const origem = req.headers.origin;
+      let deFora = origem === 'null';
+      if (origem && !deFora) { try { deFora = new URL(origem).host !== req.headers.host; } catch { deFora = true; } }
+      if (deFora) { req.resume(); res.writeHead(403).end(); return; }
+      let campos;
+      try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
+      const chave = String(campos.get('mes') ?? '');
+      const r = await fechaProntas(p.id, chave, hoje);
+      const mes = /^\d{4}-\d{2}$/.test(chave) ? chave : '';
+      vai(res, `${base}/carteira?mes=${mes}&${r.ok ? `fechadas=${r.fechadas.length}&puladas=${r.puladas}` : 'erro=mes'}`);
+      return;
+    }
+    const chave = mesDaCarteira(url.searchParams.get('mes'), hoje);
+    if (sub === 'pacotes.zip') {
+      const r = await pacotesDoMes(p.id, chave, hoje);
+      zipResposta(res, r.zip, `pacotes-${nomeDeArquivo(p.nome)}-${chave}.zip`);
+      return;
+    }
+    if (casaId) {
+      const r = await pacoteDaEmpresa(p.id, casaId.toLowerCase(), chave, hoje);
+      if (!r) { linkInvalido(res); return; }
+      zipResposta(res, r.zip, `contador-${nomeDeArquivo(r.empresa)}-${chave}.zip`);
+      return;
+    }
+    const ver = FILTROS[url.searchParams.get('ver')] ? url.searchParams.get('ver') : 'todas';
+    const todas = await carteiraDoMes(p.id, chave, hoje);
+    const q = url.searchParams;
+    const n = (k) => (/^\d{1,4}$/.test(q.get(k) ?? '') ? Number(q.get(k)) : null);
+    const aviso = n('fechadas') === null ? null
+      : n('fechadas') ? `${n('fechadas') === 1 ? '1 empresa fechada' : `${n('fechadas')} empresas fechadas`}.${n('puladas') ? ` ${n('puladas')} ficaram como estavam.` : ''}`
+      : 'Nenhuma empresa estava pronta para fechar.';
+    const erro = q.get('erro') === 'mes' ? 'Só dá para fechar um mês que já terminou.' : null;
+    const nc = nonce();
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...PUBLICO(nc) });
+    res.end(paginaCarteira({ p, chave, hoje, linhas: filtraCarteira(todas, ver), ver, conta: contaCarteira(todas), base, aviso, erro, nonce: nc }));
+  }
 
   return async function trata(req, res, url) {
     const c = url.pathname;
@@ -45,6 +104,10 @@ export function rotasDosParceiros(d) {
       res.writeHead(302, { location: ok ? `/comecar?parceiro=${codigo}` : '/', 'cache-control': 'no-store' }).end();
       return true;
     }
+
+    // o painel do contador (contabil/escritorio.js): só para parceiro do tipo contador
+    const cart = c.match(new RegExp(`^/parceiro/([A-Za-z0-9_-]{30,64})/carteira(?:/(pacotes\\.zip|fechar|(${UUID})/pacote\\.zip))?$`, 'i'));
+    if (cart) { await carteira(req, res, url, cart); return true; }
 
     const painel = c.match(new RegExp(`^/parceiro/([A-Za-z0-9_-]{30,64})(?:/contador/(${UUID}))?$`, 'i'));
     if (painel && (get || post)) {
