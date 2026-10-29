@@ -139,20 +139,36 @@ function blocoMfa(m, form) {
 }
 
 /** Senha certa, duas etapas ligada: o código do app. */
-export function paginaSegundaEtapa({ desafio, erro = null }) {
+/**
+ * A segunda etapa. `metodo`: 'app' (o app autenticador) ou 'whatsapp' (o
+ * código que mandamos). `acao` e `reenvio` trocam os endereços (o contador
+ * usa a mesma tela em /parceiro/…).
+ */
+export function paginaSegundaEtapa({ desafio, erro = null, aviso = null, metodo = 'app', final = null, acao = '/entrar/verificacao', reenvio = '/entrar/verificacao/whatsapp', semApp = false }) {
+  const app = metodo === 'app';
+  const titulo = app ? 'Digite o código do app' : 'Digite o código do WhatsApp';
+  const ajuda = app
+    ? 'Abra o app autenticador no celular e digite o código de 6 dígitos do Zappy Core.'
+    : `Mandamos um código de 6 dígitos para o seu WhatsApp${final ? ` terminado em <b>${esc(final)}</b>` : ''}. Ele vale 5 minutos.`;
+  const outro = `<form method="post" action="${esc(reenvio)}" style="margin:0"><input type="hidden" name="desafio" value="${esc(desafio)}">
+      <button class="link-bt" type="submit">${app ? 'Estou sem o app: mandar o código no WhatsApp' : 'Não chegou? Mandar de novo'}</button></form>`;
   return moldura('Verificação', `
-<style>${ESTILO_LOGIN}</style>
+<style>${ESTILO_LOGIN}.link-bt{background:none;border:0;padding:0;color:var(--marinho,#1F3A5F);text-decoration:underline;cursor:pointer;font:inherit;font-size:13px}</style>
 <main class="entrar">
   ${VITRINE}
-  <form class="cartao" method="post" action="/entrar/verificacao">
-    <h2>Digite o código do app</h2>
-    <div class="ajuda">Abra o app autenticador no celular e digite o código de 6 dígitos do Zappy Core.</div>
+  <div class="cartao">
+  <form method="post" action="${esc(acao)}">
+    <h2>${titulo}</h2>
+    <div class="ajuda">${ajuda}</div>
+    ${aviso ? `<div class="ajuda" role="status"><b>${esc(aviso)}</b></div>` : ''}
     ${erro ? `<div class="erro" role="alert">${esc(erro)}</div>` : ''}
     <input type="hidden" name="desafio" value="${esc(desafio)}">
     <label class="campo2" for="codigo"><span>Código</span>
       <input id="codigo" class="codigo" name="codigo" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" placeholder="000000" required autofocus></label>
     <button class="bt" type="submit">Entrar</button>
-    <div class="rodapinho">Perdeu o celular? Mande <b>senha</b> no WhatsApp para entrar e desligar a verificação.</div>
   </form>
+  <div class="rodapinho">${outro}</div>
+  ${semApp ? '' : `<div class="rodapinho">Perdeu o celular? Mande <b>senha</b> no WhatsApp para entrar${app ? ' e desligar a verificação' : ''}.</div>`}
+  </div>
 </main>`);
 }

@@ -48,7 +48,8 @@ import { paginaCliente } from './html-cliente.js';
 import { JS_MUNICIPIOS } from './municipios.js';
 import { ESTILO_CADASTRO, corpoConciliacao } from './html-cadastro.js';
 import { paginaEntrar, paginaSenha, paginaSegundaEtapa } from './html-login.js';
-import { estadoMfa, preparaMfa, confirmaMfa, desativaMfa, resolveDesafio } from './mfa.js';
+import { estadoMfa, preparaMfa, confirmaMfa, desativaMfa, resolveDesafio, mandaCodigoDoDesafio, infoDoDesafio } from './mfa.js';
+import { ERROS_DO_ENVIO as ERROS_DO_CODIGO } from './codigo-telefone.js';
 import { limpaCodigos, guardaEmail } from './login.js';
 import { entraComSenha, contaDe, defineSenha, MINUTOS_TRAVADO } from './senha.js';
 import { paginaTermos, paginaPrivacidade, textoDoAceite, BOTOES_ACEITE } from './juridico.js';
@@ -2572,7 +2573,7 @@ function recursoDaRota(c) {
   return null;
 }
 /** Sem plano ativo ainda dá para: ajustar os dados da empresa e mandar fatura (receber o que já existe). */
-const POST_EM_LEITURA = new Set(['/painel/passos/ocultar', '/avisos/lidos', '/empresa/avisos', '/empresa/resumo', '/empresa', '/empresa/logo', '/entrar', '/entrar/verificacao', '/conta/senha', '/conta/mfa', '/assinatura', '/assinatura/atualizar', '/assinatura/cancelar']);
+const POST_EM_LEITURA = new Set(['/painel/passos/ocultar', '/avisos/lidos', '/empresa/avisos', '/empresa/resumo', '/empresa', '/empresa/logo', '/entrar', '/entrar/verificacao', '/entrar/verificacao/whatsapp', '/conta/senha', '/conta/mfa', '/assinatura', '/assinatura/atualizar', '/assinatura/cancelar']);
 
 /** Id que não é de ninguém: vendedor sem funcionário ligado vê zero vendas, nunca todas. */
 const SEM_NINGUEM = '00000000-0000-0000-0000-000000000000';
@@ -3539,8 +3540,12 @@ async function entraComSenhaWeb(req, res) {
     return html(res, paginaEntrar({ erro: 'Muitas tentativas deste computador. Espere alguns minutos.', valor: email }), cabecalhosSeguros(null));
   }
   const r = await entraComSenha(email, f.get('senha') ?? '', req.headers['user-agent']);
-  // duas etapas ligada: falta o código do app
-  if (r.mfa) return html(res, paginaSegundaEtapa({ desafio: r.desafio }), cabecalhosSeguros(null));
+  // a segunda etapa (mfa.js): o código do app, ou o que foi para o WhatsApp
+  if (r.mfa) {
+    if (r.metodo === 'whatsapp') console.log('login com senha: código mandado no WhatsApp');
+    return html(res, paginaSegundaEtapa({ desafio: r.desafio, metodo: r.metodo, final: r.final,
+      erro: r.erroDoEnvio ? ERROS_DO_CODIGO[r.erroDoEnvio] ?? ERROS_DO_CODIGO.falhou : null }), cabecalhosSeguros(null));
+  }
   if (r.ok) {
     console.log('entrou com senha');
     res.writeHead(302, { location: '/painel', 'set-cookie': cookieDeSessao(r.sessao), 'cache-control': 'no-store' }).end();
@@ -3564,8 +3569,25 @@ async function segundaEtapaWeb(req, res) {
     res.writeHead(302, { location: '/painel', 'set-cookie': cookieDeSessao(r.sessao), 'cache-control': 'no-store' }).end();
     return;
   }
-  if (r.motivo === 'errado') return html(res, paginaSegundaEtapa({ desafio, erro: `Código errado. ${r.restam > 0 ? `Restam ${r.restam} tentativas.` : ''}` }), cabecalhosSeguros(null));
+  if (r.motivo === 'errado') {
+    const info = await infoDoDesafio(desafio);
+    return html(res, paginaSegundaEtapa({ desafio, metodo: info?.metodo ?? r.metodo, final: info?.final, erro: `Código errado. ${r.restam > 0 ? `Restam ${r.restam} tentativas.` : ''}` }), cabecalhosSeguros(null));
+  }
   html(res, paginaEntrar({ erro: 'A verificação expirou. Entre de novo com o e-mail e a senha.' }), cabecalhosSeguros(null));
+}
+
+/** POST /entrar/verificacao/whatsapp — manda (de novo) o código no WhatsApp; serve também a quem está sem o app. */
+async function codigoNoWhatsappWeb(req, res) {
+  if (!mesmaOrigem(req)) { res.writeHead(403).end(); return; }
+  const f = await campos(req);
+  if (!f) { res.writeHead(400).end(); return; }
+  const desafio = (f.get('desafio') ?? '').slice(0, 80);
+  if (ipAcimaDoLimite(req, 10, 15)) return html(res, paginaEntrar({ erro: 'Muitas tentativas deste computador. Espere alguns minutos.' }), cabecalhosSeguros(null));
+  const r = await mandaCodigoDoDesafio(desafio);
+  if (r.erro === 'expirado') return html(res, paginaEntrar({ erro: 'A verificação expirou. Entre de novo com o e-mail e a senha.' }), cabecalhosSeguros(null));
+  const info = await infoDoDesafio(desafio);
+  html(res, paginaSegundaEtapa({ desafio, metodo: info?.metodo ?? 'whatsapp', final: info?.final,
+    aviso: r.ok ? 'Código novo mandado no WhatsApp.' : null, erro: r.erro ? ERROS_DO_CODIGO[r.erro] : null }), cabecalhosSeguros(null));
 }
 
 /** POST /conta/mfa — ligar (preparar + confirmar) ou desligar as duas etapas. */
@@ -4302,6 +4324,7 @@ const servidor = http.createServer(async (req, res) => {
     if (temBanco() && req.method === 'POST' && url.pathname === '/entrar') return await entraComSenhaWeb(req, res);
     if (temBanco() && req.method === 'POST' && url.pathname === '/conta/senha') return await senhaWeb(req, res, url);
     if (temBanco() && req.method === 'POST' && url.pathname === '/entrar/verificacao') return await segundaEtapaWeb(req, res);
+    if (temBanco() && req.method === 'POST' && url.pathname === '/entrar/verificacao/whatsapp') return await codigoNoWhatsappWeb(req, res);
     if (temBanco() && req.method === 'POST' && url.pathname === '/conta/mfa') return await mfaWeb(req, res);
 
     res.writeHead(404).end();

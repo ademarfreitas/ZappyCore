@@ -81,13 +81,19 @@ function kpisDoParceiro(x) {
 
 // ------------------------------------------------------------------ painel do parceiro
 
-export function paginaPainelDoParceiro({ x, base, link, nonce = null }) {
+export function paginaPainelDoParceiro({ x, base, link, nonce = null, porSessao = false, aviso = null }) {
   const p = x.parceiro;
+  const sair = porSessao ? `<form method="post" action="/parceiro/sair" style="margin:0"><button class="bt2" type="submit">Sair</button></form>` : '';
+  const criarAcesso = porSessao ? '' : `<section class="cx" style="border-color:#E3C66B;background:#FFFBEA"><h2 style="margin-top:0">Crie o seu acesso com e-mail e senha</h2>
+    <div class="dica">Mais seguro que este link: você entra com e-mail e senha, e cada entrada pede um código que chega no seu WhatsApp. Depois de criar, este link deixa de abrir o painel.</div>
+    <a class="bt" style="margin-top:10px" href="${esc(base)}/acesso">Criar meu acesso</a></section>`;
   const corpo = `<style>${ESTILO}</style>
 <main class="env" style="display:flex;flex-direction:column;gap:16px;padding-top:28px">
-  <div><div class="sub">${esc(NOME_PROGRAMA)} · painel do parceiro</div>
+  <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><div class="sub">${esc(NOME_PROGRAMA)} · painel do parceiro</div>
     <h1 style="margin:4px 0 0;font-size:24px">${esc(p.nome)}</h1>
-    <div class="sub">${esc(TIPOS_DE_PARCEIRO[p.tipo])} · ${esc(num(p.percentual))}% de cada mensalidade paga, nos primeiros ${p.meses} meses de cada cliente</div></div>
+    <div class="sub">${esc(TIPOS_DE_PARCEIRO[p.tipo])} · ${esc(num(p.percentual))}% de cada mensalidade paga, nos primeiros ${p.meses} meses de cada cliente</div></div>${sair}</div>
+  ${aviso ? `<div class="tudo-ok" role="status">${esc(aviso)}</div>` : ''}
+  ${criarAcesso}
   ${kpisDoParceiro(x)}
   <section class="cx"><h2 style="margin-top:0">Seu link</h2>
     <div class="pc-link">${esc(link)}</div>
@@ -98,9 +104,56 @@ export function paginaPainelDoParceiro({ x, base, link, nonce = null }) {
   <section class="cx"><h2 style="margin-top:0">Clientes</h2>${tabelaDeClientes(x, { comAcesso: true, base })}
     ${p.tipo === 'contador' ? '<div class="dica" style="margin-top:8px">"Abrir como contador" mostra o Contador e impostos da empresa (só leitura). A empresa liga e desliga essa permissão em Minha Empresa.</div>' : ''}</section>
   <section class="cx"><h2 style="margin-top:0">Comissões</h2>${tabelaDeComissoes(x)}</section>
-  <p class="dica">Este link é pessoal: não compartilhe. Se ele vazar, peça um novo à equipe do Zappy Core.</p>
+  <p class="dica">${porSessao ? 'Você entrou com e-mail, senha e o código do WhatsApp. A sessão dura 12 horas; use "Sair" num computador que não é seu.' : 'Este link é pessoal: não compartilhe. Se ele vazar, peça um novo à equipe do Zappy Core.'}</p>
 </main>`;
   return moldura(`${NOME_PROGRAMA} · ${p.nome}`, corpo, nonce);
+}
+
+// ------------------------------------------------------------------ login do parceiro (parceiro-acesso.js)
+
+const ESTILO_ACESSO = `
+.pa{max-width:420px;margin:48px auto;padding:0 16px}
+.pa form{display:flex;flex-direction:column;gap:12px}
+.pa label{display:flex;flex-direction:column;gap:4px;font-size:13px}
+.pa input{height:42px;border:1px solid var(--borda);border-radius:8px;padding:0 12px;font-size:15px}
+.pa .erro{color:#A8380A;font-size:12.5px}
+`;
+const campoErro = (erros, k) => (erros?.[k] ? `<span class="erro">${esc(erros[k])}</span>` : '');
+
+/** /parceiro/entrar: e-mail e senha (o código do WhatsApp vem depois, sempre). */
+export function paginaEntrarParceiro({ erro = null, valor = '', nonce = null } = {}) {
+  const corpo = `<style>${ESTILO_ACESSO}</style>
+<main class="pa"><section class="cx">
+  <div class="sub">${esc(NOME_PROGRAMA)} · contadores e parceiros</div>
+  <h1 style="margin:4px 0 14px;font-size:22px">Entrar</h1>
+  ${erro ? `<div class="alerta-f urgente" role="alert" style="margin-bottom:12px">${esc(erro)}</div>` : ''}
+  <form method="post" action="/parceiro/entrar">
+    <label>E-mail<input name="email" type="email" autocomplete="username" maxlength="120" value="${esc(valor)}" required autofocus></label>
+    <label>Senha<input name="senha" type="password" autocomplete="current-password" maxlength="200" required></label>
+    <button class="bt" type="submit">Continuar</button>
+  </form>
+  <p class="dica" style="margin-top:12px">Depois da senha, mandamos um código no seu WhatsApp. Esqueceu a senha? Peça à equipe do Zappy Core um link novo do painel.</p>
+</section></main>`;
+  return moldura('Entrar · parceiros', corpo, nonce);
+}
+
+/** /parceiro/<link>/acesso: criar a senha (vale só depois do código no WhatsApp). */
+export function paginaCriarAcessoDoParceiro({ p, base, erros = {}, valores = {}, nonce = null }) {
+  const corpo = `<style>${ESTILO_ACESSO}</style>
+<main class="pa"><section class="cx">
+  <div class="sub">${esc(NOME_PROGRAMA)} · ${esc(p.nome)}</div>
+  <h1 style="margin:4px 0 6px;font-size:22px">Criar o seu acesso</h1>
+  <div class="dica" style="margin-bottom:12px">O e-mail vira o seu login. Para confirmar, mandamos um código no WhatsApp${p.telefone ? ` terminado em <b>${esc(String(p.telefone).replace(/\D/g, '').slice(-4))}</b>` : ''}.</div>
+  ${erros._ ? `<div class="alerta-f urgente" role="alert" style="margin-bottom:12px">${esc(erros._)}</div>` : ''}
+  <form method="post" action="${esc(base)}/acesso">
+    <label>E-mail<input name="email" type="email" autocomplete="username" maxlength="120" value="${esc(valores.email ?? '')}" required>${campoErro(erros, 'email')}</label>
+    <label>Senha<input name="senha" type="password" autocomplete="new-password" maxlength="200" required>${campoErro(erros, 'senha')}</label>
+    <label>Repita a senha<input name="confirma" type="password" autocomplete="new-password" maxlength="200" required>${campoErro(erros, 'confirma')}</label>
+    <button class="bt" type="submit">Mandar o código</button>
+  </form>
+  <p class="dica" style="margin-top:12px"><a href="${esc(base)}">Voltar ao painel</a></p>
+</section></main>`;
+  return moldura('Criar acesso · parceiros', corpo, nonce);
 }
 
 // ------------------------------------------------------------------ painel do contador (contabil/escritorio.js)

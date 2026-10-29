@@ -6,6 +6,8 @@
  *   · e-mail que não existe, ou pessoa sem senha, gasta o mesmo scrypt e recebe
  *     a MESMA resposta — a tela não diz se o e-mail está cadastrado;
  *   · 5 erros seguidos travam por 15 minutos (o servidor ainda limita por IP);
+ *   · senha certa ainda não entra: falta a segunda etapa (o app autenticador,
+ *     ou o código no WhatsApp — mfa.js);
  *   · quem entra tem a mesma sessão de sempre (7 dias, "sair de todos").
  *
  * A primeira senha (e a de quem esqueceu) se cria em /conta/senha, depois de
@@ -15,7 +17,7 @@ import { createHash } from 'node:crypto';
 import { consulta } from './banco.js';
 import { abreSessao } from './acesso.js';
 import { hashDeSenha, confereSenha, validaSenha, normalizaEmail } from './admin-acesso.js';
-import { criaDesafio } from './mfa.js';
+import { criaDesafio, desafioPeloTelefone, SEGUNDA_ETAPA_SEMPRE } from './mfa.js';
 
 export const MAX_ERROS = 5;
 export const MINUTOS_TRAVADO = 15;
@@ -23,7 +25,7 @@ const EMAIL = /^[^\s@]{1,64}@[^\s@.]+(\.[^\s@.]+)+$/;
 export const emailValido = (e) => EMAIL.test(normalizaEmail(e)) && normalizaEmail(e).length <= 120;
 
 /** { ok, sessao, casaId, pessoaId } ou { motivo: 'errado' | 'travada' }. */
-export async function entraComSenha(email, senha, aparelho) {
+export async function entraComSenha(email, senha, aparelho, opcoes = {}) {
   const e = normalizaEmail(email);
   const p = emailValido(e)
     ? (await consulta(`SELECT id, casa_id, senha_hash, senha_travada_ate > now() AS travada, mfa_ativo_em IS NOT NULL AS mfa FROM pessoa WHERE lower(email) = $1 LIMIT 1`, [e])).rows[0]
@@ -40,8 +42,9 @@ export async function entraComSenha(email, senha, aparelho) {
     return { motivo: r?.travou ? 'travada' : 'errado' };
   }
   await consulta('UPDATE pessoa SET senha_erros = 0, senha_travada_ate = NULL WHERE id = $1', [p.id]);
-  // verificação em duas etapas ativa: ainda não abre a sessão (mfa.js)
-  if (p.mfa) return { mfa: true, desafio: await criaDesafio(p.id, p.casa_id) };
+  // segunda etapa (mfa.js): o app de quem o ligou; senão, o código no WhatsApp
+  if (p.mfa) return { mfa: true, metodo: 'app', desafio: await criaDesafio(p.id, p.casa_id) };
+  if (SEGUNDA_ETAPA_SEMPRE) return { mfa: true, ...(await desafioPeloTelefone(p.id, p.casa_id, { envia: opcoes.envia ?? null })) };
   return { ok: true, ...(await abreSessao(p.casa_id, p.id, aparelho, 'senha')) };
 }
 

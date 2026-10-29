@@ -13,6 +13,15 @@ import { cifra, decifra } from './cifra.js';
 import { abreSessao } from './acesso.js';
 import { novoSegredo, confere, urlDoApp } from './totp.js';
 import { qrSvg } from './pix.js';
+import { novoCodigo, hashDoCodigo, codigoConfere, finalDoTelefone, podeReenviar, mandaCodigo, MINUTOS_DO_CODIGO as MINUTOS_DO_TELEFONE } from './codigo-telefone.js';
+
+/**
+ * Todo login com senha pede a segunda etapa (decisão de 29/10/2026): quem
+ * ligou o app autenticador usa o app; os outros recebem o código no WhatsApp
+ * (codigo-telefone.js). O link do WhatsApp continua entrando direto: quem o
+ * recebe já provou que tem o telefone.
+ */
+export const SEGUNDA_ETAPA_SEMPRE = true;
 
 const MINUTOS_DO_DESAFIO = 5;
 const MAX_TENTATIVAS = 5;
@@ -67,17 +76,60 @@ export async function criaDesafio(pessoaId, casaId) {
   return token;
 }
 
-/** O código do app para o desafio: abre a sessão, ou diz o motivo. */
+/**
+ * Manda (ou manda de novo) o código do desafio no telefone da pessoa. Também
+ * serve para quem tem o app e está sem ele: o desafio passa a esperar o
+ * código da mensagem. Devolve { ok, final } ou { erro: 'limite'|'espere'|'falhou'|'expirado' }.
+ */
+export async function mandaCodigoDoDesafio(token, { canal = 'whatsapp', envia = null, agora = Date.now() } = {}) {
+  const d = (await consulta(
+    `SELECT d.pessoa_id, d.casa_id, d.envios, d.enviado_em, p.telefone FROM mfa_desafio d JOIN pessoa p ON p.id = d.pessoa_id
+      WHERE d.token_hash = $1 AND d.expira_em > now() AND d.usado_em IS NULL AND d.tentativas < $2`, [hash(token), MAX_TENTATIVAS])).rows[0];
+  if (!d) return { erro: 'expirado' };
+  const pode = podeReenviar(d, agora);
+  if (pode.erro) return pode;
+  const codigo = novoCodigo();
+  // o código novo substitui o anterior, e o desafio ganha o prazo do código
+  const r = await consulta(
+    `UPDATE mfa_desafio SET metodo = $2, codigo_hash = $3, enviado_em = now(), envios = envios + 1,
+            expira_em = GREATEST(expira_em, now() + make_interval(mins => $4))
+      WHERE token_hash = $1 AND envios = $5 AND usado_em IS NULL`, [hash(token), canal, hashDoCodigo(token, codigo), MINUTOS_DO_TELEFONE, d.envios]);
+  if (!r.rowCount) return { erro: 'espere' };
+  const saiu = await mandaCodigo(canal, d.telefone, codigo, { casaId: d.casa_id, envia }).catch(() => false);
+  if (!saiu) return { erro: 'falhou' };
+  return { ok: true, final: finalDoTelefone(d.telefone) };
+}
+
+/** Senha certa sem app: o desafio com o código no WhatsApp, já mandado. */
+export async function desafioPeloTelefone(pessoaId, casaId, { envia = null } = {}) {
+  const desafio = await criaDesafio(pessoaId, casaId);
+  const r = await mandaCodigoDoDesafio(desafio, { envia });
+  return { desafio, metodo: 'whatsapp', final: r.final ?? null, erroDoEnvio: r.erro ?? null };
+}
+
+/** O código (do app ou da mensagem) para o desafio: abre a sessão, ou diz o motivo. */
 export async function resolveDesafio(token, codigo, aparelho) {
   const d = (await consulta(
     `UPDATE mfa_desafio SET tentativas = tentativas + 1 WHERE token_hash = $1 AND expira_em > now() AND usado_em IS NULL
-     RETURNING pessoa_id, casa_id, tentativas`, [hash(token)])).rows[0];
+     RETURNING pessoa_id, casa_id, tentativas, metodo, codigo_hash`, [hash(token)])).rows[0];
   if (!d) return { motivo: 'expirado' };
   if (d.tentativas > MAX_TENTATIVAS) return { motivo: 'expirado' };
-  const s = await segredoDe(d.pessoa_id);
-  const passo = s?.segredo ? confere(s.segredo, codigo, { ultimoPasso: s.ultimo }) : null;
-  if (passo === null) return { motivo: 'errado', restam: MAX_TENTATIVAS - d.tentativas };
-  await consulta('UPDATE mfa_desafio SET usado_em = now() WHERE token_hash = $1', [hash(token)]);
-  await consulta('UPDATE pessoa SET mfa_ultimo_passo = $2 WHERE id = $1', [d.pessoa_id, passo]);
+  let passo = null;
+  if (d.metodo === 'app') {
+    const s = await segredoDe(d.pessoa_id);
+    passo = s?.segredo ? confere(s.segredo, codigo, { ultimoPasso: s.ultimo }) : null;
+    if (passo === null) return { motivo: 'errado', restam: MAX_TENTATIVAS - d.tentativas, metodo: d.metodo };
+  } else if (!codigoConfere(token, codigo, d.codigo_hash)) return { motivo: 'errado', restam: MAX_TENTATIVAS - d.tentativas, metodo: d.metodo };
+  const usou = await consulta('UPDATE mfa_desafio SET usado_em = now() WHERE token_hash = $1 AND usado_em IS NULL', [hash(token)]);
+  if (!usou.rowCount) return { motivo: 'expirado' };
+  if (passo !== null) await consulta('UPDATE pessoa SET mfa_ultimo_passo = $2 WHERE id = $1', [d.pessoa_id, passo]);
   return { ok: true, ...(await abreSessao(d.casa_id, d.pessoa_id, aparelho, 'senha')) };
+}
+
+/** Para a tela: o método do desafio e o final do telefone. */
+export async function infoDoDesafio(token) {
+  const d = (await consulta(
+    `SELECT d.metodo, p.telefone FROM mfa_desafio d JOIN pessoa p ON p.id = d.pessoa_id
+      WHERE d.token_hash = $1 AND d.expira_em > now() AND d.usado_em IS NULL`, [hash(String(token ?? ''))])).rows[0];
+  return d ? { metodo: d.metodo, final: finalDoTelefone(d.telefone) } : null;
 }
