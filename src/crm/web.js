@@ -28,6 +28,7 @@ import { acoesDoDia, mensagemDeCashback, linkZap } from './acoes.js';
 import { cashbackDaCasa, salvaCashback, validaCashback, saldosDeCashback, cashbackVencendo, resumoDoCashback, bonusDeVolta } from './cashback.js';
 import { validaCampanha, criaCampanha, campanhaDaCasa, filaDaCampanha, registraEnvio, campanhasComRetorno, filtroLimpo, filtraClientes, compradoresDoProduto } from './campanhas.js';
 import { pode as planoPode, planoQueTem } from '../planos.js';
+import { saldoDeCreditos, alvosPeloZappy, enviaCampanhaPeloZappy, textoDoEnvio, resultadoNaUrl, resultadoDaUrl } from '../creditos.js';
 import {
   paginaCrmHoje, paginaCashback, paginaCrmClientes, paginaFunil, paginaOportunidade, paginaCampanhas, paginaNovaCampanha, paginaCampanha,
 } from '../html-crm.js';
@@ -64,6 +65,7 @@ export async function crmDaFicha({ dono, plano, clienteId, hoje, form, aviso = n
 
 export function rotasDoCrm(d) {
   const { donoOuEntrar, html, tokenDoForm, corpoCru, corpoRecusado, cabecalhosSeguros, hojeISO } = d;
+  const envia = d.envia ?? {};
   const nonce = () => randomBytes(16).toString('base64');
   const vai = (res, para) => res.writeHead(303, { location: para, 'cache-control': 'no-store' }).end();
   const pagina = (res, fn) => { const n = nonce(); html(res, fn(n), cabecalhosSeguros(n)); };
@@ -301,12 +303,23 @@ export function rotasDoCrm(d) {
     vai(res, `/crm/campanhas/${r.id}`);
   }
 
-  async function campanha(req, res, dono, id) {
+  async function campanha(req, res, dono, id, url = null) {
     const c = await campanhaDaCasa(dono.casaId, id);
     if (!c) { res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Campanha não encontrada.'); return; }
-    const [medidas, empresa, ret] = await Promise.all([clientesComMedidas(dono.casaId, hojeISO()), nomeDaEmpresa(dono.casaId), campanhasComRetorno(dono.casaId, id)]);
+    const [medidas, empresa, ret, saldo] = await Promise.all([clientesComMedidas(dono.casaId, hojeISO()), nomeDaEmpresa(dono.casaId), campanhasComRetorno(dono.casaId, id), saldoDeCreditos(dono.casaId)]);
     const fila = await filaDaCampanha(dono.casaId, c, medidas, { empresa });
-    pagina(res, (n) => paginaCampanha({ dono, plano: dono.plano, nonce: n, campanha: c, fila, retorno: ret[0] ?? { enviados: 0, compraram: 0, vendido: 0 }, podeEditar: pode(dono, 'clientes.editar') }));
+    const alvos = (await alvosPeloZappy(dono.casaId, c, { hoje: hojeISO(), empresa })).length;
+    const volta = url ? resultadoDaUrl(url.searchParams) : null;
+    const zappy = { alvos, saldo, ligado: !!process.env.WHATSAPP_MODELO_CAMPANHA, form: tokenDoForm(req), aviso: volta ? textoDoEnvio(volta) : null };
+    pagina(res, (n) => paginaCampanha({ dono, plano: dono.plano, nonce: n, campanha: c, fila, retorno: ret[0] ?? { enviados: 0, compraram: 0, vendido: 0 }, podeEditar: pode(dono, 'clientes.editar'), zappy }));
+  }
+
+  /** "Mandar pelo Zappy": gasta créditos de campanha (creditos.js). */
+  async function campanhaPeloZappy(req, res, dono, id) {
+    const f = await formulario(req, res);
+    if (!f) return;
+    const r = await enviaCampanhaPeloZappy(dono.casaId, id, { modelo: envia.modelo }, { hoje: hojeISO() });
+    vai(res, `/crm/campanhas/${id}?${resultadoNaUrl(r)}`);
   }
 
   async function enviar(req, res, dono, id, clienteId) {
@@ -345,7 +358,8 @@ export function rotasDoCrm(d) {
       return true;
     }
     if ((get || post) && c === '/crm/campanhas/nova') { await novaCampanha(req, res, dono, url); return true; }
-    if (get && (m = c.match(new RegExp(`^/crm/campanhas/(${UUID})$`, 'i')))) { await campanha(req, res, dono, m[1]); return true; }
+    if (get && (m = c.match(new RegExp(`^/crm/campanhas/(${UUID})$`, 'i')))) { await campanha(req, res, dono, m[1], url); return true; }
+    if (post && (m = c.match(new RegExp(`^/crm/campanhas/(${UUID})/zappy$`, 'i')))) { await campanhaPeloZappy(req, res, dono, m[1]); return true; }
     if (get && (m = c.match(new RegExp(`^/crm/campanhas/(${UUID})/enviar/(${UUID})$`, 'i')))) { await enviar(req, res, dono, m[1], m[2]); return true; }
     if (post) req.resume();
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Página não encontrada.');

@@ -275,6 +275,10 @@ export function permissaoDaRota(metodo, caminho) {
   if (c === '/painel') return 'painel';
   if (c === '/gerencial/orcamento' || c === '/gerencial/projecao' || c === '/gerencial/mes') return post && c === '/gerencial/orcamento' ? 'financeiro.lancar' : 'relatorios';
   if (c === '/tarefas') return 'painel';
+  // sugestões dos agentes: cada tipo confere a permissão dele ao aprovar (agentes.js); ligar e desligar, a rota confere 'empresa'
+  if (c === '/sugestoes') return 'painel';
+  // créditos de campanha: comprar é gastar dinheiro da empresa
+  if (c === '/creditos') return post ? 'empresa' : 'clientes.ver';
   if (c === '/aprovacoes') return 'financeiro.ver';
   if (c === '/auditoria') return 'exportar';
   if (c === '/contratos') return post ? 'financeiro.lancar' : 'financeiro.ver';

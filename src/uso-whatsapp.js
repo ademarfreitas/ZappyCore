@@ -24,6 +24,25 @@ export async function contaNoPlano(casaId, mes, limite, hoje) {
   return { acima: true, avisar, usadas: r.mensagens };
 }
 
+/**
+ * Avisar hoje? Marca na linha do mês (cria se não existir): o aviso do uso
+ * justo, como o do limite, sai uma vez por dia.
+ */
+export async function avisaHoje(casaId, mes, hoje) {
+  const r = await consulta(
+    `INSERT INTO uso_whatsapp (casa_id, mes, mensagens, avisado_em) VALUES ($1, $2, 0, $3)
+     ON CONFLICT (casa_id, mes) DO UPDATE SET avisado_em = $3 WHERE uso_whatsapp.avisado_em IS DISTINCT FROM $3
+     RETURNING casa_id`, [casaId, mes, hoje]);
+  return r.rowCount > 0;
+}
+
+/** O aviso de quem passou do uso justo (envios.js → usoJusto). Pura. */
+export function textoDoUsoJusto(appUrl = '') {
+  return '📵 Este mês o WhatsApp da sua empresa passou do uso justo do plano.\n\n' +
+    `O sistema continua completo no computador e no celular${appUrl ? ` (${appUrl})` : ''}, e o WhatsApp volta no dia 1º. ` +
+    'Se o seu negócio precisa de mais, mande _pedido:_ e conte para a gente.';
+}
+
 export async function usoNoMes(casaId, mes) {
   return (await consulta('SELECT mensagens FROM uso_whatsapp WHERE casa_id = $1 AND mes = $2', [casaId, mes])).rows[0]?.mensagens ?? 0;
 }

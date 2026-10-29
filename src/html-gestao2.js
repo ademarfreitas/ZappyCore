@@ -513,3 +513,55 @@ export function paginaLotes({ dono, plano, a, l, depositos = [], form, podeMover
       ${controlam.map((p) => `<form method="post" action="/estoque/lotes" style="display:inline-block;margin:0 6px 6px 0">${hid(form)}<input type="hidden" name="acao" value="desligar"><input type="hidden" name="produto" value="${esc(p.id)}"><button class="bt3" type="submit">${esc(p.nome)}: desligar</button></form>`).join('')}</div>` : ''}`,
   { voltar: ['/estoque', 'Estoque'], sub: 'A entrada registra o lote e a validade; a venda tira o que vence primeiro. Vencido com saldo: descarte ou devolva ao fornecedor.' });
 }
+
+// ---------------------------------------------------------------- sugestões dos agentes
+/**
+ * As sugestões de hoje (agentes.js), o histórico e quais agentes ligar.
+ * `tipos` = TIPOS; `ativos` = os tipos que o plano tem; `teto` = { usado, teto } do mês (R$).
+ */
+export function paginaSugestoes({ dono, plano, hoje, historico, cfg, tipos, ordem, ativos, podeConfigurar, teto, form, aviso = null, erro = null }) {
+  const SIT = { pendente: '⏳ esperando', aprovada: '✓ aprovada', recusada: '✕ recusada', expirada: 'expirou', falhou: '⚠ não executou' };
+  const cartao = (p) => `<div class="cx" style="padding:14px 16px"><div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap">
+      <div style="flex:1;min-width:240px"><div class="dica">${esc(tipos[p.tipo]?.rotulo ?? p.tipo)} · nº ${p.numero}</div><b style="font-size:15.5px">${esc(p.titulo)}</b>
+        ${p.detalhe ? `<div class="dica" style="margin-top:4px">${esc(p.detalhe)}</div>` : ''}${p.custo > 0 ? `<div class="dica">≈ ${reais(p.custo)} de WhatsApp</div>` : ''}</div>
+      <form method="post" action="/sugestoes" style="display:flex;gap:6px">${hid(form)}<input type="hidden" name="numero" value="${p.numero}">
+        <button class="bt3 forte" name="acao" value="sim" type="submit">Aprovar</button><button class="bt3" name="acao" value="nao" type="submit">Recusar</button></form></div></div>`;
+  const linha = (h) => `<tr><td data-r="Dia">${data(h.dia)} · nº ${h.numero}</td><td data-r="Sugestão"><b>${esc(h.titulo)}</b>${h.resultado ? `<div class="dica">${esc(h.resultado)}</div>` : ''}</td>
+    <td data-r="Situação">${SIT[h.situacao] ?? esc(h.situacao)}${h.decidido_por ? `<div class="dica">${esc(h.decidido_por)} · ${quando(h.decidido_em)}</div>` : ''}</td></tr>`;
+  const config = podeConfigurar ? `<form class="cx cad" method="post" action="/sugestoes" style="padding:16px 18px">${hid(form)}<input type="hidden" name="acao" value="config">
+    <h2 style="margin:0 0 6px">Quais agentes trabalham para você</h2>
+    <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin:6px 0"><input type="checkbox" name="ligado" value="1"${cfg.ligado ? ' checked' : ''}> <b>Agentes ligados</b></label>
+    ${ordem.map((t) => `<label style="display:flex;gap:8px;align-items:flex-start;font-size:14px;margin:6px 0 6px 22px${ativos.includes(t) ? '' : ';opacity:.55'}"><input type="checkbox" name="tipo_${t}" value="1"${cfg.tipos[t] ? ' checked' : ''}${ativos.includes(t) ? '' : ' disabled'}>
+      <span><b>${esc(tipos[t].rotulo)}</b> — ${esc(tipos[t].explica)}${ativos.includes(t) ? '' : ' <i>(não está no seu plano)</i>'}</span></label>`).join('')}
+    <button class="bt3 forte" type="submit">Salvar</button></form>` : '';
+  const usoTeto = teto ? `<div class="dica">Mensagens automáticas do Zappy este mês (resumo, alertas, cobranças): ${reais(teto.usado)} de ${reais(teto.teto)}. Passou disso, o que é automático fica só no painel até o dia 1º.</div>` : '';
+  return pagina(dono, plano, 'comando', 'Sugestões dos agentes', `${avisoBox(aviso, erro)}
+    ${hoje.length ? hoje.map(cartao).join('') : '<div class="cx">✅ Nenhuma sugestão esperando você hoje.</div>'}
+    ${usoTeto}
+    ${config}
+    <div class="cx tab"><h2 style="margin:0 0 8px">Últimas sugestões</h2><table class="rel"><thead><tr><th>Dia</th><th>Sugestão</th><th>Situação</th></tr></thead><tbody>
+      ${historico.map(linha).join('') || '<tr><td colspan="3">Nenhuma sugestão ainda.</td></tr>'}</tbody></table></div>`,
+  { voltar: ['/comando', 'Command Center'], sub: 'Toda manhã os agentes olham os números e sugerem o que fazer. Vem junto do resumo no WhatsApp: responda <b>sim 1</b>, <b>sim todas</b> ou <b>não 2</b>. Nada acontece sem o seu sim.' });
+}
+
+// ---------------------------------------------------------------- créditos de campanha
+/** Os créditos de campanha (creditos.js): saldo, pacotes, compras e extrato. */
+export function paginaCreditos({ dono, plano, saldo, pacotes, compras, extrato, ligado, form, aviso = null, erro = null }) {
+  const MOT = { compra: 'Compra', envio: 'Campanha enviada', devolucao: 'Devolvido (não saiu)', estorno: 'Estorno da compra', ajuste: 'Ajuste' };
+  const card = ([cod, p]) => `<form class="cx" method="post" action="/creditos" style="padding:14px 16px;text-align:center">${hid(form)}<input type="hidden" name="pacote" value="${esc(cod)}">
+    <div style="font-size:22px;font-weight:700">${p.mensagens.toLocaleString('pt-BR')}</div><div class="dica">mensagens</div>
+    <div style="font-size:17px;margin:6px 0">${reais(p.preco)}</div><div class="dica" style="margin-bottom:8px">${reais(p.preco / p.mensagens)} cada</div>
+    <button class="bt3 forte" type="submit">Comprar</button></form>`;
+  return pagina(dono, plano, 'crm', 'Créditos de campanha', `${avisoBox(aviso, erro)}
+    <div class="kpis"><div><small>Saldo</small><b class="${saldo < 0 ? 'neg' : ''}">${saldo.toLocaleString('pt-BR')}</b><span class="dica">${saldo === 1 ? 'mensagem' : 'mensagens'}</span></div></div>
+    ${ligado ? '' : '<div class="aviso">O envio de campanha pelo número do Zappy ainda está sendo ligado. Os créditos comprados ficam guardados até lá.</div>'}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px">${Object.entries(pacotes).map(card).join('')}</div>
+    <div class="dica">Pague por Pix, boleto ou cartão. O crédito entra sozinho quando o pagamento é confirmado. Não vence.</div>
+    ${compras.length ? `<div class="cx tab"><h2 style="margin:0 0 8px">Compras</h2><table class="rel"><thead><tr><th>Quando</th><th>Pacote</th><th class="d">Valor</th><th>Situação</th></tr></thead><tbody>
+      ${compras.map((c) => `<tr><td data-r="Quando">${quando(c.criado_em)}</td><td data-r="Pacote">${c.mensagens.toLocaleString('pt-BR')} mensagens</td><td data-r="Valor" class="d">${reais(c.valor)}</td>
+        <td data-r="Situação">${c.estornado_em ? 'estornada' : c.creditado_em ? '✓ creditado' : c.link ? `<a href="${esc(c.link)}" target="_blank" rel="noopener noreferrer">pagar →</a>` : 'aguardando'}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    <div class="cx tab"><h2 style="margin:0 0 8px">Extrato</h2><table class="rel"><thead><tr><th>Quando</th><th>O quê</th><th class="d">Mensagens</th></tr></thead><tbody>
+      ${extrato.map((x) => `<tr><td data-r="Quando">${quando(x.criado_em)}</td><td data-r="O quê">${esc(MOT[x.motivo] ?? x.motivo)}${x.referencia && x.motivo !== 'compra' && x.motivo !== 'estorno' ? ` <span class="dica">${esc(x.referencia)}</span>` : ''}</td>
+        <td data-r="Mensagens" class="d ${x.quantidade < 0 ? 'neg' : 'pos'}">${x.quantidade > 0 ? '+' : ''}${x.quantidade}</td></tr>`).join('') || '<tr><td colspan="3">Nenhum movimento ainda.</td></tr>'}</tbody></table></div>`,
+  { voltar: ['/crm/campanhas', 'Campanhas'], sub: 'A campanha pelo seu WhatsApp continua de graça (o botão de cada cliente). Os créditos são para mandar de uma vez, pelo número do Zappy, para quem aceitou receber ofertas.' });
+}

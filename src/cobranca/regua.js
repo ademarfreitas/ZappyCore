@@ -42,6 +42,7 @@ import { chavePix, ROTULO_CHAVE } from '../pix.js';
 import { paraWhats, nacional, variacoes } from '../telefone.js';
 import { planoDaCasa } from '../assinatura.js';
 import { pode, podeLancar } from '../planos.js';
+import { proativo } from '../envios.js';
 
 export const ETAPAS_PADRAO = [-3, 0, 3, 7];
 /** Todas as que o dono pode marcar na tela. */
@@ -260,11 +261,17 @@ export async function rodaRegua(hoje, envia, { agora = new Date(), modelo = proc
     const plano = await planoDaCasa(id, hoje);
     if (!podeLancar(plano) || !pode(plano, 'inadimplencia')) continue;
     const { grupos, emp } = await montaRegua(id, hoje, { modelo });
+    // o envio automático é proativo: conta no teto de WhatsApp da empresa (envios.js)
+    const env = proativo(id, envia, plano);
     let novasNaLista = 0;
     for (const g of grupos) {
       if (!g.auto) { novasNaLista++; continue; }
-      if (await mandaPeloZappy(envia, modelo, g, emp)) enviadas++;
-      else {
+      if (await mandaPeloZappy(env, modelo, g, emp)) enviadas++;
+      else if (env.bloqueado) {
+        // passou do teto do mês: vai para a lista do dono (ele pode mandar pelo WhatsApp dele, sem custo)
+        await consulta(`UPDATE regua_envio SET status = 'aguardando', canal = NULL, enviado_em = NULL WHERE grupo = $1`, [g.grupo]);
+        novasNaLista++;
+      } else {
         // não saiu: apaga para tentar de novo na próxima rodada (a etapa não "gastou")
         falharam++;
         await consulta('DELETE FROM regua_envio WHERE grupo = $1', [g.grupo]);
@@ -343,8 +350,11 @@ export async function decideGrupo(casaId, grupo, canal, hoje, { envia = null, mo
     return { ok: true, g, link: `https://wa.me/${g.telefone}?text=${encodeURIComponent(texto)}` };
   }
   const emp = await empresa(casaId);
-  if (await mandaPeloZappy(envia, modelo, g, emp)) return { ok: true, g };
+  // aprovada pelo dono, mas a mensagem sai pelo número do Zappy: conta no teto do mês (envios.js)
+  const env = proativo(casaId, envia, await planoDaCasa(casaId, hoje));
+  if (await mandaPeloZappy(env, modelo, g, emp)) return { ok: true, g };
   await consulta(`UPDATE regua_envio SET status = 'aguardando', canal = NULL, enviado_em = NULL WHERE casa_id = $1 AND grupo = $2`, [casaId, grupo]);
+  if (env.bloqueado) return { erro: 'As mensagens pelo número do Zappy deste mês acabaram. Use "Abrir no meu WhatsApp": sai pelo seu número, sem custo.', teto: true };
   return { erro: 'O WhatsApp não aceitou a mensagem agora. Tente de novo daqui a pouco.' };
 }
 
@@ -388,9 +398,13 @@ export function formasDoNumero(de) {
  */
 export async function descadastraPorTelefone(de) {
   const formas = formasDoNumero(de);
+  // a cobrança e a campanha paga com crédito (creditos.js) saem pelo número do Zappy
   const r = (await consulta(
-    `SELECT DISTINCT e.cliente_id, e.casa_id FROM regua_envio e
-      WHERE e.telefone = ANY($1) AND e.canal IN ('automatico', 'aprovado')`, [formas])).rows;
+    `SELECT e.cliente_id, e.casa_id FROM regua_envio e
+      WHERE e.telefone = ANY($1) AND e.canal IN ('automatico', 'aprovado')
+     UNION
+     SELECT c.cliente_id, c.casa_id FROM campanha_envio c
+      WHERE c.telefone = ANY($1) AND c.canal = 'zappy'`, [formas])).rows;
   if (!r.length) return [];
   const ids = r.map((x) => x.cliente_id);
   await consulta(`UPDATE cliente SET descadastrado_em = now(), descadastro_origem = 'whatsapp' WHERE id = ANY($1::uuid[]) AND descadastrado_em IS NULL`, [ids]);

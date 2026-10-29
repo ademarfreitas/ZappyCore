@@ -28,6 +28,7 @@ import { nacional } from '../telefone.js';
 import * as asaas from './asaas.js';
 import { recompensaDoPrimeiroPagamento, DIAS_DA_INDICACAO } from '../indicacao.js';
 import { comissaoDoPagamento, estornaComissao } from '../parceiros.js';
+import { ehPacote, aplicaPacote } from '../creditos.js';
 
 const dia = 86400000;
 export const somaDias = (iso, n) => new Date(Date.parse(`${String(iso).slice(0, 10)}T12:00:00Z`) + n * dia).toISOString().slice(0, 10);
@@ -359,6 +360,8 @@ export async function processaAviso(corpo, { hoje }) {
   try {
     if (evento.startsWith('PAYMENT_') && corpo.payment?.id) {
       const p = await asaas.cobranca(corpo.payment.id);
+      // pacote de créditos de campanha (creditos.js): não mexe no plano
+      if (ehPacote(p)) return await aplicaPacote(p);
       return await aplicaCobranca(p, { hoje });
     }
     if ((evento === 'SUBSCRIPTION_DELETED' || evento === 'SUBSCRIPTION_INACTIVATED') && corpo.subscription?.id) {
