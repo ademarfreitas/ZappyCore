@@ -97,6 +97,19 @@ Não atacam o banco: atacam o link mágico, que transforma "tenho o número dela
 
 Você pode ler o gasto de qualquer pessoa. É o maior risco concreto de um produto de um fundador só. Mínimo: painel administrativo mostra **agregados, nunca lançamento individual**; consulta direta em produção é exceção registrada, não rotina.
 
+### O acesso do escritório de contabilidade (`/escritorio`)
+
+O contador só vê a empresa que **o titular aceitou**, e só até onde ele deixou:
+
+- **Uma única regra**: `autoriza()` (`src/escritorio/autoriza.js`) decide e `empresasVisiveis()`/`selosVisiveis()` listam com o MESMO predicado SQL. Vale só com usuário e escritório ativos, vínculo `ativo` e não expirado, escopo pedido dentro dos escopos do vínculo e, para o auxiliar, empresa atribuída (e nunca `fechar`). Nada é guardado em cache: pausar, revogar, expirar ou suspender valem na requisição seguinte.
+- **Gateway**: só `src/escritorio/dados.js` chama módulo de dado de empresa; recebe o selo (objeto congelado, emitido só por `autoriza`) e grava a trilha ANTES de devolver o dado (se a trilha falhar, nada sai: 503). Há teste estático para isso.
+- **Negação uniforme**: empresa inexistente, de outro escritório, pendente, pausada, revogada, expirada, escopo curto ou auxiliar sem atribuição respondem o MESMO 404, no id da URL e no corpo do POST. Teste: `testes/escritorio-isolamento-banco.test.mjs`.
+- **Anti-enumeração do pedido por CNPJ**: a resposta é idêntica exista ou não a empresa; o escritório não lista os pedidos feitos; 10 pedidos por usuário/dia, 30 por escritório, 20 CNPJs por envio, 3 negações bloqueiam o par por 30 dias; o pedido expira em 15 dias.
+- **Quem decide na empresa**: só o titular convida, aprova, nega, pausa, retoma e revoga (outro cargo recebe 403; vínculo de outra empresa, 404). O convite é um token de uso único de 7 dias (só o hash no banco). Aprovar pode reduzir o escopo, nunca ampliar o pedido.
+- **Trilha** append-only (o banco recusa UPDATE/DELETE), agrupada por dia, visível só para a empresa dona dela e para o escritório que acessou.
+- **Links `/c/`** de parceiro contador exigem vínculo vivo e escritório ativo; revogar encerra os links. POST do mapa e de fechar conferem a Origin.
+- **CSV da carteira** neutraliza `= + - @` (injeção de fórmula).
+
 ### Provedor de IA
 
 A fatura vai para um modelo. Exigir garantia contratual de que o conteúdo **não é usado para treino**, e mandar o mínimo necessário. O que der para resolver sem modelo — QR code de nota, código de barras de boleto — não passa por IA nenhuma.
