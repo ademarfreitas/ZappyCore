@@ -11,14 +11,14 @@ import { TrilhaIndisponivel } from './dados.js';
 import { resumoDoIp, ipDoCliente } from './sessao.js';
 
 /**
- * handler(req, res, { sel, sessao }). Devolve true se o handler rodou.
+ * handler(req, res, { sel, sessao, ...extra }). Devolve true se o handler rodou.
  * `naoExiste(res)` responde o 404.
  */
-export async function despachaEmpresa({ rota, casa, sessao, req, res, handler, naoExiste }) {
+export async function despachaEmpresa({ rota, casa, sessao, req, res, handler, naoExiste, extra = {} }) {
   const sel = await autoriza(sessao.usuario.id, casa, rota.escopo, { ipHash: resumoDoIp(ipDoCliente(req)), aparelho: req.headers?.['user-agent'] });
   if (!sel || typeof handler !== 'function') { req.resume?.(); naoExiste(res); return false; }
   try {
-    await handler(req, res, { sel, sessao });
+    await handler(req, res, { ...extra, sel, sessao });
     return true;
   } catch (e) {
     if (e instanceof TrilhaIndisponivel) {

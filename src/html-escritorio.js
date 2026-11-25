@@ -5,10 +5,12 @@
  */
 import { esc, moldura } from './html.js';
 import { documentoBonito } from './empresa.js';
+import { SITUACOES, FILTROS } from './escritorio/carteira.js';
 
 const ESTILO = `
 .ec{max-width:460px;margin:40px auto;padding:0 16px}
 .ec.largo{max-width:720px}
+.ec.muito{max-width:1100px}
 .ec form{display:flex;flex-direction:column;gap:12px}
 .ec label{display:flex;flex-direction:column;gap:4px;font-size:13px}
 .ec input,.ec select{height:42px;border:1px solid var(--borda);border-radius:8px;padding:0 12px;font-size:15px;background:#fff}
@@ -22,12 +24,35 @@ const ESTILO = `
 .ec .cods span{background:#F3F6FA;border:1px solid var(--borda);border-radius:8px;padding:8px 10px;text-align:center}
 .ec .ck{flex-direction:row;align-items:flex-start;gap:8px}
 .ec .ck input{height:auto;margin-top:3px}
+.ec .topo .menu{display:flex;gap:14px;flex-wrap:wrap}
+.ec .pc-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:12px 0}
+.ec .pc-kpi{background:#fff;border:1px solid var(--borda);border-radius:12px;padding:14px 16px}
+.ec .pc-kpi .r{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--fraco)}
+.ec .pc-kpi .v{font-size:22px;font-weight:700;margin-top:6px;font-variant-numeric:tabular-nums}
+.ec .pc-t{width:100%;border-collapse:collapse;font-size:13.5px}
+.ec .pc-t th{text-align:left;font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--fraco);padding:8px 10px;border-bottom:1px solid var(--borda)}
+.ec .pc-t td{padding:9px 10px;border-bottom:1px solid #EEF1F5;vertical-align:top}
+.ec .pc-t .d{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ec .pc-et{display:inline-block;border:1px solid;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:600;white-space:nowrap}
+.ec .pc-falta{margin:0;padding-left:16px;font-size:12.5px}
+.ec .pc-acoes{display:flex;gap:6px;flex-wrap:wrap}
+.ec .pc-par{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #EEF1F5}
+.ec .pc-barra{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.ec .pc-barra form{flex-direction:row}
+.ec .pc-filtros{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.ec .pc-filtro{border:1px solid var(--borda);border-radius:999px;padding:5px 12px;font-size:13px;background:#fff}
+.ec .pc-filtro.on{background:var(--marinho);color:#fff;border-color:var(--marinho)}
+.ec .pc-rolar{overflow-x:auto}
+@media(max-width:800px){.ec .pc-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ec .pc-t thead{display:none}.ec .pc-t tr{display:block;border-bottom:1px solid var(--borda);padding:6px 0}
+  .ec .pc-t td{display:flex;justify-content:space-between;gap:12px;border:0;padding:4px 2px}
+  .ec .pc-t td::before{content:attr(data-r);color:var(--fraco);font-size:12px}}
 `;
 const campoErro = (erros, k) => (erros?.[k] ? `<span class="erro">${esc(erros[k])}</span>` : '');
 const alerta = (t) => (t ? `<div class="alerta-f urgente" role="alert" style="margin-bottom:12px">${esc(t)}</div>` : '');
 const aviso = (t) => (t ? `<div class="dica" role="status" style="margin-bottom:12px;color:#0B6B3A">${esc(t)}</div>` : '');
 const pagina = (titulo, corpo, nonce, largo = false) =>
-  moldura(titulo, `<style>${ESTILO}</style><main class="ec${largo ? ' largo' : ''}">${corpo}</main>`, nonce);
+  moldura(titulo, `<style>${ESTILO}</style><main class="ec${largo === 'muito' ? ' muito' : largo ? ' largo' : ''}">${corpo}</main>`, nonce);
 const campoForm = (form) => `<input type="hidden" name="form" value="${esc(form)}">`;
 
 const UFS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'];
@@ -121,21 +146,158 @@ export function paginaCodigosEscritorio({ codigos, nonce = null } = {}) {
 </section>`, nonce);
 }
 
-/** GET /escritorio: o início (a carteira vem nas próximas etapas). */
-export function paginaInicioEscritorio({ u, form, nonce = null } = {}) {
-  return pagina('Escritório', `${barra(u, form)}
-<section class="cx">
-  <div class="sub">${esc(u.escritorioNome)}</div>
-  <h1 style="margin:4px 0 6px;font-size:22px">Olá, ${esc(u.nome.split(' ')[0])}</h1>
-  <div class="dica">${u.verificado ? 'Escritório conferido pelo Zappy Core.' : 'Escritório ainda não conferido pelo Zappy Core: as empresas verão este aviso até a equipe conferir o CRC e o CNPJ.'}</div>
-  <div class="dica" style="margin-top:10px">Você ainda não tem empresas vinculadas. O vínculo nasce quando o titular da empresa convida o escritório ou aprova o seu pedido.</div>
-  <p style="margin-top:14px"><a href="/escritorio/conta">Minha conta e segurança</a></p>
-</section>`, nonce, true);
+/** A barra de cima: quem está logado e o menu do ambiente. */
+export function barraDoEscritorio(u, form) {
+  return `<div class="topo"><div><b>${esc(u.escritorioNome)}</b> · ${esc(u.nome)} (${esc(u.perfil)})</div>
+  <nav class="menu"><a href="/escritorio">Carteira</a><a href="/escritorio/pedir">Pedir acesso</a><a href="/escritorio/conta">Minha conta</a></nav>
+  <form method="post" action="/escritorio/sair">${campoForm(form)}<button class="bt2" type="submit">Sair</button></form></div>`;
+}
+const barra = barraDoEscritorio;
+
+const dataBR = (d) => (d ? new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '—');
+const reais = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const nomeDoMes = (mes) => new Date(`${mes}-15T12:00:00Z`).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const ROTULO_ESCOPO = { ver: 'ver os números do mês', pacote: 'baixar o pacote e o relatório do MEI', mapa: 'trocar o plano de contas', fechar: 'fechar o mês' };
+export const rotuloDoEscopo = (e) => ROTULO_ESCOPO[e] ?? e;
+const COR_SITUACAO = { pendente: '#A8380A', pronto: '#0B6B3A', aberto: '#5B6576', fechado: '#1F3A5F', erro: '#A8380A' };
+const etiqueta = (s) => `<span class="pc-et" style="color:${COR_SITUACAO[s] ?? '#5B6576'};border-color:currentColor">${esc(SITUACOES[s]?.rotulo ?? s)}</span>`;
+
+/** Os últimos 13 meses, do mais novo para o mais velho (o corrente incluído). */
+function mesesParaEscolher(hoje) {
+  const [a, m] = String(hoje).slice(0, 7).split('-').map(Number);
+  return Array.from({ length: 13 }, (_, i) => new Date(Date.UTC(a, m - 1 - i, 15)).toISOString().slice(0, 7));
+}
+const kpi = (r, v) => `<div class="pc-kpi"><div class="r">${esc(r)}</div><div class="v">${v}</div></div>`;
+
+const AVISO_NAO_CONFERIDO = 'Escritório ainda não conferido pelo Zappy Core: as empresas veem este aviso até a equipe conferir o CRC e o CNPJ.';
+
+function tabelaDaCarteira(linhas, chave) {
+  if (!linhas.length) return '<div class="dica">Nenhuma empresa aqui.</div>';
+  const corpo = linhas.map((l) => {
+    const falta = l.falta ?? [];
+    const lista = falta.length
+      ? `<ul class="pc-falta">${falta.slice(0, 3).map((x) => `<li>${esc(x)}</li>`).join('')}${falta.length > 3 ? `<li class="dica">e mais ${falta.length - 3}</li>` : ''}</ul>`
+      : '<span class="dica">nada</span>';
+    const pacote = (l.escopos ?? []).includes('pacote') ? `<a class="bt2" href="/escritorio/empresas/${esc(l.id)}/pacote.zip?mes=${esc(chave)}">Pacote</a>` : '';
+    return `<tr>
+      <td data-r="Empresa"><b>${esc(l.empresa)}</b>${l.cnpj ? `<div class="dica">${esc(documentoBonito(l.cnpj) ?? l.cnpj)}</div>` : ''}</td>
+      <td data-r="Situação">${etiqueta(l.situacao)}</td>
+      <td data-r="Receita" class="d">${l.receita === undefined ? '—' : reais(l.receita)}</td>
+      <td data-r="DAS estimado" class="d">${l.das === null || l.das === undefined ? '—' : reais(l.das)}</td>
+      <td data-r="O que falta">${lista}</td>
+      <td data-r=""><div class="pc-acoes"><a class="bt2" href="/escritorio/empresas/${esc(l.id)}?mes=${esc(chave)}">Abrir</a>${pacote}</div></td></tr>`;
+  }).join('');
+  return `<div class="pc-rolar"><table class="pc-t"><thead><tr><th>Empresa</th><th>Situação</th><th class="d">Receita</th><th class="d">DAS estimado</th><th>O que falta</th><th></th></tr></thead><tbody>${corpo}</tbody></table></div>`;
 }
 
-function barra(u, form) {
-  return `<div class="topo"><div><b>${esc(u.escritorioNome)}</b> · ${esc(u.nome)} (${esc(u.perfil)})</div>
-  <form method="post" action="/escritorio/sair">${campoForm(form)}<button class="bt2" type="submit">Sair</button></form></div>`;
+/**
+ * GET /escritorio: a carteira do mês. `linhas` já vem só das empresas que o
+ * usuário vê (lote.js); os pedidos das empresas esperam o aceite; as pausadas
+ * ficam numa faixa à parte, sem dado nenhum.
+ */
+export function paginaCarteiraEscritorio({ u, form, chave, hoje, linhas, ver = 'todas', conta, pedidos = [], pausadas = [], aviso: av = null, erro = null, podeFechar = false, nonce = null } = {}) {
+  const terminou = chave < String(hoje).slice(0, 7);
+  const filtros = Object.entries(FILTROS).map(([k, rot]) => {
+    const n = k === 'todas' ? conta.total : k === 'pendentes' ? conta.pendente + conta.erro : k === 'prontas' ? conta.pronto : conta.fechado;
+    return `<a class="pc-filtro${k === ver ? ' on' : ''}" href="/escritorio?mes=${esc(chave)}${k === 'todas' ? '' : `&ver=${k}`}">${esc(rot)} (${n})</a>`;
+  }).join('');
+  const meses = mesesParaEscolher(hoje).map((m) => `<option value="${m}"${m === chave ? ' selected' : ''}>${esc(nomeDoMes(m))}</option>`).join('');
+  const faixaPedidos = pedidos.length ? `<section class="cx"><h2 style="margin-top:0">Empresas que querem este escritório</h2>
+    <div class="dica">O titular da empresa digitou o código do escritório. O acesso só abre quando alguém do escritório aceita.</div>
+    ${pedidos.map((p) => `<div class="pc-par"><div><b>${esc(p.empresa)}</b>${p.cnpj ? ` · ${esc(documentoBonito(p.cnpj) ?? p.cnpj)}` : ''}
+      <div class="dica">Permissões: ${esc(p.escopos.map(rotuloDoEscopo).join(', '))} · por ${p.prazo_meses ?? 12} meses · pedido em ${esc(dataBR(p.pedido_em))}, vale até ${esc(dataBR(p.expira_em))}</div></div>
+      <div class="pc-acoes"><form method="post" action="/escritorio/pedidos/${esc(p.id)}/aceitar" style="margin:0">${campoForm(form)}<button class="bt" type="submit">Aceitar</button></form>
+        <form method="post" action="/escritorio/pedidos/${esc(p.id)}/recusar" style="margin:0">${campoForm(form)}<button class="bt2" type="submit">Recusar</button></form></div></div>`).join('')}</section>` : '';
+  const faixaPausadas = pausadas.length ? `<section class="cx"><h2 style="margin-top:0">Pausadas pela empresa</h2>
+    <div class="dica">O titular pausou o acesso: sem números, até ele retomar.</div>
+    <ul style="padding-left:18px;margin:6px 0 0">${pausadas.map((p) => `<li>${esc(p.empresa)}${p.cnpj ? ` · ${esc(documentoBonito(p.cnpj) ?? p.cnpj)}` : ''}</li>`).join('')}</ul></section>` : '';
+  const vazio = !conta.total && !pedidos.length && !pausadas.length
+    ? '<div class="dica">Você ainda não tem empresas vinculadas. O vínculo nasce quando o titular da empresa convida o escritório, ou aprova o seu <a href="/escritorio/pedir">pedido por CNPJ</a>.</div>' : '';
+  return pagina('Carteira · escritório', `${barra(u, form)}
+<div class="sub">${esc(u.escritorioNome)}</div>
+<h1 style="margin:4px 0 4px;font-size:24px">Carteira de ${esc(nomeDoMes(chave))}</h1>
+${u.verificado ? '' : `<div class="dica" style="margin-bottom:8px">${esc(AVISO_NAO_CONFERIDO)}</div>`}
+${aviso(av)}${alerta(erro)}
+${faixaPedidos}${faixaPausadas}${vazio}
+${conta.total ? `<form method="get" action="/escritorio" class="pc-barra"><label class="dica" for="mes">Mês</label>
+  <select id="mes" name="mes" style="width:auto">${meses}</select>${ver !== 'todas' ? `<input type="hidden" name="ver" value="${esc(ver)}">` : ''}<button class="bt2" type="submit">Ver</button></form>
+<section class="pc-kpis">${kpi('Empresas', String(conta.total))}${kpi('Falta resolver', String(conta.pendente + conta.erro))}${kpi('Prontas para fechar', String(conta.pronto))}${kpi('Fechadas', String(conta.fechado))}</section>
+<div class="pc-barra">
+  <a class="bt2" href="/escritorio/carteira.csv?mes=${esc(chave)}">Baixar a carteira (CSV)</a>
+  <a class="bt" href="/escritorio/pacotes.zip?mes=${esc(chave)}">Baixar os pacotes (ZIP, até 80)</a>
+  ${terminou && conta.pronto && podeFechar ? `<form method="post" action="/escritorio/fechar-prontas" style="margin:0">${campoForm(form)}<input type="hidden" name="mes" value="${esc(chave)}"><button class="bt2" type="submit">Fechar ${esc(nomeDoMes(chave))} das ${conta.pronto} prontas</button></form>` : ''}
+</div>
+<div class="pc-filtros">${filtros}</div>
+<section class="cx">${tabelaDaCarteira(linhas, chave)}</section>` : ''}
+<p class="dica">Só aparecem as empresas que aceitaram este escritório e dentro do que o titular permitiu. Cada abertura, download e fechamento fica na trilha que o titular vê. Os impostos são estimativa de referência; a apuração oficial é sua.</p>`, nonce, 'muito');
+}
+
+/** GET/POST /escritorio/pedir: o pedido por CNPJ. A resposta é a mesma exista ou não a empresa. */
+export function paginaPedirAcesso({ u, form, erro = null, enviado = null, valor = '', escopos = ['ver', 'pacote'], usados = { doUsuario: 0 }, limite = 10, nonce = null } = {}) {
+  const marca = (e) => (escopos.includes(e) ? ' checked' : '');
+  return pagina('Pedir acesso · escritório', `${barra(u, form)}
+<section class="cx"><h1 style="margin:0 0 6px;font-size:22px">Pedir acesso a empresas</h1>
+  <div class="dica" style="margin-bottom:12px">Escreva o CNPJ da empresa (um por linha, até 20). O titular da empresa recebe o pedido e escolhe o que liberar. Você não vê nada da empresa antes de ele aprovar.</div>
+  ${alerta(erro)}
+  ${enviado ? `<div class="dica" role="status" style="margin-bottom:12px;color:#0B6B3A"><b>${enviado} ${enviado === 1 ? 'pedido processado' : 'pedidos processados'}.</b> Se existir empresa com esse CNPJ, o titular verá o pedido em <i>Contador e impostos</i> e, ao aprovar, ela aparece na sua carteira. Por segurança, esta tela não diz se o CNPJ foi encontrado. O pedido vale por 15 dias.</div>` : ''}
+  <form method="post" action="/escritorio/pedir">${campoForm(form)}
+    <label>CNPJ das empresas<textarea name="cnpjs" rows="4" maxlength="600" style="border:1px solid var(--borda);border-radius:8px;padding:10px;font-size:15px" required>${esc(valor)}</textarea></label>
+    <fieldset style="border:1px solid var(--borda);border-radius:8px;padding:10px 12px"><legend class="dica">O que você quer poder fazer (o titular pode reduzir)</legend>
+      <label class="ck"><input type="checkbox" name="escopos" value="ver" checked disabled><input type="hidden" name="escopos" value="ver"><span>${esc(ROTULO_ESCOPO.ver)}</span></label>
+      <label class="ck"><input type="checkbox" name="escopos" value="pacote"${marca('pacote')}><span>${esc(ROTULO_ESCOPO.pacote)}</span></label>
+      <label class="ck"><input type="checkbox" name="escopos" value="mapa"${marca('mapa')}><span>${esc(ROTULO_ESCOPO.mapa)}</span></label>
+      <label class="ck"><input type="checkbox" name="escopos" value="fechar"${marca('fechar')}><span>${esc(ROTULO_ESCOPO.fechar)}</span></label></fieldset>
+    <button class="bt" type="submit">Enviar o pedido</button>
+  </form>
+  <div class="dica" style="margin-top:10px">Pedidos feitos nas últimas 24 horas: ${usados.doUsuario} de ${limite} por pessoa.${u.verificado ? '' : ` ${esc(AVISO_NAO_CONFERIDO)}`}</div>
+</section>`, nonce);
+}
+
+/** GET /escritorio/convite/<token>: o convite que a empresa mandou. */
+export function paginaConviteEscritorio({ dados = null, u = null, form = '', token = '', erro = null, nonce = null } = {}) {
+  if (!dados) {
+    return pagina('Convite · escritório', `<section class="cx"><h1 style="margin:0 0 8px;font-size:22px">Convite que não vale mais</h1>
+      <div class="dica">O link já foi usado, venceu (vale 7 dias) ou a empresa o cancelou. Peça um convite novo ao titular da empresa.</div>
+      <p style="margin-top:12px"><a href="/escritorio">Ir ao ambiente do contador</a></p></section>`, nonce);
+  }
+  if (!u) {
+    return pagina('Convite · escritório', `<section class="cx"><h1 style="margin:0 0 8px;font-size:22px">Uma empresa convidou o seu escritório</h1>
+      <div class="dica">Para ver quem convidou e aceitar, entre no ambiente do contador (e-mail, senha e o código do app). Quem ainda não tem conta cadastra o escritório e depois abre este mesmo link.</div>
+      <p style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap"><a class="bt" href="/escritorio/entrar">Entrar</a><a class="bt2" href="/escritorio/cadastro">Cadastrar o escritório</a></p>
+      <div class="dica" style="margin-top:10px">Depois de entrar, abra o link do convite de novo.</div></section>`, nonce);
+  }
+  const pode = ['admin', 'contador'].includes(u.perfil);
+  return pagina('Convite · escritório', `${barra(u, form)}
+<section class="cx"><h1 style="margin:0 0 8px;font-size:22px">Convite de ${esc(dados.empresa)}</h1>
+  ${alerta(erro)}
+  <div><b>${esc(dados.empresa)}</b>${dados.cnpj ? ` · ${esc(documentoBonito(dados.cnpj) ?? dados.cnpj)}` : ''}</div>
+  <div class="dica" style="margin-top:6px">Quer que o escritório <b>${esc(u.escritorioNome)}</b> possa: ${esc(dados.escopos.map(rotuloDoEscopo).join('; '))}.<br>
+    Acesso por ${dados.prazo_meses ?? 12} meses (a empresa pode pausar ou revogar quando quiser). Convite válido até ${esc(dataBR(dados.expira_em))}.</div>
+  <div class="dica" style="margin-top:6px">Confira se o CNPJ é de um cliente seu antes de aceitar: o acesso é de todo o escritório (admin e contadores) e fica registrado na trilha da empresa.</div>
+  ${pode ? `<form method="post" action="/escritorio/convite/${esc(token)}/aceitar" style="margin-top:12px">${campoForm(form)}<button class="bt" type="submit">Aceitar o convite</button></form>`
+    : '<div class="dica" style="margin-top:12px">O seu perfil não aceita convites. Peça a um administrador ou contador do escritório.</div>'}
+</section>`, nonce);
+}
+
+/**
+ * Os blocos que o ambiente do contador acrescenta à tela da empresa (a mesma
+ * tela do dono, paginaContador): a barra de cima e, embaixo, a equipe (só o
+ * admin atribui) e o encerramento do vínculo.
+ */
+export function blocosDaEmpresaNoEscritorio({ u, form, casa, equipe = [], podeEncerrar = false, aviso: av = null, erro = null }) {
+  const topo = `${barra(u, form)}<div class="topo" style="margin:0 0 8px"><a href="/escritorio">← Carteira</a></div>${aviso(av)}${alerta(erro)}`;
+  const atribuicao = u.perfil === 'admin'
+    ? `<section class="cx"><h2 style="margin-top:0">Quem do escritório cuida desta empresa</h2>
+      <div class="dica">Administradores e contadores veem todas as empresas do escritório; o auxiliar vê só as que forem atribuídas a ele.</div>
+      <ul style="list-style:none;padding:0;margin:8px 0 0;display:flex;flex-direction:column;gap:8px">${equipe.map((m) => `<li class="pc-par"><span>${esc(m.nome)} <span class="dica">(${esc(m.perfil)})</span></span>
+        <form method="post" action="/escritorio/empresas/${esc(casa)}/atribuir" style="margin:0">${campoForm(form)}<input type="hidden" name="usuario" value="${esc(m.id)}"><input type="hidden" name="atribuir" value="${m.atribuido ? 'nao' : 'sim'}">
+        <button class="bt2" type="submit">${m.atribuido ? 'Retirar' : 'Atribuir'}</button></form></li>`).join('')}</ul></section>` : '';
+  const encerra = podeEncerrar
+    ? `<section class="cx"><h2 style="margin-top:0">Encerrar o vínculo</h2>
+      <div class="dica">O escritório deixa de ver esta empresa agora. Para voltar, a empresa precisa convidar ou aprovar um pedido novo.</div>
+      <form method="post" action="/escritorio/empresas/${esc(casa)}/encerrar" style="margin-top:8px">${campoForm(form)}<button class="bt2" type="submit">Encerrar o vínculo com esta empresa</button></form></section>` : '';
+  const moldeia = (x) => (x ? `<style>${ESTILO}</style><div class="ec muito" style="margin:12px auto">${x}</div>` : '');
+  return { antes: moldeia(topo), depois: moldeia(`${atribuicao}${encerra}`) };
 }
 
 /** GET/POST /escritorio/conta */

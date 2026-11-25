@@ -12,6 +12,11 @@
  *             a uma empresa: o despachante chama autoriza() antes do handler,
  *             e responde 404 se negar.
  *
+ * Parâmetros do padrão: `:casa` (uuid de empresa, só em rota `empresa`), `:id`
+ * (uuid de um pedido/vínculo do PRÓPRIO escritório: o SQL confere o escritório do
+ * usuário e responde 404 se for de outro) e `:token` (o convite, que nunca vai
+ * em cookie).
+ *
  * Teste puro (escritorio-rotas.test.mjs): toda rota `empresa` tem escopo válido
  * e `:casa`; nenhuma outra tem `:casa`.
  */
@@ -30,22 +35,40 @@ export const ROTAS = [
   { id: 'ativa', metodo: 'POST', padrao: '/escritorio/seguranca', nivel: 'senha' },
   { id: 'sair', metodo: 'POST', padrao: '/escritorio/sair', nivel: 'senha' },
   { id: 'inicio', metodo: 'GET', padrao: '/escritorio', nivel: 'usuario' },
+  { id: 'carteiraCsv', metodo: 'GET', padrao: '/escritorio/carteira.csv', nivel: 'usuario' },
+  { id: 'pacotes', metodo: 'GET', padrao: '/escritorio/pacotes.zip', nivel: 'usuario' },
+  { id: 'fechaProntas', metodo: 'POST', padrao: '/escritorio/fechar-prontas', nivel: 'usuario' },
+  { id: 'pedir', metodo: 'GET', padrao: '/escritorio/pedir', nivel: 'usuario' },
+  { id: 'pede', metodo: 'POST', padrao: '/escritorio/pedir', nivel: 'usuario' },
+  { id: 'aceitaPedido', metodo: 'POST', padrao: '/escritorio/pedidos/:id/aceitar', nivel: 'usuario' },
+  { id: 'recusaPedido', metodo: 'POST', padrao: '/escritorio/pedidos/:id/recusar', nivel: 'usuario' },
+  { id: 'convite', metodo: 'GET', padrao: '/escritorio/convite/:token', nivel: 'publica' },
+  { id: 'aceitaConvite', metodo: 'POST', padrao: '/escritorio/convite/:token/aceitar', nivel: 'usuario' },
   { id: 'conta', metodo: 'GET', padrao: '/escritorio/conta', nivel: 'usuario' },
   { id: 'trocaSenha', metodo: 'POST', padrao: '/escritorio/conta/senha', nivel: 'usuario' },
   { id: 'novosCodigos', metodo: 'POST', padrao: '/escritorio/conta/codigos', nivel: 'usuario' },
   { id: 'encerraOutras', metodo: 'POST', padrao: '/escritorio/conta/encerrar', nivel: 'usuario' },
+  // as rotas de empresa: autoriza() com o escopo da rota, antes de qualquer handler
+  { id: 'empresa', metodo: 'GET', padrao: '/escritorio/empresas/:casa', nivel: 'empresa', escopo: 'ver' },
+  { id: 'empresaPacote', metodo: 'GET', padrao: '/escritorio/empresas/:casa/pacote.zip', nivel: 'empresa', escopo: 'pacote' },
+  { id: 'empresaRelatorio', metodo: 'GET', padrao: '/escritorio/empresas/:casa/relatorio-mei', nivel: 'empresa', escopo: 'pacote' },
+  { id: 'empresaMapa', metodo: 'GET', padrao: '/escritorio/empresas/:casa/mapa', nivel: 'empresa', escopo: 'mapa' },
+  { id: 'empresaGravaMapa', metodo: 'POST', padrao: '/escritorio/empresas/:casa/mapa', nivel: 'empresa', escopo: 'mapa' },
+  { id: 'empresaFecha', metodo: 'POST', padrao: '/escritorio/empresas/:casa/fechar', nivel: 'empresa', escopo: 'fechar' },
+  { id: 'empresaEncerra', metodo: 'POST', padrao: '/escritorio/empresas/:casa/encerrar', nivel: 'empresa', escopo: 'ver' },
+  { id: 'empresaAtribui', metodo: 'POST', padrao: '/escritorio/empresas/:casa/atribuir', nivel: 'empresa', escopo: 'ver' },
 ];
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 /** "/escritorio/empresas/:casa/pacote.zip" → regex com o uuid capturado em `casa`. */
-const compila = (padrao) => new RegExp(`^${padrao.replace(/[.]/g, '\\.').replace(':casa', `(?<casa>${UUID})`)}$`, 'i');
+const compila = (padrao) => new RegExp(`^${padrao.replace(/[.]/g, '\\.').replace(':casa', `(?<casa>${UUID})`).replace(':id', `(?<id>${UUID})`).replace(':token', '(?<token>[A-Za-z0-9_-]{30,64})')}$`, 'i');
 
-/** Acha a rota de (método, caminho): { rota, casa } ou null. Caminho já sem a barra final. */
+/** Acha a rota de (método, caminho): { rota, casa, id, token } ou null. Caminho já sem a barra final. */
 export function achaRota(metodo, caminho, tabela = ROTAS) {
   for (const rota of tabela) {
     if (rota.metodo !== metodo) continue;
     const m = (rota.re ??= compila(rota.padrao)).exec(caminho);
-    if (m) return { rota, casa: m.groups?.casa?.toLowerCase() ?? null };
+    if (m) return { rota, casa: m.groups?.casa?.toLowerCase() ?? null, id: m.groups?.id?.toLowerCase() ?? null, token: m.groups?.token ?? null };
   }
   return null;
 }
@@ -66,6 +89,7 @@ export function problemasDaTabela(tabela = ROTAS) {
     if (r.nivel === 'empresa') {
       if (!temCasa) p.push(`${chave}: rota de empresa sem :casa`);
       if (!escopoValido(r.escopo)) p.push(`${chave}: escopo inválido "${r.escopo}"`);
+      if (/:id|:token/.test(r.padrao)) p.push(`${chave}: rota de empresa não leva :id nem :token`);
     } else {
       if (temCasa) p.push(`${chave}: só rota de empresa pode ter :casa`);
       if (r.escopo) p.push(`${chave}: escopo em rota que não é de empresa`);

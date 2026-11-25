@@ -33,6 +33,9 @@ const VALE = `
  WHERE u.id = $1 AND u.ativo
    AND (u.perfil <> 'auxiliar' OR EXISTS (SELECT 1 FROM escritorio_atribuicao a WHERE a.usuario_id = u.id AND a.vinculo_id = v.id))`;
 
+/** O auxiliar nunca fecha mês (vale na lista e na decisão): `n` é o número do parâmetro do escopo. */
+const SEM_AUXILIAR_EM_FECHAR = (n) => ` AND ($${n} <> 'fechar' OR u.perfil <> 'auxiliar')`;
+
 const confereEscopo = (escopo) => {
   if (!escopoValido(escopo)) throw new Error(`escopo inválido: ${String(escopo)}`);
 };
@@ -46,11 +49,11 @@ export async function autoriza(usuarioId, casaId, escopo, contexto = {}) {
   confereEscopo(escopo);
   if (!UUID.test(String(usuarioId ?? '')) || !UUID.test(String(casaId ?? ''))) return null;
   const r = (await consulta(
-    `SELECT v.id AS vinculo_id, v.casa_id, e.id AS escritorio_id, u.id AS usuario_id, u.nome AS usuario_nome ${VALE}
-        AND v.casa_id = $2 AND $3 = ANY(v.escopos)`, [usuarioId, casaId, escopo])).rows[0];
+    `SELECT v.id AS vinculo_id, v.casa_id, e.id AS escritorio_id, u.id AS usuario_id, u.nome AS usuario_nome, u.perfil AS perfil ${VALE}
+        AND v.casa_id = $2 AND $3 = ANY(v.escopos)${SEM_AUXILIAR_EM_FECHAR(3)}`, [usuarioId, casaId, escopo])).rows[0];
   if (!r) return null;
   const selo = Object.freeze({
-    casaId: r.casa_id, vinculoId: r.vinculo_id, usuarioId: r.usuario_id, usuarioNome: r.usuario_nome, escritorioId: r.escritorio_id,
+    casaId: r.casa_id, vinculoId: r.vinculo_id, usuarioId: r.usuario_id, usuarioNome: r.usuario_nome, perfil: r.perfil, escritorioId: r.escritorio_id,
     escopo, ipHash: contexto.ipHash ?? null, aparelho: contexto.aparelho ? String(contexto.aparelho).slice(0, 120) : null,
   });
   emitidos.add(selo);
@@ -69,5 +72,26 @@ export async function empresasVisiveis(usuarioId, escopo = 'ver') {
   if (!UUID.test(String(usuarioId ?? ''))) return [];
   return (await consulta(
     `SELECT v.casa_id AS "casaId", v.id AS "vinculoId", v.escopos, v.expira_em AS "expiraEm" ${VALE}
-        AND $2 = ANY(v.escopos) ORDER BY v.casa_id`, [usuarioId, escopo])).rows;
+        AND $2 = ANY(v.escopos)${SEM_AUXILIAR_EM_FECHAR(2)} ORDER BY v.casa_id`, [usuarioId, escopo])).rows;
+}
+
+/**
+ * Os selos de TODAS as empresas que o usuário vê para o escopo (mesmo predicado
+ * de autoriza): é o que a carteira, o CSV, o ZIP em lote e o "fechar prontas"
+ * usam, para que cada empresa passe pelo gateway com o seu selo. Ordem estável.
+ */
+export async function selosVisiveis(usuarioId, escopo = 'ver', contexto = {}) {
+  confereEscopo(escopo);
+  if (!UUID.test(String(usuarioId ?? ''))) return [];
+  const linhas = (await consulta(
+    `SELECT v.id AS vinculo_id, v.casa_id, e.id AS escritorio_id, u.id AS usuario_id, u.nome AS usuario_nome, u.perfil AS perfil ${VALE}
+        AND $2 = ANY(v.escopos)${SEM_AUXILIAR_EM_FECHAR(2)} ORDER BY v.casa_id`, [usuarioId, escopo])).rows;
+  return linhas.map((r) => {
+    const selo = Object.freeze({
+      casaId: r.casa_id, vinculoId: r.vinculo_id, usuarioId: r.usuario_id, usuarioNome: r.usuario_nome, perfil: r.perfil, escritorioId: r.escritorio_id,
+      escopo, ipHash: contexto.ipHash ?? null, aparelho: contexto.aparelho ? String(contexto.aparelho).slice(0, 120) : null,
+    });
+    emitidos.add(selo);
+    return selo;
+  });
 }

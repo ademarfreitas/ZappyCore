@@ -16,8 +16,6 @@ import { NOME_PROGRAMA, TIPOS_DE_PARCEIRO, PERCENTUAL_PADRAO, MESES_PADRAO } fro
 import { documentoBonito } from './empresa.js';
 import { bonito as telefoneBonito } from './telefone.js';
 import { navEmpresa, ESTILO_EMP } from './html-empresa.js';
-import { REGIMES } from './contabil/regras.js';
-import { SITUACOES, FILTROS } from './contabil/escritorio.js';
 
 const reais = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const data = (iso) => (iso ? `${String(iso).slice(8, 10)}/${String(iso).slice(5, 7)}/${String(iso).slice(0, 4)}` : '—');
@@ -46,19 +44,14 @@ const ESTILO = `
 `;
 const kpi = (r, v, s = '') => `<div class="pc-kpi"><div class="r">${esc(r)}</div><div class="v">${v}</div>${s ? `<div class="s">${s}</div>` : ''}</div>`;
 
-function tabelaDeClientes(x, { comAcesso = false, base = '' } = {}) {
+function tabelaDeClientes(x) {
   if (!x.clientes.length) return '<div class="sub">Nenhum cliente ainda. Quando alguém assinar pelo link, aparece aqui.</div>';
   const linhas = x.clientes.map((c) => {
     const janela = `${num(c.meses_usados)} de ${x.parceiro.meses} meses${c.janelaAcabou ? ' · comissão encerrada' : ''}`;
-    const acesso = comAcesso && x.parceiro.tipo === 'contador'
-      ? (c.parceiro_ve_contador
-        ? `<form method="post" action="${esc(base)}/contador/${esc(c.id)}" style="margin:0"><button class="bt2" type="submit">Abrir como contador</button></form>`
-        : '<span class="sub">sem permissão da empresa</span>')
-      : '';
     return `<tr>${td('Empresa', `<b>${esc(c.empresa ?? '—')}</b>`)}${td('Desde', dataDe(c.parceiro_desde))}${td('Situação', esc(c.situacao))}
-      ${td('Plano', esc(c.planoNome ?? '—'))}${td('Comissão', esc(janela))}${td('Rendeu', reais(c.rendeu), 'd')}${comAcesso ? td('Contador', acesso) : ''}</tr>`;
+      ${td('Plano', esc(c.planoNome ?? '—'))}${td('Comissão', esc(janela))}${td('Rendeu', reais(c.rendeu), 'd')}</tr>`;
   }).join('');
-  return `<div class="pc-rolar"><table class="pc-t"><thead><tr><th>Empresa</th><th>Desde</th><th>Situação</th><th>Plano</th><th>Comissão</th><th class="d">Rendeu</th>${comAcesso ? '<th>Contador</th>' : ''}</tr></thead><tbody>${linhas}</tbody></table></div>`;
+  return `<div class="pc-rolar"><table class="pc-t"><thead><tr><th>Empresa</th><th>Desde</th><th>Situação</th><th>Plano</th><th>Comissão</th><th class="d">Rendeu</th></tr></thead><tbody>${linhas}</tbody></table></div>`;
 }
 
 function tabelaDeComissoes(x) {
@@ -99,10 +92,9 @@ export function paginaPainelDoParceiro({ x, base, link, nonce = null, porSessao 
     <div class="pc-link">${esc(link)}</div>
     <div class="dica" style="margin-top:8px">Quem assinar o Zappy Core por este link fica ligado a você. Seu código: <b>${esc(p.codigo)}</b>.</div></section>
   ${p.tipo === 'contador' ? `<section class="cx"><h2 style="margin-top:0">Painel do contador</h2>
-    <div class="dica">Todas as empresas que você atende num lugar só: o que falta em cada uma, quais estão prontas para fechar, e os pacotes do mês de todas num ZIP. Entram as que vieram pelo seu link e deram a permissão, e as que conectaram o seu código <b>${esc(p.codigo)}</b> em Contador e impostos.</div>
-    <a class="bt" style="margin-top:10px" href="${esc(base)}/carteira">Abrir o painel do contador</a></section>` : ''}
-  <section class="cx"><h2 style="margin-top:0">Clientes</h2>${tabelaDeClientes(x, { comAcesso: true, base })}
-    ${p.tipo === 'contador' ? '<div class="dica" style="margin-top:8px">"Abrir como contador" mostra o Contador e impostos da empresa (só leitura). A empresa liga e desliga essa permissão em Minha Empresa.</div>' : ''}</section>
+    <div class="dica">O ambiente do escritório (login individual, só as empresas que aceitaram o seu acesso) fica em /escritorio. Cada empresa decide em Contador e impostos: sem o aceite do titular você não vê nada.</div>
+    <a class="bt" style="margin-top:10px" href="/escritorio">Abrir o ambiente do escritório</a></section>` : ''}
+  <section class="cx"><h2 style="margin-top:0">Clientes</h2>${tabelaDeClientes(x)}</section>
   <section class="cx"><h2 style="margin-top:0">Comissões</h2>${tabelaDeComissoes(x)}</section>
   <p class="dica">${porSessao ? 'Você entrou com e-mail, senha e o código do WhatsApp. A sessão dura 12 horas; use "Sair" num computador que não é seu.' : 'Este link é pessoal: não compartilhe. Se ele vazar, peça um novo à equipe do Zappy Core.'}</p>
 </main>`;
@@ -154,81 +146,6 @@ export function paginaCriarAcessoDoParceiro({ p, base, erros = {}, valores = {},
   <p class="dica" style="margin-top:12px"><a href="${esc(base)}">Voltar ao painel</a></p>
 </section></main>`;
   return moldura('Criar acesso · parceiros', corpo, nonce);
-}
-
-// ------------------------------------------------------------------ painel do contador (contabil/escritorio.js)
-
-const COR_SITUACAO = { pendente: '#A8380A', pronto: '#0B6B3A', aberto: '#5B6576', fechado: '#1F3A5F', erro: '#A8380A' };
-const etiqueta = (s) => `<span class="pc-et" style="color:${COR_SITUACAO[s] ?? '#5B6576'};border-color:currentColor">${esc(SITUACOES[s]?.rotulo ?? s)}</span>`;
-
-/** Os últimos 13 meses, do mais novo para o mais velho (o mês corrente incluído). */
-function mesesParaEscolher(hoje) {
-  const [a, m] = String(hoje).slice(0, 7).split('-').map(Number);
-  return Array.from({ length: 13 }, (_, i) => {
-    const d = new Date(Date.UTC(a, m - 1 - i, 15));
-    return d.toISOString().slice(0, 7);
-  });
-}
-
-function tabelaDaCarteira(linhas, { base, chave }) {
-  if (!linhas.length) return '<div class="sub">Nenhuma empresa aqui.</div>';
-  const corpo = linhas.map((l) => {
-    const falta = l.falta ?? [];
-    const lista = falta.length
-      ? `<ul class="pc-falta">${falta.slice(0, 3).map((x) => `<li>${esc(x)}</li>`).join('')}${falta.length > 3 ? `<li class="sub">e mais ${falta.length - 3}</li>` : ''}</ul>`
-      : '<span class="sub">nada</span>';
-    const acoes = `<div class="pc-acoes"><form method="post" action="${esc(base)}/contador/${esc(l.id)}" style="margin:0"><button class="bt2" type="submit">Abrir</button></form>
-      <a class="bt2" href="${esc(base)}/carteira/${esc(l.id)}/pacote.zip?mes=${esc(chave)}">Pacote</a></div>`;
-    return `<tr>${td('Empresa', `<b>${esc(l.empresa)}</b>${l.cnpj ? `<div class="sub">${esc(documentoBonito(l.cnpj) ?? l.cnpj)}</div>` : ''}${l.origem === 'conectou' ? '' : '<div class="sub">veio pelo seu link</div>'}`)}
-      ${td('Regime', esc(REGIMES[l.regime] ?? '—'))}${td('Situação', etiqueta(l.situacao))}
-      ${td('Receita', l.receita === undefined ? '—' : reais(l.receita), 'd')}${td('DAS estimado', l.das === null || l.das === undefined ? '—' : reais(l.das), 'd')}
-      ${td('O que falta', lista)}${td('', acoes)}</tr>`;
-  }).join('');
-  return `<div class="pc-rolar"><table class="pc-t"><thead><tr><th>Empresa</th><th>Regime</th><th>Situação</th><th class="d">Receita</th><th class="d">DAS estimado</th><th>O que falta</th><th></th></tr></thead><tbody>${corpo}</tbody></table></div>`;
-}
-
-/**
- * O painel do contador: todas as empresas clientes do escritório no mês
- * escolhido. Só leitura, menos "fechar as prontas" (o link é o segredo, como
- * no /c/…; a rota confere a origem).
- */
-export function paginaCarteira({ p, chave, hoje, linhas, ver = 'todas', conta, base, aviso = null, erro = null, nonce = null }) {
-  const terminou = chave < String(hoje).slice(0, 7);
-  const filtros = Object.entries(FILTROS).map(([k, rot]) => {
-    const n = k === 'todas' ? conta.total : k === 'pendentes' ? conta.pendente + conta.erro : k === 'prontas' ? conta.pronto : conta.fechado;
-    return `<a class="pc-filtro${k === ver ? ' on' : ''}" href="${esc(base)}/carteira?mes=${esc(chave)}${k === 'todas' ? '' : `&ver=${k}`}">${esc(rot)} (${n})</a>`;
-  }).join('');
-  const meses = mesesParaEscolher(hoje).map((m) => `<option value="${m}"${m === chave ? ' selected' : ''}>${esc(nomeDoMes(m))}</option>`).join('');
-  const corpo = `<style>${ESTILO}
-.pc-et{display:inline-block;border:1px solid;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:600;white-space:nowrap}
-.pc-falta{margin:0;padding-left:16px;font-size:12.5px}.pc-acoes{display:flex;gap:6px;flex-wrap:wrap}
-.pc-filtros{display:flex;gap:8px;flex-wrap:wrap}.pc-filtro{border:1px solid var(--borda);border-radius:999px;padding:5px 12px;font-size:13px;background:#fff}
-.pc-filtro.on{background:var(--marinho);color:#fff;border-color:var(--marinho)}
-.pc-barra{display:flex;gap:10px;flex-wrap:wrap;align-items:center}</style>
-<main class="env" style="display:flex;flex-direction:column;gap:16px;padding-top:28px">
-  <div><div class="sub">Painel do contador · <a href="${esc(base)}">voltar ao painel do parceiro</a></div>
-    <h1 style="margin:4px 0 0;font-size:24px">${esc(p.nome)}</h1>
-    <div class="sub">Todas as empresas que você atende no Zappy Core, mês a mês.</div></div>
-  ${aviso ? `<div class="tudo-ok" role="status">${esc(aviso)}</div>` : ''}
-  ${erro ? `<div class="alerta-f urgente" role="alert">${esc(erro)}</div>` : ''}
-  <form method="get" action="${esc(base)}/carteira" class="pc-barra"><label class="sub" for="mes">Mês</label>
-    <select id="mes" name="mes">${meses}</select>${ver !== 'todas' ? `<input type="hidden" name="ver" value="${esc(ver)}">` : ''}<button class="bt2" type="submit">Ver</button></form>
-  <section class="pc-kpis">
-    ${kpi('Empresas', String(conta.total), `receita somada ${reais(conta.receita)}`)}
-    ${kpi('Falta resolver', String(conta.pendente + conta.erro))}
-    ${kpi('Prontas para fechar', String(conta.pronto))}
-    ${kpi('Fechadas', String(conta.fechado))}
-  </section>
-  <div class="pc-barra">
-    <a class="bt" href="${esc(base)}/carteira/pacotes.zip?mes=${esc(chave)}">Baixar os pacotes de todas (ZIP)</a>
-    ${terminou && conta.pronto ? `<form method="post" action="${esc(base)}/carteira/fechar" style="margin:0"><input type="hidden" name="mes" value="${esc(chave)}"><button class="bt2" type="submit">Fechar ${esc(nomeDoMes(chave))} das ${conta.pronto} prontas</button></form>` : ''}
-  </div>
-  <div class="pc-filtros">${filtros}</div>
-  <section class="cx">${tabelaDaCarteira(linhas, { base, chave })}</section>
-  <p class="dica">"Pronta para fechar": o mês terminou, não há conta vencida sem baixa, extrato sem conciliar nem caixa aberto, e nenhuma venda sem natureza ou para CNPJ sem nota. Fechar trava os lançamentos do mês; só o dono reabre. "Abrir" mostra o Contador e impostos da empresa, como no link do contador. Os impostos são estimativa de referência; a apuração oficial é sua.</p>
-  <p class="dica">A empresa conecta o seu escritório em Contador e impostos com o seu código <b>${esc(p.codigo)}</b>, e desconecta quando quiser. Este link é pessoal: não compartilhe.</p>
-</main>`;
-  return moldura(`Painel do contador · ${p.nome}`, corpo, nonce);
 }
 
 // ------------------------------------------------------------------ página da empresa

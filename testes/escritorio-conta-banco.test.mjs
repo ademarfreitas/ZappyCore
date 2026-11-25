@@ -34,6 +34,7 @@ let filho = null;
 const limpa = async () => {
   await consulta('DELETE FROM escritorio WHERE documento = ANY($1) OR lower(email_contato) = ANY($2)', [DOCS, EMAILS]);
   await consulta('DELETE FROM escritorio_usuario WHERE lower(email) = ANY($1)', [EMAILS]);
+  await consulta('DELETE FROM escritorio WHERE documento = ANY($1)', [DOCS]); // o cadastro do parceiro contador cria o escritório
   await consulta('DELETE FROM parceiro WHERE documento = ANY($1)', [DOCS]);
 };
 
@@ -155,6 +156,7 @@ try {
 
   console.log('\na transição do login antigo do parceiro');
   const parc = (await P.cadastraParceiro({ nome: 'Contadora Legado', documento: DOCS[3], tipo: 'contador', chave_pix: DOCS[3] })).parceiro;
+  await consulta('DELETE FROM escritorio WHERE parceiro_id = $1', [parc.id]); // o cadastro novo já cria; aqui é o parceiro ANTIGO
   const sql076 = readFileSync(new URL('../migracoes/076_escritorio_contabil_contas.sql', import.meta.url), 'utf8');
   const backfill = sql076.slice(sql076.indexOf('INSERT INTO escritorio (nome')).split("WHERE tipo = 'contador'").join("WHERE tipo = 'contador' AND documento = ANY($1)");
   await consulta(backfill, [DOCS]);

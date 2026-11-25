@@ -41,6 +41,7 @@ let filho = null;
 const limpa = async () => {
   await consulta(`DELETE FROM casa WHERE nome LIKE $1`, [`${PREFIXO}%`]);
   await consulta('DELETE FROM escritorio WHERE documento = ANY($1)', [DOCS]);
+  await consulta('DELETE FROM escritorio WHERE documento = ANY($1)', [['11144477735', '86288366757']]); // o cadastro do parceiro contador cria o escritório
   await consulta('DELETE FROM parceiro WHERE documento = ANY($1)', [['11144477735', '86288366757']]);
 };
 const unico = async (f) => { try { await f(); return null; } catch (e) { return e.code; } };
@@ -160,6 +161,8 @@ try {
   console.log('\nos vínculos antigos viram vínculos ativos');
   const parc = (await P.cadastraParceiro({ nome: 'Contador Antigo', documento: '11144477735', tipo: 'contador', chave_pix: '11144477735' })).parceiro;
   const parc2 = (await P.cadastraParceiro({ nome: 'Contador Antigo 2', documento: '86288366757', tipo: 'contador', chave_pix: '86288366757' })).parceiro;
+  // o cadastro novo já cria o escritório; aqui se simula o parceiro ANTIGO (sem escritório) que a migração converte
+  await consulta('DELETE FROM escritorio WHERE parceiro_id = ANY($1)', [[parc.id, parc2.id]]);
   const [l1, l2, l3, l4] = await Promise.all(['Legado1', 'Legado2', 'Legado3', 'Legado4'].map(casa));
   await consulta(`INSERT INTO escritorio (nome, documento, codigo, origem, parceiro_id) VALUES ('Antigo', '90000000000013', 'VT0003', 'legado', $1)`, [parc.id]);
   await consulta(`INSERT INTO contador_empresa (parceiro_id, casa_id) VALUES ($1, $2)`, [parc.id, l1]);
@@ -290,11 +293,12 @@ try {
   console.log('\nteste estático: só o gateway chama os módulos de dados');
   const pasta = new URL('../src/escritorio/', import.meta.url);
   const arquivos = readdirSync(pasta).filter((f) => f.endsWith('.js'));
-  const MODULOS_DE_DADOS = /from\s+['"][^'"]*(contabil\/|fechamento|apuracao|pacote|mapa|planilha|fiscal\/|estoque|financeiro|venda)[^'"]*['"]/;
+  // módulos de DADO de empresa; html-*, planilha, fiscal/zip e contabil/regras (regras puras) não leem dado
+  const MODULOS_DE_DADOS = /from\s+['"][^'"]*(contabil\/(apuracao|pacote|mapa|escritorio|web)|\/fechamento|\/apuracao|\/estoque|\/financeiro|\/venda|\/movimento|\/mapa-contabil)[^'"]*['"]/;
   const infratores = arquivos.filter((f) => f !== 'dados.js' && MODULOS_DE_DADOS.test(readFileSync(new URL(f, pasta), 'utf8')));
   confere('nenhum arquivo de src/escritorio/ além de dados.js importa módulo de dados de empresa', infratores.length === 0, infratores.join());
-  const comCasaId = arquivos.filter((f) => !['autoriza.js', 'trilha.js'].includes(f) && /casa_id/.test(readFileSync(new URL(f, pasta), 'utf8')));
-  confere('"casa_id" em SQL só em autoriza.js e trilha.js', comCasaId.length === 0, comCasaId.join());
+  const comCasaId = arquivos.filter((f) => !['autoriza.js', 'trilha.js', 'vinculo.js'].includes(f) && /casa_id/.test(readFileSync(new URL(f, pasta), 'utf8')));
+  confere('"casa_id" em SQL só em autoriza.js, trilha.js e vinculo.js (o vínculo é a regra de quem pode)', comCasaId.length === 0, comCasaId.join());
   const fonteDados = readFileSync(new URL('dados.js', pasta), 'utf8');
   const exportadas = [...fonteDados.matchAll(/export async function (\w+)\(sel/g)].map((m) => m[1]);
   confere('toda função do gateway recebe o selo como primeiro argumento e o confere', exportadas.length >= 6 && exportadas.every((n) => new RegExp(`function ${n}\\(sel[^)]*\\) \\{\\n  exige\\(sel,`).test(fonteDados)), exportadas.join());

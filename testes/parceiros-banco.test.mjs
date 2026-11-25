@@ -36,6 +36,7 @@ const comissoes = async (casaId) => (await consulta(
 
 try {
   await consulta('DELETE FROM casa WHERE id IN (SELECT casa_id FROM pessoa WHERE telefone = ANY($1))', [TELS]);
+  await consulta('DELETE FROM escritorio WHERE documento = ANY($1)', [DOCS]); // o cadastro do parceiro contador cria o escritório
   await consulta('DELETE FROM parceiro WHERE documento = ANY($1)', [DOCS]);
   const cria = async (nome, tel) => {
     const c = (await consulta(`INSERT INTO casa (nome, negocio_nome, negocio_tipo, mei, usa_pessoal, plano, teste_ate)
@@ -151,6 +152,9 @@ try {
   const exataP = await P.parceiroPorId(exata.id);
   confere('sem a permissão da empresa: não abre', (await P.abreAcessoDeContador(exataP, ana)) === null);
   await P.permiteContador(ana, true);
+  confere('com a permissão, nasce um pedido PENDENTE: ainda não abre', (await P.abreAcessoDeContador(exataP, ana)) === null
+    && (await consulta(`SELECT count(*)::int n FROM escritorio_vinculo WHERE casa_id = $1 AND estado = 'pendente'`, [ana])).rows[0].n === 1);
+  await consulta(`UPDATE escritorio_vinculo SET estado = 'ativo', aprovado_em = now(), expira_em = now() + interval '6 months' WHERE casa_id = $1 AND estado = 'pendente'`, [ana]); // o escritório aceitou
   const tok = await P.abreAcessoDeContador(exataP, ana);
   const ac = tok && (await consulta(`SELECT parceiro_id, revogado_em, expira_em > now() AS vale FROM acesso_contador WHERE casa_id = $1 AND parceiro_id IS NOT NULL`, [ana])).rows[0];
   confere('com permissão: abre o acesso de contador de sempre, marcado do parceiro', /^[A-Za-z0-9_-]{43}$/.test(tok ?? '') && ac?.parceiro_id === exata.id && ac.vale);
@@ -219,9 +223,7 @@ try {
   await P.permiteContador(ana, true);
   w = await posta(`/parceiro/${token2}/contador/${ana}`, {});
   const loc = w.headers.get('location') ?? '';
-  confere('"Abrir como contador" leva ao acesso do contador (/c/…)', w.status === 303 && /^\/c\/[A-Za-z0-9_-]{43}$/.test(loc), `${w.status} ${loc}`);
-  w = await pega(loc);
-  confere('e o Contador e impostos abre, só leitura', w.status === 200 && /somente leitura/.test(await w.text()));
+  confere('a rota antiga "Abrir como contador" só redireciona para /escritorio (o acesso é do vínculo)', w.status === 303 && loc === '/escritorio', `${w.status} ${loc}`);
   const ckA = `zadmin=${adm.sessao}`;
   w = await pega('/admin/parceiros', ckA);
   const txtA = await w.text();
@@ -246,6 +248,7 @@ try {
     await consulta('DELETE FROM pagamento WHERE casa_id = $1', [c]).catch(() => {});
     await consulta('DELETE FROM casa WHERE id = $1', [c]).catch((e) => console.log('limpeza:', e.message));
   }
+  await consulta('DELETE FROM escritorio WHERE documento = ANY($1)', [DOCS]).catch(() => {});
   await consulta('DELETE FROM parceiro WHERE documento = ANY($1)', [DOCS]).catch(() => {});
   await consulta(`DELETE FROM evento_cobranca WHERE id LIKE 'evt_teste_parc_%'`).catch(() => {});
   await falsa.fecha();

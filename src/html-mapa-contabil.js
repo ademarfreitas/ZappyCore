@@ -24,7 +24,7 @@ const ESTILO = `
 @media(max-width:700px){.mp-t thead{display:none}.mp-t tr{display:block;padding:8px 0;border-bottom:1px solid var(--borda)}.mp-t td{display:block;border:0;padding:3px 0}}
 `;
 
-export function paginaMapaContabil({ dono = null, plano = null, mapa, amostra = [], form = '', nonce = null, publico = false, base = '/contador', empresa = null, erros = {}, aviso = null, mes = '' }) {
+export function paginaMapaContabil({ dono = null, plano = null, mapa, amostra = [], form = '', nonce = null, publico = false, base = '/contador', empresa = null, erros = {}, aviso = null, mes = '', antes = '' }) {
   let grupo = '';
   const linhas = PLANO_REFERENCIAL.map((p) => {
     const m = mapa[p.chave];
@@ -39,7 +39,7 @@ export function paginaMapaContabil({ dono = null, plano = null, mapa, amostra = 
   const lanc = amostra.length ? `<div class="mp-rolar"><table class="mp-t"><thead><tr><th>Dia</th><th>Débito</th><th>Crédito</th><th class="d">Valor</th><th>Histórico</th></tr></thead><tbody>
     ${amostra.slice(0, 15).map((l) => `<tr><td>${data(l.data)}</td><td>${esc(l.debito)} ${esc(l.nomeDebito)}</td><td>${esc(l.credito)} ${esc(l.nomeCredito)}</td><td class="d">${reais(l.valor)}</td><td>${esc(l.historico)}</td></tr>`).join('')}
     </tbody></table></div>${amostra.length > 15 ? `<div class="dica">…e mais ${amostra.length - 15} no arquivo do pacote.</div>` : ''}` : '<div class="dica">Nenhum lançamento neste mês ainda.</div>';
-  const corpo = `${publico ? '' : topo(dono, 'contador', '', plano)}<style>${ESTILO}</style>
+  const corpo = `${publico ? '' : topo(dono, 'contador', '', plano)}<style>${ESTILO}</style>${antes ? `<main class="env" style="padding-bottom:0">${antes}</main>` : ''}
 <main class="env" style="display:flex;flex-direction:column;gap:14px">
   <a class="volta" href="${esc(base)}">← Contador e impostos</a>
   <div><h1 style="margin:0">Plano de contas</h1>
