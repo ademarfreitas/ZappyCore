@@ -3322,7 +3322,8 @@ async function painelWeb(req, res, url) {
   // devendo hoje está devendo hoje, o seletor lá embaixo não muda isso
   const cobranca = pode(plano, 'inadimplencia') ? await paraCobrar(dono.casaId, hojeISO()) : null;
   // conta nova: a lista de primeiros passos (só o dono vê e fecha)
-  const passos = dono.acesso.titular ? await primeirosPassos(dono.casaId, plano).catch(() => null) : null;
+  // (na demonstração, não: a empresa de exemplo já está montada)
+  const passos = dono.acesso.titular && !dono.demo ? await primeirosPassos(dono.casaId, plano).catch(() => null) : null;
   // o PDV aberto agora (quem vê o financeiro)
   const caixas = pode(plano, 'pdv') && dono.acesso.pode('financeiro.ver') ? await caixasAbertos(dono.casaId).catch(() => null) : null;
   // os avisos do sistema (o que antes ia todo ao WhatsApp): para quem cuida da empresa

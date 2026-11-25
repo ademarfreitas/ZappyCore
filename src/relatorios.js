@@ -506,13 +506,17 @@ export async function relAbc(casaId, hoje, codigo = 'mes') {
   let acumulado = 0;
   const linhas = r.rows.map((x) => {
     const valor = cent(x.total);
+    // a classe vem do acumulado ANTES da linha (como na IA, consultas-catalogo.js):
+    // quem cruza os 80% é A. Com o acumulado depois, um cliente que sozinho passa
+    // de 80% virava B e o relatório dizia "0 clientes fazem 80%".
+    const antes = total > 0 ? (acumulado / total) * 100 : 0;
     acumulado = cent(acumulado + valor);
     const fatia = total > 0 ? Math.round((valor / total) * 1000) / 10 : 0;
     const ate = total > 0 ? (acumulado / total) * 100 : 0;
     return {
       nome: x.nome, balcao: x.balcao, total: valor, compras: Number(x.compras), ultima: x.ultima,
       fatia, acumulado: Math.round(ate * 10) / 10,
-      classe: ate <= 80.0001 ? 'A' : ate <= 95.0001 ? 'B' : 'C',
+      classe: antes < 79.9999 ? 'A' : antes < 94.9999 ? 'B' : 'C',
       ticket: Number(x.compras) ? cent(valor / Number(x.compras)) : 0,
     };
   });
@@ -524,6 +528,8 @@ export async function relAbc(casaId, hoje, codigo = 'mes') {
       faturamento: total,
       clientes: linhas.length,
       a: daClasse('A').length, b: daClasse('B').length, c: daClasse('C').length,
+      // a venda sem cliente (balcão) entra na curva, mas não é "um cliente"
+      balcaoNaA: daClasse('A').some((l) => l.balcao),
       fatiaDoMaior: linhas[0]?.fatia ?? 0,
       maior: linhas[0]?.nome ?? null,
     },

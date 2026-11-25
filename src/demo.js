@@ -138,6 +138,14 @@ export async function semeiaDemo(hoje) {
   for (const [nome, valor, cada] of EMPRESAS) {
     for (let d = 3; d <= DIAS; d += cada) fila.push([d, `vendi ${valor} pro ${nome} pra pagar dia ${Number(soma(hoje, -d + 20).slice(8, 10))}`]);
   }
+  // clientes de vez em quando (o balcão conhece pelo nome)
+  const OCASIONAIS = ['Ana Beatriz', 'Carlos Eduardo', 'Débora Lima', 'Eduardo Souza', 'Fabiana Reis', 'Gustavo Martins', 'Isabela Rocha',
+    'Leonardo Prado', 'Mariana Castro', 'Natália Freitas', 'Otávio Ramos', 'Priscila Moura', 'Ricardo Alves', 'Tatiane Borges'];
+  for (let d = DIAS; d >= 0; d -= 2) {
+    const nome = OCASIONAIS[Math.floor(acaso() * OCASIONAIS.length)];
+    const [, preco, , , , , , plural] = PRODUTOS[Math.floor(acaso() * (PRODUTOS.length - 1))];
+    fila.push([d, `vendi ${1 + Math.floor(acaso() * 3)} ${plural} pra ${nome} ${formas[Math.floor(acaso() * formas.length)]} a ${virgula(preco)} cada`]);
+  }
   // fim de ano chegando: cestas para presente
   for (const d of [9, 6, 4, 2, 1]) fila.push([d, `vendi 2 cestas de café no cartão a ${virgula(149.9)} cada`]);
 
@@ -171,7 +179,7 @@ export async function semeiaDemo(hoje) {
 
   // relacionamento: telefones que não existem, aniversário, quem aceitou ofertas, etiquetas
   let n = 1;
-  for (const [nome] of [...FIEIS, ...EMPRESAS]) {
+  for (const nome of [...FIEIS.map((f) => f[0]), ...EMPRESAS.map((e) => e[0]), ...OCASIONAIS]) {
     await consulta('UPDATE cliente SET telefone = $3 WHERE casa_id = $1 AND nome = $2', [casaId, nome, telefoneDoCliente(n++)]);
   }
   await consulta(`UPDATE cliente SET aniversario = $2, origem = 'instagram' WHERE casa_id = $1 AND nome = 'Marta Alves'`, [casaId,`1985-${soma(hoje, 2).slice(5)}`]);
@@ -191,6 +199,9 @@ export async function semeiaDemo(hoje) {
   const perdida = await criaOportunidade(casaId, { titulo: 'Vinhos para casamento', contatoNome: 'Bruno Teixeira', contatoTel: null, valor: 1800, etapa: 'contato',
     origem: 'google', proximaAcao: null, proximaData: null, responsavelId: titular }, { pessoaId: titular });
   await moveEtapa(casaId, perdida.id, 'perdido', { motivo: 'preco', motivoTexto: 'achou caro', pessoaId: titular });
+  const ganha = await criaOportunidade(casaId, { titulo: 'Cestas de aniversário dos clientes', clienteId: (await consulta(`SELECT id FROM cliente WHERE casa_id = $1 AND nome = 'Contabilidade Prisma'`, [casaId])).rows[0].id,
+    valor: 1350, etapa: 'negociacao', origem: 'whatsapp', proximaAcao: null, proximaData: null, responsavelId: titular }, { pessoaId: titular });
+  await moveEtapa(casaId, ganha.id, 'ganho', { pessoaId: titular });
 
   await consulta('UPDATE casa SET demo_pronta_em = now() WHERE id = $1', [casaId]);
   return casaId;
