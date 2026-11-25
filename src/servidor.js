@@ -49,7 +49,7 @@ import { paginaCliente } from './html-cliente.js';
 import { JS_MUNICIPIOS } from './municipios.js';
 import { ESTILO_CADASTRO, corpoConciliacao } from './html-cadastro.js';
 import { paginaEntrar, paginaSenha, paginaSegundaEtapa } from './html-login.js';
-import { estadoMfa, preparaMfa, confirmaMfa, desativaMfa, resolveDesafio, mandaCodigoDoDesafio, infoDoDesafio } from './mfa.js';
+import { estadoMfa, preparaMfa, confirmaMfa, desativaMfa, resolveDesafio, infoDoDesafio } from './mfa.js';
 import { ERROS_DO_ENVIO as ERROS_DO_CODIGO } from './codigo-telefone.js';
 import { limpaCodigos, guardaEmail } from './login.js';
 import { entraComSenha, contaDe, defineSenha, MINUTOS_TRAVADO } from './senha.js';
@@ -2574,7 +2574,7 @@ function recursoDaRota(c) {
   return null;
 }
 /** Sem plano ativo ainda dá para: ajustar os dados da empresa e mandar fatura (receber o que já existe). */
-const POST_EM_LEITURA = new Set(['/painel/passos/ocultar', '/avisos/lidos', '/empresa/avisos', '/empresa/resumo', '/empresa', '/empresa/logo', '/entrar', '/entrar/verificacao', '/entrar/verificacao/whatsapp', '/conta/senha', '/conta/mfa', '/assinatura', '/assinatura/atualizar', '/assinatura/cancelar']);
+const POST_EM_LEITURA = new Set(['/painel/passos/ocultar', '/avisos/lidos', '/empresa/avisos', '/empresa/resumo', '/empresa', '/empresa/logo', '/entrar', '/entrar/verificacao', '/conta/senha', '/conta/mfa', '/assinatura', '/assinatura/atualizar', '/assinatura/cancelar']);
 
 /** Id que não é de ninguém: vendedor sem funcionário ligado vê zero vendas, nunca todas. */
 const SEM_NINGUEM = '00000000-0000-0000-0000-000000000000';
@@ -3625,20 +3625,6 @@ async function segundaEtapaWeb(req, res) {
   html(res, paginaEntrar({ erro: 'A verificação expirou. Entre de novo com o e-mail e a senha.' }), cabecalhosSeguros(null));
 }
 
-/** POST /entrar/verificacao/whatsapp — manda (de novo) o código no WhatsApp; serve também a quem está sem o app. */
-async function codigoNoWhatsappWeb(req, res) {
-  if (!mesmaOrigem(req)) { res.writeHead(403).end(); return; }
-  const f = await campos(req);
-  if (!f) { res.writeHead(400).end(); return; }
-  const desafio = (f.get('desafio') ?? '').slice(0, 80);
-  if (ipAcimaDoLimite(req, 10, 15)) return html(res, paginaEntrar({ erro: 'Muitas tentativas deste computador. Espere alguns minutos.' }), cabecalhosSeguros(null));
-  const r = await mandaCodigoDoDesafio(desafio);
-  if (r.erro === 'expirado') return html(res, paginaEntrar({ erro: 'A verificação expirou. Entre de novo com o e-mail e a senha.' }), cabecalhosSeguros(null));
-  const info = await infoDoDesafio(desafio);
-  html(res, paginaSegundaEtapa({ desafio, metodo: info?.metodo ?? 'whatsapp', final: info?.final,
-    aviso: r.ok ? 'Código novo mandado no WhatsApp.' : null, erro: r.erro ? ERROS_DO_CODIGO[r.erro] : null }), cabecalhosSeguros(null));
-}
-
 /** POST /conta/mfa — ligar (preparar + confirmar) ou desligar as duas etapas. */
 async function mfaWeb(req, res) {
   const dono = await donoOuEntrar(req, res);
@@ -4378,7 +4364,7 @@ const servidor = http.createServer(async (req, res) => {
     if (temBanco() && req.method === 'POST' && url.pathname === '/entrar') return await entraComSenhaWeb(req, res);
     if (temBanco() && req.method === 'POST' && url.pathname === '/conta/senha') return await senhaWeb(req, res, url);
     if (temBanco() && req.method === 'POST' && url.pathname === '/entrar/verificacao') return await segundaEtapaWeb(req, res);
-    if (temBanco() && req.method === 'POST' && url.pathname === '/entrar/verificacao/whatsapp') return await codigoNoWhatsappWeb(req, res);
+    // /entrar/verificacao/whatsapp (código no WhatsApp) desligado em 25/11/2026: ver mfa.js
     if (temBanco() && req.method === 'POST' && url.pathname === '/conta/mfa') return await mfaWeb(req, res);
 
     res.writeHead(404).end();

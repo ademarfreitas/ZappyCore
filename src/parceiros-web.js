@@ -115,11 +115,10 @@ export function rotasDosParceiros(d) {
       if (!f) return true;
       const email = String(f.get('email') ?? '').slice(0, 120).trim();
       if (ipAcimaDoLimite(req, 30, 15)) { telaDeEntrar(res, { erro: 'Muitas tentativas deste computador. Espere alguns minutos.', valor: email }); return true; }
-      const r = await entraParceiro(email, f.get('senha') ?? '');
-      if (r.mfa) { telaDoCodigo(res, { desafio: r.desafio, final: r.final, erro: r.erroDoEnvio ? ERROS_DO_CODIGO[r.erroDoEnvio] ?? ERROS_DO_CODIGO.falhou : null }); return true; }
+      const r = await entraParceiro(email, f.get('senha') ?? '', { aparelho: req.headers['user-agent'] });
+      if (r.ok) { res.writeHead(303, { location: '/parceiro/conta', 'set-cookie': cookieDoParceiro(r.sessao), 'cache-control': 'no-store' }).end(); return true; }
       const erro = r.motivo === 'travada' ? 'Muitas senhas erradas: o acesso ficou travado por 15 minutos.'
-        : r.motivo === 'sem_telefone' ? 'Falta o seu WhatsApp no cadastro para mandar o código. Fale com a equipe do Zappy Core.'
-          : 'E-mail ou senha não conferem. Primeiro acesso? Use o link do painel que a equipe do Zappy Core mandou.';
+        : 'E-mail ou senha não conferem. Primeiro acesso? Use o link do painel que a equipe do Zappy Core mandou.';
       telaDeEntrar(res, { erro, valor: email });
       return true;
     }
@@ -169,10 +168,10 @@ export function rotasDosParceiros(d) {
       const f = await lerCampos(req, res);
       if (!f) return true;
       const v = { email: f.get('email') ?? '', senha: f.get('senha') ?? '', confirma: f.get('confirma') ?? '' };
-      const r = await pedeSenhaNova(p, v);
+      const r = await pedeSenhaNova(p, v, { aparelho: req.headers['user-agent'] });
       if (r.erros) { tela({ erros: r.erros, valores: { email: v.email }, status: 400 }); return true; }
-      if (r.erro) { tela({ erros: { _: 'Falta o seu WhatsApp no cadastro: peça à equipe do Zappy Core para incluir.' }, valores: { email: v.email }, status: 400 }); return true; }
-      telaDoCodigo(res, { desafio: r.desafio, final: r.final, erro: r.erroDoEnvio ? ERROS_DO_CODIGO[r.erroDoEnvio] ?? ERROS_DO_CODIGO.falhou : null });
+      if (!r.ok) { tela({ erros: r.motivo === 'email' ? { email: 'Este e-mail já é o login de outro parceiro.' } : { _: 'Este link não vale mais. Peça um novo à equipe do Zappy Core.' }, valores: { email: v.email }, status: 400 }); return true; }
+      res.writeHead(303, { location: '/parceiro/conta?feito=senha', 'set-cookie': cookieDoParceiro(r.sessao), 'cache-control': 'no-store' }).end();
       return true;
     }
     return false;

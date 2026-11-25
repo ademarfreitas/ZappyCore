@@ -122,20 +122,14 @@ try {
   confere('pedido vindo de outro site é recusado', semOrigem.status === 403);
 
   const metaAntes = saida.length;
-  const etapa = await form('/entrar', { email: 'ANA.TESTE@exemplo.com ', senha: 'bolo de fubá na janela' });
-  const telaEtapa = await etapa.text();
-  const desafio = telaEtapa.match(/name="desafio" value="([^"]+)"/)?.[1];
-  confere('senha certa ainda não entra: pede o código do WhatsApp (final do telefone na tela)', etapa.status === 200 && !etapa.headers.get('set-cookie')
-    && /Digite o código do WhatsApp/.test(telaEtapa) && telaEtapa.includes(TEL.slice(-4)) && !!desafio);
-  await new Promise((ok) => setTimeout(ok, 300));
-  const msgCodigo = saida.slice(metaAntes).filter((l) => l.startsWith('META>')).map((l) => JSON.parse(l.slice(5))).find((m) => m.para === TEL);
-  const codigoZap = msgCodigo?.texto?.match(/\d{6}/)?.[0];
-  confere('o código saiu para o WhatsApp da pessoa', !!codigoZap, JSON.stringify(msgCodigo));
-  const errado = await form('/entrar/verificacao', { desafio, codigo: codigoZap === '000000' ? '111111' : '000000' });
-  confere('código errado: fica na tela, sem sessão', errado.status === 200 && !errado.headers.get('set-cookie') && /Código errado/.test(await errado.text()));
-  const ok = await form('/entrar/verificacao', { desafio, codigo: codigoZap ?? '' });
+  // sem o app autenticador, a senha certa entra direto: o código no WhatsApp foi desligado (mfa.js, 25/11/2026)
+  const ok = await form('/entrar', { email: 'ANA.TESTE@exemplo.com ', senha: 'bolo de fubá na janela' });
   const cookie = (ok.headers.get('set-cookie') ?? '').split(';')[0];
-  confere('com o código certo, e-mail (sem diferenciar maiúsculas) e senha entram no painel', ok.status === 302 && ok.headers.get('location') === '/painel' && cookie.startsWith('sessao='));
+  confere('e-mail (sem diferenciar maiúsculas) e senha entram direto no painel', ok.status === 302 && ok.headers.get('location') === '/painel' && cookie.startsWith('sessao='));
+  await new Promise((r) => setTimeout(r, 300));
+  confere('nenhum código sai para o WhatsApp no login', !saida.slice(metaAntes).some((l) => l.startsWith('META>') && /\d{6}/.test(l)));
+  const zapAntigo = await form('/entrar/verificacao/whatsapp', { desafio: 'x'.repeat(32) });
+  confere('o endereço do código no WhatsApp não existe mais', zapAntigo.status === 404 || zapAntigo.status === 302, String(zapAntigo.status));
   confere('o cookie é HttpOnly, Secure e SameSite', /HttpOnly/.test(ok.headers.get('set-cookie') ?? '') && /Secure/.test(ok.headers.get('set-cookie') ?? ''));
   const trocar = await (await fetch(BASE + '/conta/senha', { headers: { cookie } })).text();
   confere('entrou com senha: trocar exige a senha atual', /Trocar a senha/.test(trocar) && /name="atual"/.test(trocar));
