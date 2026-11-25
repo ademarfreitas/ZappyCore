@@ -45,6 +45,14 @@ export function achaValor(texto) {
       const resto = t.slice(m.index + m[0].length).match(/^\s+e\s+(\d{1,3})(?=\s*(?:reais|r\$)?\s*(?:$|[,.!?]|\s(?:pro|pra|para|no|na|do|da|de|em|a vista|à vista|hoje|ontem)\b))/);
       if (resto) valor = Math.round((valor + Number(resto[1])) * 100) / 100;
     }
+    // "50 reais e 30 centavos", "R$ 50 e 30 centavos": os centavos ditos por
+    // extenso somam ao valor (antes ficava R$ 50). Só com a palavra "centavos",
+    // para "vendi 50 e 30 de troco" não virar 50,30.
+    let fim = m.index + m[0].length;
+    if (!m[2] && !/[.,]\d{1,2}$/.test(m[1])) {
+      const cents = t.slice(fim).match(/^\s*(?:(?:reais|real)\s+)?e\s+(\d{1,2})\s*centavos?\b/);
+      if (cents) { valor = Math.round((valor + Number(cents[1]) / 100) * 100) / 100; fim += cents[0].length; }
+    }
 
     // "3x de 100", "10 vezes de 50", "3 parcelas de 200": o número é a PARCELA,
     // e o primeiro valor dito — então o total é parcelas × parcela (300, 500, 600).
@@ -56,7 +64,7 @@ export function achaValor(texto) {
     // "vendi -100" era registrado como uma venda de +100.
     if (/-\s*(?:r\$\s*)?$/.test(t.slice(Math.max(0, m.index - 4), m.index))) valor = -valor;
 
-    return { valor, bruto: m[0].trim(), indice: m.index };
+    return { valor, bruto: t.slice(m.index, fim).trim(), indice: m.index };
   }
   return null;
 }

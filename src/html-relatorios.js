@@ -499,7 +499,11 @@ export function paginaRelatorios({ dono, resumo, busca = '', naoAchei = false, n
     inadimplentes: resumo.inadimplentes.total.vencido > 0
       ? `<span class="barro">${reais0(resumo.inadimplentes.total.vencido)} atrasados</span>` : 'ninguém atrasado',
     dre: resumo.dre ? `${reais0(resumo.dre.atual.resultado)} de resultado no mês` : '',
-    abc: resumo.abc ? `${resumo.abc.total.a} clientes fazem 80%` : '',
+    abc: resumo.abc ? (() => {
+      const t = resumo.abc.total, n = t.a - (t.balcaoNaA ? 1 : 0);
+      const cli = `${n} cliente${n === 1 ? '' : 's'}`;
+      return t.balcaoNaA ? (n ? `o balcão e ${cli} fazem 80%` : 'o balcão faz 80% da venda') : `${cli} fazem 80%`;
+    })() : '',
     margem: resumo.margem ? `${reais0(resumo.margem.total.lucro)} de lucro nos itens` : '',
     categorias: resumo.categorias ? `${reais0(resumo.categorias.total.gasto)} gastos no mês` : '',
     produtos: resumo.produtos ? `${resumo.produtos.total.produtos} produtos · ${resumo.produtos.total.repor} abaixo do mínimo` : '',

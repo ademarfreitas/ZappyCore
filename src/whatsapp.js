@@ -39,6 +39,10 @@ export function confereTokenDeVerificacao(recebido) {
 }
 
 async function envia(corpo) {
+  // 55 + DDD 00 não existe: são os telefones da demonstração (demo.js). Nada
+  // sai para eles — resumo, agente, campanha e lembrete da empresa de exemplo
+  // param aqui, sem custo e sem contar envio.
+  if (/^5500\d+$/.test(String(corpo?.to ?? ''))) return true;
   const numeroId = PHONE_ID;
   if (!TOKEN || !numeroId) {
     console.warn('WHATSAPP_TOKEN ou WHATSAPP_PHONE_NUMBER_ID ausente — resposta não enviada');

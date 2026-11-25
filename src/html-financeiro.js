@@ -157,7 +157,8 @@ function corpoContas(d, mes, filtro) {
   ${tres(
     { r: `Total de entradas (${t.quantasEntradas})`, v: reais(t.entradas), s: `${reais(t.recebido)} já recebido` },
     { r: `Total de saídas (${t.quantasSaidas})`, v: reais(t.saidas), s: `${reais(t.pago)} já pago` },
-    { r: 'Resultado do mês', v: reais(t.resultado), cls: t.resultado >= 0 ? 'verde' : 'barro', s: t.vencidas > 0 ? `${reais(t.vencidas)} vencido` : 'nada vencido' },
+    // não é o resultado (DRE): compra de mercadoria aqui é saída, lá vira custo do que foi vendido
+    { r: 'Entradas menos saídas', v: reais(t.resultado), cls: t.resultado >= 0 ? 'verde' : 'barro', s: t.vencidas > 0 ? `${reais(t.vencidas)} vencido` : 'nada vencido' },
   )}
   <div class="cx tab" style="margin-top:12px"><table class="rel">
     <thead><tr><th>Data</th><th>Tipo</th><th>Categoria</th><th>Cliente / Fornecedor</th><th>Documento</th><th>Parcela</th><th>Situação</th><th class="d">Valor (R$)</th><th></th></tr></thead>

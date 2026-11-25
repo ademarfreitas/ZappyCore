@@ -885,7 +885,8 @@ export function topo(dono, ativo = 'painel', busca = '', plano = null) {
     ${novo ? `<details class="pop bt-novo-pop"><summary class="bt-novo">${ic('mais', 17)} Novo</summary>${novo}</details>` : ''}
     ${conta}
   </div>
-</header>${pl?.leitura ? `
+</header>${dono.demo ? `
+<div class="so-leitura" role="status">👀 <b>Demonstração.</b> A ${esc(negocio)} é uma empresa de exemplo, com 90 dias de movimento. Navegue à vontade: nada é gravado e nenhuma mensagem sai. Gostou? <a href="/comecar?de=demo">Assine e use com a sua empresa</a>.</div>` : pl?.leitura ? `
 <div class="so-leitura" role="status">🔒 <b>Somente leitura.</b> ${pl.venceu ? 'O plano venceu' : 'A conta ainda não tem um plano ativo'} — nada é apagado; você vê e exporta tudo. Para lançar, <a href="${assinar}">escolha um plano</a> (a partir de R$ ${PLANOS.essencial.mensal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/mês) — libera na hora do pagamento.</div>` : ''}${pl?.emAtraso ? `
 <div class="so-leitura" role="status">⚠️ ${esc(textoDoAtraso(pl))} ${titular ? '<a href="/assinatura#pix">Pagar com Pix agora</a>' : 'Avise o responsável pela conta.'}</div>` : ''}
 ${tabbar}`;

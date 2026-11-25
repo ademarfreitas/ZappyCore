@@ -3,10 +3,14 @@
  * dono do Zappy precisa ver antes de ir ao mercado — cada uma é um roteiro de
  * TESTES-BETA.md:
  *
- *   Salão da Ana         beleza · MEI · no teste grátis (5 dias) · serviços
- *   Estilo Moda          loja · Plus mensal PAGO pelo Asaas · estoque, fiado, atrasos
- *   Refrigeração Silva   prestador · Pro anual · nota fiscal (NFS-e) ligada
- *   Doceria da Bia       teste ACABA HOJE · veio por indicação da Ana
+ *   Salão da Ana         beleza · MEI · conta nova, ainda sem plano (somente leitura) · serviços
+ *   Estilo Moda          loja · Empresa+ PDV mensal PAGO pelo Asaas · estoque, fiado, atrasos
+ *   Refrigeração Silva   prestador · Empresa+ PDV anual · nota fiscal (NFS-e) ligada
+ *   Doceria da Bia       Essencial VENCIDO há 10 dias (somente leitura) · veio por indicação da Ana
+ *   Pet Shop Amigo Fiel  Empresa+ CRM · clientes com ritmo, funil e campanha
+ *
+ * Sem teste grátis desde out/2026 (planos.js: DIAS_DE_TESTE = 0). A empresa de
+ * demonstração do site (Empório Vila Nova) é montada por src/demo.js.
  *
  * Tudo entra pelas funções de verdade (cadastro, venda, gasto, recebimento,
  * assinatura, fiscal) — nada de dado montado "na mão" que o sistema não faria.
@@ -31,15 +35,15 @@ import { TOKEN_FALSO } from '../testes/mercadopago-falso.mjs';
 
 export const PERSONAS = [
   { tel: '5534900000101', titular: 'Ana Paula', negocio: 'Salão da Ana', tipo: 'servico', mei: true,
-    papel: 'MEI de beleza no teste grátis. Serviços com preço, clientes do bairro, ainda não assinou.' },
+    papel: 'MEI de beleza que acabou de se cadastrar: somente leitura até o primeiro pagamento. Serviços com preço, clientes do bairro. É quem testa assinar pela primeira vez.' },
   { tel: '5534900000102', titular: 'Marcos Lima', negocio: 'Estilo Moda', tipo: 'produto', mei: false,
-    papel: 'Loja de roupas no +Empresa Plus, pago pelo Asaas. Estoque (um item abaixo do mínimo), vendas a prazo, dois clientes atrasados e o PDV com a maquininha Mercado Pago Point (simulada) e Pix com confirmação.' },
+    papel: 'Loja de roupas no Empresa+ PDV mensal, pago pelo Asaas. Estoque (um item abaixo do mínimo), vendas a prazo, dois clientes atrasados e o PDV com a maquininha Mercado Pago Point (simulada) e Pix com confirmação.' },
   { tel: '5534900000103', titular: 'João Silva', negocio: 'Refrigeração Silva', tipo: 'servico', mei: false,
-    papel: 'Prestador no +Empresa Pro anual, com nota fiscal (NFS-e) configurada no provedor simulado.' },
+    papel: 'Prestador no Empresa+ PDV anual, com nota fiscal (NFS-e) configurada no provedor simulado.' },
   { tel: '5534900000104', titular: 'Beatriz Souza', negocio: 'Doceria da Bia', tipo: 'ambos', mei: true,
-    papel: 'O teste grátis acaba HOJE e ela escreveu ao bot hoje: é quem recebe o lembrete. Chegou por indicação da Ana.' },
+    papel: 'Essencial mensal que venceu há 10 dias: a conta ficou somente leitura (nada apagado) e é quem testa renovar. Chegou por indicação da Ana.' },
   { tel: '5534900000105', titular: 'Rodrigo Mendes', negocio: 'Pet Shop Amigo Fiel', tipo: 'produto', mei: false,
-    papel: 'Pet shop no +Empresa CRM: clientes com ritmo de compra (ração, antipulgas), quem está sumindo, aniversário, mercadoria que chegou, funil e campanha.' },
+    papel: 'Pet shop no Empresa+ CRM: clientes com ritmo de compra (ração, antipulgas), quem está sumindo, aniversário, mercadoria que chegou, funil e campanha.' },
 ];
 
 const dia = 86400000;
@@ -80,7 +84,6 @@ export async function semeia({ hoje, asaas }) {
 
   // ---------------------------------------------------------------- Salão da Ana
   ids.ana = await criaEmpresa(PERSONAS[0], hoje);
-  await consulta('UPDATE casa SET teste_ate = $2 WHERE id = $1', [ids.ana, soma(hoje, 5)]);
   for (const [nome, preco, duracao] of [['Corte feminino', 80, 60], ['Escova', 50, 45], ['Manicure', 35, 40], ['Coloração', 160, 120]]) {
     await salvaServico(ids.ana, { nome, preco, custo: null, unidade: 'servico', duracao, descricao: null, fiscal: {} });
   }
@@ -139,10 +142,10 @@ export async function semeia({ hoje, asaas }) {
 
   // ---------------------------------------------------------------- Doceria da Bia
   ids.bia = await criaEmpresa(PERSONAS[3], hoje);
-  await consulta('UPDATE casa SET teste_ate = $2 WHERE id = $1', [ids.bia, hoje]);
+  await definePlano(ids.bia, 'essencial', { ciclo: 'mensal', ate: soma(hoje, -10), origem: 'console' });
   await registraIndicacao(ids.bia, await codigoDaCasa(ids.ana));
-  await vendas(ids.bia, [['vendi 120 pra Luciana no pix', 4], ['vendi 45', 2], ['vendi 260 pra Festa da Marina em 2x', 1]], hoje);
-  // escreveu ao bot hoje: está na janela de 24 h (o lembrete sai sem modelo aprovado)
+  await vendas(ids.bia, [['vendi 120 pra Luciana no pix', 14], ['vendi 45', 12], ['vendi 260 pra Festa da Marina em 2x', 11]], hoje);
+  // escreveu ao bot hoje: está na janela de 24 h (a resposta sai sem modelo aprovado)
   await consulta('INSERT INTO uso (telefone, dia, mensagens) VALUES ($1, $2, 4) ON CONFLICT DO NOTHING', [PERSONAS[3].tel, hoje]);
 
   // ---------------------------------------------------------------- Pet Shop Amigo Fiel (CRM)

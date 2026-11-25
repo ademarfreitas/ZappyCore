@@ -9,6 +9,7 @@ import {
   criaLink, entraComLink, leSessao, encerraSessao, encerraTodas,
   limpaAcessos, cookie, cookieDeSessao, cookieVazio,
 } from './acesso.js';
+import { demoAberta, demoPronta, entraNaDemo } from './demo.js';
 import { painel as dadosDoPainel, informaCaixa, paraCobrar } from './consultas.js';
 import { paginaPainel, paginaSimples, topo, moldura, SCRIPT, ABAS } from './html.js';
 import { paginaRelatorio, paginaRelatorios, csvDoRelatorio, tabelaDoRelatorio, paginaTrancada } from './html-relatorios.js';
@@ -3321,7 +3322,8 @@ async function painelWeb(req, res, url) {
   // devendo hoje está devendo hoje, o seletor lá embaixo não muda isso
   const cobranca = pode(plano, 'inadimplencia') ? await paraCobrar(dono.casaId, hojeISO()) : null;
   // conta nova: a lista de primeiros passos (só o dono vê e fecha)
-  const passos = dono.acesso.titular ? await primeirosPassos(dono.casaId, plano).catch(() => null) : null;
+  // (na demonstração, não: a empresa de exemplo já está montada)
+  const passos = dono.acesso.titular && !dono.demo ? await primeirosPassos(dono.casaId, plano).catch(() => null) : null;
   // o PDV aberto agora (quem vê o financeiro)
   const caixas = pode(plano, 'pdv') && dono.acesso.pode('financeiro.ver') ? await caixasAbertos(dono.casaId).catch(() => null) : null;
   // os avisos do sistema (o que antes ia todo ao WhatsApp): para quem cuida da empresa
@@ -3409,7 +3411,9 @@ async function perguntarWeb(req, res, url) {
       } else {
         // o analista (IA com as consultas do sistema); sem ele, a regra fixa
         const negocio = (await consulta('SELECT negocio_nome FROM casa WHERE id = $1', [dono.casaId])).rows[0]?.negocio_nome ?? '';
-        const a = await perguntaAoAnalista({ casaId: dono.casaId, hoje: hojeISO(), plano, acesso: dono.acesso, negocio, nome: dono.nome }, q)
+        // na demonstração, cada visitante faz até 8 perguntas à IA por hora; depois, só a regra fixa
+        const semIa = dono.demo && ipAcimaDoLimite(req, 8, 60, perguntasDaDemoPorIp);
+        const a = semIa ? null : await perguntaAoAnalista({ casaId: dono.casaId, hoje: hojeISO(), plano, acesso: dono.acesso, negocio, nome: dono.nome }, q)
           .catch((e) => { console.error('analista:', e.message); return null; });
         if (a?.texto) { resposta = a.texto; analise = a; }
         else if (pergunta) resposta = await porRegra() ?? (a?.cota ? textoCotaCheia(a.limite) : null);
@@ -3465,15 +3469,17 @@ function mesmaOrigem(req) {
 
 // teto por IP, na memória desta instância: barra a varredura de números
 const pedidosPorIp = new Map();
-function ipAcimaDoLimite(req, max = 12, minutos = 60) {
+function ipAcimaDoLimite(req, max = 12, minutos = 60, mapa = pedidosPorIp) {
   const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
   const agora = Date.now();
-  const antes = (pedidosPorIp.get(ip) ?? []).filter((t) => agora - t < minutos * 60000);
+  const antes = (mapa.get(ip) ?? []).filter((t) => agora - t < minutos * 60000);
   antes.push(agora);
-  pedidosPorIp.set(ip, antes);
-  if (pedidosPorIp.size > 5000) pedidosPorIp.clear();
+  mapa.set(ip, antes);
+  if (mapa.size > 5000) mapa.clear();
   return antes.length > max;
 }
+/** Perguntas à IA na demonstração, por visitante: a cota é da empresa de exemplo, que todos dividem. */
+const perguntasDaDemoPorIp = new Map();
 
 
 const PLANOS_DO_SITE = ['essencial', 'empresa', 'pdv', 'crm'];
@@ -3512,6 +3518,49 @@ async function comecarWeb(req, res, url) {
   const msg = `Oi! Quero testar o Zappy Core.${ref ? ` Indicação: ${ref}` : ''}${parceiro ? ` Parceiro: ${parceiro}` : ''}`;
   const link = `https://wa.me/${numero}?text=${encodeURIComponent(msg)}`;
   return html(res, paginaComecar({ link, qr: qrSvg(link), plano }), { 'cache-control': 'no-store' });
+}
+
+/**
+ * GET /demo: o botão "Ver demonstração" do site (demo.js). Abre uma sessão de
+ * visitante na empresa de exemplo — só para ver. Desligado sem DEMO_ABERTA=1.
+ */
+async function demoWeb(req, res) {
+  if (!demoAberta() || !temBanco()) { res.writeHead(302, { location: '/', 'cache-control': 'no-store' }).end(); return; }
+  if (ipAcimaDoLimite(req, 20, 60)) {
+    return html(res, paginaSimples({ titulo: 'Demonstração', mensagem: 'Muitas aberturas deste computador',
+      detalhe: 'Espere alguns minutos e tente de novo.' }), cabecalhosSeguros(null));
+  }
+  const casaId = await demoPronta(hojeISO());
+  const s = casaId ? await entraNaDemo(casaId, req.headers['user-agent']) : null;
+  if (!s) {
+    // a primeira montagem leva cerca de um minuto: a página tenta de novo sozinha
+    return html(res, paginaSimples({ titulo: 'Demonstração', mensagem: 'Preparando a demonstração…',
+      detalhe: 'Estamos montando a empresa de exemplo com 90 dias de movimento. Esta página abre sozinha em alguns segundos.',
+      extra: '<meta http-equiv="refresh" content="15"><div style="margin-top:18px"><a class="bt" href="/demo">Tentar agora</a></div>' }), cabecalhosSeguros(null));
+  }
+  // sessão curta: o visitante não precisa de 7 dias
+  res.writeHead(302, { location: '/painel', 'cache-control': 'no-store', 'set-cookie': cookieDeSessao(s.sessao, 1) }).end();
+}
+
+/**
+ * Na demonstração nada grava: formulário nenhum, nem assinatura, senha ou
+ * conta (que ficam fora do donoOuEntrar). Devolve true se já respondeu.
+ */
+const DEMO_SO_VER = /^\/(assinatura|conta|faturas|migrar|importar)(\/|$)/;
+async function bloqueiaNaDemo(req, res, url) {
+  const token = cookie(req.headers.cookie, 'sessao');
+  if (!token || (req.method === 'GET' && !DEMO_SO_VER.test(url.pathname))) return false;
+  if (url.pathname === '/sair') return false;
+  const s = await leSessao(token);
+  if (!s?.demo) return false;
+  if (req.method !== 'GET') req.resume();
+  res.writeHead(403, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...cabecalhosSeguros(null) });
+  res.end(paginaSimples({
+    titulo: 'Demonstração', mensagem: 'Na demonstração, nada é gravado',
+    detalhe: 'Aqui é só para ver como o Zappy Core funciona com dados de exemplo. Com a sua empresa, é só lançar: pelo site, pelo PDV ou mandando "vendi 2 cafés no pix" no WhatsApp.',
+    extra: '<div style="margin-top:18px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><a class="bt" href="/painel">Voltar à demonstração</a><a class="bt" href="/comecar">Assinar agora</a></div>',
+  }));
+  return true;
 }
 
 function texto(res, corpo, tipo) {
@@ -4097,7 +4146,9 @@ async function sair(req, res, url) {
   const token = cookie(req.headers.cookie, 'sessao');
   if (url.searchParams.get('tudo') === '1') {
     const dono = await leSessao(token);
-    if (dono) await encerraTodas(dono.pessoaId);
+    // na demonstração todos os visitantes são a mesma pessoa: sai só quem pediu
+    if (dono?.demo) await encerraSessao(token);
+    else if (dono) await encerraTodas(dono.pessoaId);
   } else {
     await encerraSessao(token);
   }
@@ -4223,6 +4274,9 @@ const servidor = http.createServer(async (req, res) => {
     if (url.pathname === '/' && req.method === 'GET') return await siteWeb(req, res, url);
     if (/^\/para\/[a-z-]{2,40}$/.test(url.pathname) && req.method === 'GET') return await siteWeb(req, res, url);
     if (url.pathname === '/comecar' && req.method === 'GET') return await comecarWeb(req, res, url);
+    if (url.pathname === '/demo' && req.method === 'GET') return await demoWeb(req, res);
+    // a demonstração é só para ver (antes de qualquer rota que grave)
+    if (temBanco() && await bloqueiaNaDemo(req, res, url)) return;
     if (url.pathname === '/robots.txt') return texto(res, robots(), 'text/plain');
     if (url.pathname === '/sitemap.xml') return texto(res, sitemap(hojeISO()), 'application/xml');
     // documentos para o cliente (sem login: o código do link é o acesso)

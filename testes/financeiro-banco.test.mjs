@@ -164,6 +164,7 @@ try {
   confere('ABC: as fatias somam o faturamento', perto(abc.linhas.reduce((s, l) => s + l.total, 0), abc.total.faturamento));
   confere('ABC: o acumulado termina em ~100%', abc.linhas.length === 0 || abc.linhas.at(-1).acumulado >= 99.8, String(abc.linhas.at(-1)?.acumulado));
   confere('ABC: classe A vem primeiro', abc.linhas.every((l, i, a) => i === 0 || a[i - 1].total >= l.total));
+  confere('ABC: quem cruza os 80% é A (o maior nunca fica fora da A)', abc.linhas.length === 0 || (abc.linhas[0].classe === 'A' && abc.total.a >= 1));
   const margem = await relatorio('margem', casa, HOJE, 'mes');
   confere('margem: lucro = receita − custo', perto(margem.total.lucro, margem.total.receita - margem.total.custo));
   const cat = await relatorio('categorias', casa, HOJE, 'mes');
