@@ -69,7 +69,7 @@ export async function abreSessao(casaId, pessoaId, aparelho, origem = 'link', do
 export async function leSessao(token) {
   if (!token) return null;
   const r = await consulta(
-    `SELECT s.casa_id, s.pessoa_id, s.dono_pessoa_id, (s.origem = 'link' AND s.criada_em > now() - interval '15 minutes') AS recuperacao, p.nome, c.negocio_nome, c.mei, c.teto_anual
+    `SELECT s.casa_id, s.pessoa_id, s.dono_pessoa_id, (s.origem = 'link' AND s.criada_em > now() - interval '15 minutes') AS recuperacao, p.nome, c.negocio_nome, c.mei, c.teto_anual, c.demo
        FROM sessao s
        JOIN pessoa p ON p.id = s.pessoa_id
        JOIN casa c   ON c.id = s.casa_id
@@ -89,6 +89,8 @@ export async function leSessao(token) {
     negocio: x.negocio_nome,
     mei: x.mei,
     tetoAnual: Number(x.teto_anual ?? 81000),
+    // a empresa de demonstração do site (demo.js): só para ver
+    demo: !!x.demo,
   };
 }
 

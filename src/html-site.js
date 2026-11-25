@@ -473,7 +473,9 @@ function corpoDaPagina({ ref, h1, lead, conversaMsgs, origem, segmento = null, d
     <div class="eyebrow">${esc(segmento ? segmento.titulo : 'ERP · PDV · CRM · Notas fiscais')}</div>
     <h1>${h1}</h1>
     <p class="lead">${esc(lead)}</p>
-    <div class="botoes">${botao(origem)}<a class="cta2" href="#por-dentro">Ver o sistema por dentro</a></div>
+    <div class="botoes">${botao(origem)}${process.env.DEMO_ABERTA === '1'
+      // sem teste grátis: a demonstração aberta (demo.js) é como o visitante vê o sistema antes de pagar
+      ? '<a class="cta2" href="/demo">Ver a demonstração</a>' : '<a class="cta2" href="#por-dentro">Ver o sistema por dentro</a>'}</div>
     <div class="garantias"><span>Libera na hora do pagamento</span><span>Sem instalar nada</span><span>Sem fidelidade</span></div>
     <div class="ja">Já é cliente? <a href="/entrar">Entrar no sistema →</a></div>
     <div class="vitrine">${TELA_PAINEL()}</div>
@@ -525,7 +527,7 @@ function corpoDaPagina({ ref, h1, lead, conversaMsgs, origem, segmento = null, d
   <section class="sec faq" id="duvidas" style="padding-top:20px"><div class="eyebrow">Dúvidas</div><h2>Perguntas frequentes</h2>${faq}</section>
   <section class="sec" style="padding-top:0"><div class="final escuro"><h2>Coloque sua empresa no controle hoje</h2>
     <p class="lead">Escolha o plano, pague como preferir e o sistema libera na hora. Sem instalar nada, sem fidelidade.</p>
-    <div class="botoes" style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap">${botao(`${origem}-fim`)}<a class="cta2" href="/planos">Comparar planos</a></div></div></section>
+    <div class="botoes" style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap">${botao(`${origem}-fim`)}${process.env.DEMO_ABERTA === '1' ? '<a class="cta2" href="/demo">Ver a demonstração</a>' : ''}<a class="cta2" href="/planos">Comparar planos</a></div></div></section>
 </main>
 ${rodape()}`;
 }
