@@ -20,7 +20,7 @@ import { randomBytes } from 'node:crypto';
 import { cookie } from '../acesso.js';
 import {
   COOKIE_ESCRITORIO, cookieDoEscritorio, cookieDoEscritorioVazio, leSessao, elevaSessao, encerraSessao, encerraTodas, sessoesAbertas,
-  tokenDoFormulario, origemDoSite, ipDoCliente, acimaDoLimite,
+  tokenDoFormulario, origemDoSite, ipDoCliente, resumoDoIp, acimaDoLimite,
 } from './sessao.js';
 import { cadastraEscritorio, entraUsuario, trocaSenha, escritorioDoUsuario, ERRO_DE_ENTRADA } from './conta.js';
 import { estadoMfa, preparaMfa, confirmaMfa, verificaMfa, novosCodigos } from './mfa.js';
@@ -29,6 +29,11 @@ import {
   paginaCodigosEscritorio, paginaInicioEscritorio, paginaContaEscritorio,
 } from '../html-escritorio.js';
 import { achaRota, existeComOutroMetodo } from './rotas.js';
+import { despachaEmpresa } from './despacho.js';
+import { registraTrilha } from './trilha.js';
+
+/** Os handlers das rotas de empresa, por id da tabela de rotas: (req, res, { sel, sessao }). Vazio até a etapa 4. */
+export const DE_EMPRESA = {};
 
 const nonce = () => randomBytes(16).toString('base64');
 
@@ -108,10 +113,15 @@ export function rotasDoEscritorio(d) {
       const tela = (erro, status = 401) => pagina(res, (n) => paginaVerificacaoEscritorio({ erro, form, nonce: n }), status);
       if (limiteDoIp(req, 'esc-verifica', 30, 15)) { tela(FRASE_LIMITE, 429); return; }
       const r = await verificaMfa(sessao.usuario.id, f.get('codigo'));
+      // a trilha de acesso também guarda as entradas (e as tentativas que falharam); não derruba o login
+      const entrada = (acao) => registraTrilha({ escritorioId: sessao.usuario.escritorioId, usuarioId: sessao.usuario.id, usuarioNome: sessao.usuario.nome,
+        acao, ipHash: resumoDoIp(ipDoCliente(req)), aparelho: aparelhoDe(req) }).catch((e) => console.error('trilha de login:', e.message));
       if (!r.ok) {
+        await entrada('login_falhou');
         tela(r.motivo === 'travada' ? 'Muitos códigos errados: a verificação ficou travada por 15 minutos.' : 'Código errado.');
         return;
       }
+      await entrada('login');
       const token = await elevaSessao(sessao.token, sessao.usuario.id, aparelhoDe(req));
       vai(res, r.via === 'recuperacao' ? '/escritorio/conta?feito=recuperacao' : '/escritorio', { 'set-cookie': cookieDoEscritorio(token) });
     },
@@ -221,7 +231,11 @@ export function rotasDoEscritorio(d) {
     }
     // TOTP obrigatório: sem a segunda etapa, só verificação, ativação e sair
     if (rota.nivel !== 'senha' && !sessao.mfaOk) { req.resume(); vai(res, proximaEtapa(sessao)); return true; }
-    if (rota.nivel === 'empresa') { req.resume(); naoExiste(res); return true; } // etapa 2 liga o autoriza() aqui
+    // rota de empresa: autoriza() antes de tudo; negou = 404 (a etapa 4 põe os handlers em DE_EMPRESA)
+    if (rota.nivel === 'empresa') {
+      await despachaEmpresa({ rota, casa, sessao, req, res, handler: DE_EMPRESA[rota.id], naoExiste });
+      return true;
+    }
     await H[rota.id](req, res, { sessao, url, casa });
     return true;
   };

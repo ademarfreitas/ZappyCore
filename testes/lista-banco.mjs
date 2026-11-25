@@ -60,5 +60,6 @@ export const ARQUIVOS_COM_BANCO = [
   'agentes-banco.test.mjs',
   'escritorio-banco.test.mjs',
   'escritorio-conta-banco.test.mjs',
+  'escritorio-vinculo-banco.test.mjs',
   'demo-banco.test.mjs',
 ];
