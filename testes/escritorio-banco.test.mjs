@@ -172,7 +172,7 @@ try {
   w = await posta('/contador/escritorio', { form, acao: 'desconectar' }, { ck });
   confere('desconectar pela tela', w.status === 303 && !(await E.escritorioVe(esc.id, A.casa)));
 
-  console.log('\nlogin do contador: e-mail, senha e código no WhatsApp');
+  console.log('\nlogin do contador: e-mail e senha (o código no WhatsApp foi desligado em 25/11/2026)');
   const TEL_ESC = '5534900008899';
   await consulta('UPDATE parceiro SET telefone = $2 WHERE id = $1', [esc.id, TEL_ESC]);
   const codigoPara = async (tel, desde) => {
@@ -180,7 +180,6 @@ try {
     const m = saida.slice(desde).filter((l) => l.startsWith('META>')).map((l) => JSON.parse(l.slice(5))).filter((x) => x.para === tel).at(-1);
     return m?.texto?.match(/\d{6}/)?.[0] ?? null;
   };
-  const desafioDa = (t) => t.match(/name="desafio" value="([^"]+)"/)?.[1];
   w = await pega(`/parceiro/${tk}`);
   confere('o painel pelo link oferece criar o acesso com senha', /Criar meu acesso/.test(await w.text()));
   w = await pega('/parceiro/conta');
@@ -189,13 +188,9 @@ try {
   confere('senha curta: recusa', w.status === 400 && /12 caracteres/.test(await w.text()));
   let marca = saida.length;
   w = await posta(`/parceiro/${tk}/acesso`, { email: 'contas@exemplo.com', senha: 'planilha fechada em dia', confirma: 'planilha fechada em dia' });
-  let tela = await w.text();
-  let cod = await codigoPara(TEL_ESC, marca);
-  confere('criar a senha pede o código do WhatsApp (a senha ainda não vale)', w.status === 200 && /Digite o código do WhatsApp/.test(tela) && !!cod
-    && (await consulta('SELECT senha_hash FROM parceiro WHERE id = $1', [esc.id])).rows[0].senha_hash === null);
-  w = await posta('/parceiro/verificacao', { desafio: desafioDa(tela), codigo: cod });
+  confere('criar a senha não manda código no WhatsApp', !(await codigoPara(TEL_ESC, marca)));
   const ckP = (w.headers.get('set-cookie') ?? '').split(';')[0];
-  confere('código certo: senha criada, sessão aberta, cookie só do /parceiro e SameSite=Strict', w.status === 303 && /^\/parceiro\/conta\?feito=senha$/.test(w.headers.get('location') ?? '')
+  confere('senha criada: sessão aberta, cookie só do /parceiro e SameSite=Strict', w.status === 303 && /^\/parceiro\/conta\?feito=senha$/.test(w.headers.get('location') ?? '')
     && ckP.startsWith('parceiro=') && /Path=\/parceiro/.test(w.headers.get('set-cookie')) && /SameSite=Strict/.test(w.headers.get('set-cookie')) && /HttpOnly/.test(w.headers.get('set-cookie')));
   w = await pega(`/parceiro/${tk}`);
   confere('o link antigo não abre mais o painel', w.status === 404 || (w.status === 303 && /\/acesso$/.test(w.headers.get('location') ?? '')), `${w.status} ${w.headers.get('location')}`);
@@ -209,19 +204,14 @@ try {
   confere('senha errada: não entra nem manda código', w.status === 200 && /não conferem/.test(await w.text()));
   marca = saida.length;
   w = await posta('/parceiro/entrar', { email: 'CONTAS@exemplo.com', senha: 'planilha fechada em dia' });
-  tela = await w.text();
-  cod = await codigoPara(TEL_ESC, marca);
-  confere('senha certa: o código vai no WhatsApp, sempre', /Digite o código do WhatsApp/.test(tela) && !!cod && !w.headers.get('set-cookie'));
-  w = await posta('/parceiro/verificacao', { desafio: desafioDa(tela), codigo: cod === '000000' ? '111111' : '000000' });
-  confere('código errado: sem sessão', !w.headers.get('set-cookie') && /Código errado/.test(await w.text()));
-  w = await posta('/parceiro/verificacao', { desafio: desafioDa(tela), codigo: cod });
+  confere('senha certa: nenhum código vai no WhatsApp', !(await codigoPara(TEL_ESC, marca)));
   const ckP2 = (w.headers.get('set-cookie') ?? '').split(';')[0];
-  confere('código certo: entra', w.status === 303 && w.headers.get('location') === '/parceiro/conta' && ckP2.startsWith('parceiro='));
+  confere('senha certa: entra direto', w.status === 303 && w.headers.get('location') === '/parceiro/conta' && ckP2.startsWith('parceiro='));
   w = await pega('/parceiro/conta', ckP2);
   confere('o painel pela sessão: com "Sair", sem o convite de criar acesso', w.status === 200 && /\/parceiro\/sair/.test(await w.text()));
   const novoTk = await P.novoLinkDoPainel(esc.id);
   w = await pega(`/parceiro/${novoTk}`);
-  confere('esqueceu a senha: o link novo do console só leva a criar outra (com código)', w.status === 303 && w.headers.get('location') === `/parceiro/${novoTk}/acesso`);
+  confere('esqueceu a senha: o link novo do console só leva a criar outra', w.status === 303 && w.headers.get('location') === `/parceiro/${novoTk}/acesso`);
 } catch (e) {
   falhou++;
   console.log('  ERRO', e.stack);

@@ -150,8 +150,9 @@ export function paginaSegundaEtapa({ desafio, erro = null, aviso = null, metodo 
   const ajuda = app
     ? 'Abra o app autenticador no celular e digite o código de 6 dígitos do Zappy Core.'
     : `Mandamos um código de 6 dígitos para o seu WhatsApp${final ? ` terminado em <b>${esc(final)}</b>` : ''}. Ele vale 5 minutos.`;
-  const outro = `<form method="post" action="${esc(reenvio)}" style="margin:0"><input type="hidden" name="desafio" value="${esc(desafio)}">
-      <button class="link-bt" type="submit">${app ? 'Estou sem o app: mandar o código no WhatsApp' : 'Não chegou? Mandar de novo'}</button></form>`;
+  // sem o app não há outro caminho pelo código (o do WhatsApp foi desligado): "Perdeu o celular?" abaixo
+  const outro = app ? '' : `<form method="post" action="${esc(reenvio)}" style="margin:0"><input type="hidden" name="desafio" value="${esc(desafio)}">
+      <button class="link-bt" type="submit">Não chegou? Mandar de novo</button></form>`;
   return moldura('Verificação', `
 <style>${ESTILO_LOGIN}.link-bt{background:none;border:0;padding:0;color:var(--marinho,#1F3A5F);text-decoration:underline;cursor:pointer;font:inherit;font-size:13px}</style>
 <main class="entrar">
@@ -167,7 +168,7 @@ export function paginaSegundaEtapa({ desafio, erro = null, aviso = null, metodo 
       <input id="codigo" class="codigo" name="codigo" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" placeholder="000000" required autofocus></label>
     <button class="bt" type="submit">Entrar</button>
   </form>
-  <div class="rodapinho">${outro}</div>
+  ${outro ? `<div class="rodapinho">${outro}</div>` : ''}
   ${semApp ? '' : `<div class="rodapinho">Perdeu o celular? Mande <b>senha</b> no WhatsApp para entrar${app ? ' e desligar a verificação' : ''}.</div>`}
   </div>
 </main>`);

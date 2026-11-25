@@ -16,12 +16,13 @@ import { qrSvg } from './pix.js';
 import { novoCodigo, hashDoCodigo, codigoConfere, finalDoTelefone, podeReenviar, mandaCodigo, MINUTOS_DO_CODIGO as MINUTOS_DO_TELEFONE } from './codigo-telefone.js';
 
 /**
- * Todo login com senha pede a segunda etapa (decisão de 29/10/2026): quem
- * ligou o app autenticador usa o app; os outros recebem o código no WhatsApp
- * (codigo-telefone.js). O link do WhatsApp continua entrando direto: quem o
- * recebe já provou que tem o telefone.
+ * Segunda etapa só para quem ligou o app autenticador. O código no WhatsApp
+ * para todo login (29/10/2026) foi desligado em 25/11/2026: o Zappy não vai
+ * depender do WhatsApp por enquanto, e sem o modelo de autenticação aprovado
+ * na Meta o código não chegava para quem estava fora da janela de 24 h.
+ * O envio (mandaCodigoDoDesafio, codigo-telefone.js) fica para quando voltar.
  */
-export const SEGUNDA_ETAPA_SEMPRE = true;
+export const SEGUNDA_ETAPA_SEMPRE = false;
 
 const MINUTOS_DO_DESAFIO = 5;
 const MAX_TENTATIVAS = 5;

@@ -93,8 +93,8 @@ migração 073. O escritório de contabilidade é um parceiro do tipo **contador
   prontas** (confere de novo cada uma; só a origem do próprio site; fica na
   auditoria com canal `contador`). Reabrir continua sendo só do dono.
 
-O escritório entra em `/parceiro/entrar` com e-mail, senha e código no
-WhatsApp (SEGURANCA.md); a primeira senha nasce do link secreto do painel, que
+O escritório entra em `/parceiro/entrar` com e-mail e senha (SEGURANCA.md;
+o código no WhatsApp foi desligado em 25/11/2026); a primeira senha nasce do link secreto do painel, que
 depois disso deixa de abrir o painel. Falta: cadastro do escritório pelo
 próprio contador (hoje é pelo console).
 

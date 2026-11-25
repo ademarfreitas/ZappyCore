@@ -105,19 +105,8 @@ try {
   const codigos = [];
   const envia = async (canal, para, cod) => { codigos.push({ canal, para, cod }); return true; };
   let e = await entraComSenha('gestao.mfa@exemplo.com', 'bolo de fubá na janela', 'teste', { envia });
-  confere('sem o app: senha certa ainda não entra; o código vai no WhatsApp da pessoa', e.mfa && e.metodo === 'whatsapp' && !e.sessao && codigos.length === 1 && codigos[0].canal === 'whatsapp' && /^\d{6}$/.test(codigos[0].cod) && e.final?.length === 4, JSON.stringify({ e, codigos }));
-  const mensagens = (await consulta('SELECT codigo_hash FROM mfa_desafio WHERE pessoa_id = $1', [pessoa])).rows;
-  confere('no banco só o hash do código', mensagens.length === 1 && mensagens[0].codigo_hash.length === 64 && !mensagens[0].codigo_hash.includes(codigos[0].cod));
-  const errado = codigos[0].cod === '000000' ? '111111' : '000000';
-  confere('código errado: não entra', (await resolveDesafio(e.desafio, errado, 'teste')).motivo === 'errado');
-  confere('reenviar logo em seguida: espere', (await mandaCodigoDoDesafio(e.desafio, { envia })).erro === 'espere');
-  const novo = await mandaCodigoDoDesafio(e.desafio, { envia, agora: Date.now() + 31000 }).catch((x) => ({ erro: x.message }));
-  const atual = codigos.at(-1).cod;
-  confere('reenviar depois de 30 s: código novo; o velho deixa de valer', novo.ok && codigos.length === 2
-    && (codigos[0].cod === atual || (await resolveDesafio(e.desafio, codigos[0].cod, 'teste')).motivo === 'errado'), JSON.stringify(novo));
-  const ent = await resolveDesafio(e.desafio, atual, 'teste');
-  confere('código certo do WhatsApp abre a sessão', ent.ok && !!ent.sessao, JSON.stringify(ent));
-  confere('e não vale duas vezes', (await resolveDesafio(e.desafio, atual, 'teste')).motivo === 'expirado');
+  // sem o app, a senha certa entra direto: o código no WhatsApp foi desligado em 25/11/2026 (mfa.js)
+  confere('sem o app: senha certa entra direto, e nada vai para o WhatsApp', e.ok && !!e.sessao && !e.mfa && codigos.length === 0, JSON.stringify({ e, codigos }));
   const prep = await preparaMfa(pessoa, 'gestao.mfa@exemplo.com');
   confere('preparar: segredo e QR Code, ainda desligada', prep.ok && /<svg/.test(prep.qr) && !(await estadoMfa(pessoa)).ativo);
   confere('código errado não liga', !!(await confirmaMfa(pessoa, '000000')).erro || codigo(prep.segredo, passoDe()) === '000000');
@@ -133,9 +122,6 @@ try {
   e = await entraComSenha('gestao.mfa@exemplo.com', 'bolo de fubá na janela', 'teste', { envia });
   const antes = codigos.length;
   confere('com o app ligado: pede o app e não manda mensagem', e.metodo === 'app' && codigos.length === antes);
-  const troca = await mandaCodigoDoDesafio(e.desafio, { envia });
-  const ent2 = await resolveDesafio(e.desafio, codigos.at(-1).cod, 'teste');
-  confere('sem o app em mãos: pede o código no WhatsApp e entra com ele', troca.ok && codigos.length === antes + 1 && ent2.ok, JSON.stringify({ troca, ent2 }));
 } catch (err) {
   confere('a suíte quebrou', false, err.stack);
 } finally {

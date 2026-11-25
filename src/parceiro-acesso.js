@@ -1,11 +1,11 @@
 /**
- * O login do parceiro (o contador e os outros parceiros do programa): e-mail,
- * senha e código no WhatsApp, SEMPRE — o contador vê os números de várias
- * empresas (contabil/escritorio.js).
+ * O login do parceiro (o contador e os outros parceiros do programa): e-mail e
+ * senha. O código no WhatsApp que vinha depois (29/10/2026) foi desligado em
+ * 25/11/2026 — o Zappy não vai depender do WhatsApp por enquanto; o envio
+ * (novoDesafio, resolveDesafioDoParceiro) fica para quando voltar.
  *
  *   · a primeira senha se cria a partir do link secreto do painel (que o
- *     console gera) e só vale depois do código no WhatsApp do parceiro; a
- *     partir daí o link secreto para de abrir o painel;
+ *     console gera); a partir daí o link secreto para de abrir o painel;
  *   · senha só como hash scrypt; e-mail que não existe gasta o mesmo scrypt e
  *     recebe a mesma resposta; 5 erros travam por 15 minutos;
  *   · o código: 6 dígitos, 5 minutos, 5 tentativas, até 3 envios
@@ -108,11 +108,32 @@ export async function resolveDesafioDoParceiro(token, codigo, aparelho) {
 // ------------------------------------------------------------------ senha
 
 /**
+ * Grava a senha (e o e-mail), desliga o link secreto do painel e derruba as
+ * outras sessões. { ok } ou { motivo: 'email' | 'expirado' }.
+ */
+async function gravaSenha(parceiroId, email, senhaHash) {
+  const ok = await transacao(async (c) => {
+    const p = (await c.query('SELECT id FROM parceiro WHERE id = $1 AND ativo FOR UPDATE', [parceiroId])).rows[0];
+    if (!p) return false;
+    await c.query(
+      `UPDATE parceiro SET email = $2, senha_hash = $3, senha_em = now(), senha_erros = 0, senha_travada_ate = NULL, painel_hash = NULL WHERE id = $1`,
+      [parceiroId, email, senhaHash]);
+    await c.query('UPDATE parceiro_sessao SET encerrada_em = now() WHERE parceiro_id = $1 AND encerrada_em IS NULL', [parceiroId]);
+    return true;
+  }).catch((e) => {
+    if (e.code === '23505') return 'email';
+    throw e;
+  });
+  if (ok === 'email') return { motivo: 'email' };
+  return ok ? { ok: true } : { motivo: 'expirado' };
+}
+
+/**
  * Cria (ou troca) a senha. Quem chega pelo link secreto do painel (que só o
  * console gera) não precisa da senha atual; quem está com sessão precisa.
- * A senha só vale depois do código: devolve { desafio, final } ou { erros }.
+ * Devolve { ok, sessao, senhaCriada } (já entra), { erros } ou { motivo }.
  */
-export async function pedeSenhaNova(parceiro, { email, atual = null, senha, confirma }, { pelaSessao = false, envia = null } = {}) {
+export async function pedeSenhaNova(parceiro, { email, atual = null, senha, confirma }, { pelaSessao = false, aparelho = null } = {}) {
   const erros = {};
   const e = normalizaEmail(email);
   if (!emailValido(e)) erros.email = 'Escreva um e-mail válido (ele vira o seu login).';
@@ -121,13 +142,14 @@ export async function pedeSenhaNova(parceiro, { email, atual = null, senha, conf
   const ruim = validaSenha(senha, e);
   if (ruim) erros.senha = ruim;
   else if (String(senha) !== String(confirma ?? '')) erros.confirma = 'As duas senhas não são iguais.';
-  if (!parceiro.telefone) erros._ = 'Falta o seu WhatsApp no cadastro: peça à equipe do Zappy Core para incluir.';
   if (Object.keys(erros).length) return { erros };
-  return novoDesafio(parceiro, 'senha', { email: e, senhaHash: await hashDeSenha(senha) }, { envia });
+  const g = await gravaSenha(parceiro.id, e, await hashDeSenha(senha));
+  if (!g.ok) return g;
+  return { ok: true, sessao: await abreSessaoDoParceiro(parceiro.id, aparelho), senhaCriada: true };
 }
 
-/** E-mail e senha certos: o desafio do código (a sessão só abre com ele). */
-export async function entraParceiro(email, senha, { envia = null } = {}) {
+/** E-mail e senha certos: abre a sessão. { ok, sessao } ou { motivo }. */
+export async function entraParceiro(email, senha, { aparelho = null } = {}) {
   const e = normalizaEmail(email);
   const p = emailValido(e)
     ? (await consulta(`SELECT id, telefone, senha_hash, senha_travada_ate > now() AS travada FROM parceiro WHERE lower(email) = $1 AND ativo LIMIT 1`, [e])).rows[0]
@@ -144,9 +166,7 @@ export async function entraParceiro(email, senha, { envia = null } = {}) {
     return { motivo: r?.travou ? 'travada' : 'errado' };
   }
   await consulta('UPDATE parceiro SET senha_erros = 0, senha_travada_ate = NULL WHERE id = $1', [p.id]);
-  const d = await novoDesafio(p, 'entrar', {}, { envia });
-  if (d.erro) return { motivo: d.erro };
-  return { mfa: true, ...d };
+  return { ok: true, sessao: await abreSessaoDoParceiro(p.id, aparelho) };
 }
 
 // ------------------------------------------------------------------ sessão

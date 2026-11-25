@@ -6,8 +6,7 @@
  *   · e-mail que não existe, ou pessoa sem senha, gasta o mesmo scrypt e recebe
  *     a MESMA resposta — a tela não diz se o e-mail está cadastrado;
  *   · 5 erros seguidos travam por 15 minutos (o servidor ainda limita por IP);
- *   · senha certa ainda não entra: falta a segunda etapa (o app autenticador,
- *     ou o código no WhatsApp — mfa.js);
+ *   · quem ligou o app autenticador ainda passa pela segunda etapa (mfa.js);
  *   · quem entra tem a mesma sessão de sempre (7 dias, "sair de todos").
  *
  * A primeira senha (e a de quem esqueceu) se cria em /conta/senha, depois de
@@ -42,7 +41,7 @@ export async function entraComSenha(email, senha, aparelho, opcoes = {}) {
     return { motivo: r?.travou ? 'travada' : 'errado' };
   }
   await consulta('UPDATE pessoa SET senha_erros = 0, senha_travada_ate = NULL WHERE id = $1', [p.id]);
-  // segunda etapa (mfa.js): o app de quem o ligou; senão, o código no WhatsApp
+  // segunda etapa (mfa.js): o app de quem o ligou
   if (p.mfa) return { mfa: true, metodo: 'app', desafio: await criaDesafio(p.id, p.casa_id) };
   if (SEGUNDA_ETAPA_SEMPRE) return { mfa: true, ...(await desafioPeloTelefone(p.id, p.casa_id, { envia: opcoes.envia ?? null })) };
   return { ok: true, ...(await abreSessao(p.casa_id, p.id, aparelho, 'senha')) };
