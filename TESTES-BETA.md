@@ -39,10 +39,13 @@ o ar, sem nenhum "se for teste". O que é simulado mora em `scripts/` e
 
 | Empresa | Situação | Serve para testar |
 |---|---|---|
-| **Salão da Ana** (MEI, beleza) | teste grátis, 5 dias | serviços, venda rápida, assinar pela primeira vez, indicação |
-| **Estilo Moda** (loja) | +Empresa Plus mensal, pago | estoque (calça abaixo do mínimo), fiado, 2 clientes atrasados, trocar/cancelar plano |
-| **Refrigeração Silva** (prestador) | +Empresa Pro anual | orçamento → aprovação → venda, nota fiscal (NFS-e), equipe |
-| **Doceria da Bia** (MEI) | teste **acaba hoje** | lembrete, conta somente leitura, assinar para voltar; veio por indicação da Ana |
+| **Salão da Ana** (MEI, beleza) | conta nova, sem plano (somente leitura) | serviços, venda rápida, assinar pela primeira vez, indicação |
+| **Estilo Moda** (loja) | Empresa+ PDV mensal, pago | estoque (calça abaixo do mínimo), fiado, 2 clientes atrasados, trocar/cancelar plano |
+| **Refrigeração Silva** (prestador) | Empresa+ PDV anual | orçamento → aprovação → venda, nota fiscal (NFS-e), equipe |
+| **Doceria da Bia** (MEI) | Essencial **vencido há 10 dias** | conta somente leitura (nada apagado), renovar para voltar; veio por indicação da Ana |
+| **Pet Shop Amigo Fiel** (loja) | Empresa+ CRM | PDV, clientes sumindo, aniversário, funil, campanha |
+
+A demonstração aberta do site (**Empório Vila Nova**, `/demo`) é outra coisa: vem de `src/demo.js` e está em ROTEIRO-DEMONSTRACAO.md.
 
 ## Roteiro de teste (o que fazer e o que TEM que acontecer)
 
@@ -83,17 +86,16 @@ abaixo do mínimo.
 **Tem que:** a aprovação virar venda sozinha; a nota sair "autorizada" (modo
 homologação) com PDF; o dono receber o aviso no WhatsApp.
 
-### 5. Fim do teste, lembrete e assinatura (Doceria da Bia)
-1. Na tela do sandbox: **Mandar os lembretes de hoje**. Veja o WhatsApp da Bia.
-2. **Vencer tudo** na Bia. Tente `vendi 30` no WhatsApp; abra o painel.
-3. `planos` → link → escolher Essencial mensal → CPF → Pagar agora → Pix simulado.
+### 5. Plano vencido e renovação (Doceria da Bia)
+1. A Bia já começa com o Essencial vencido. Tente `vendi 30` no WhatsApp; abra o painel.
+2. `planos` → link → escolher Essencial mensal → CPF → Pagar agora → Pix simulado.
 
-**Tem que:** o lembrete ser claro e não assustar ("nada é apagado"); a conta
+**Tem que:** a mensagem ser clara e não assustar ("nada é apagado"); a conta
 ficar somente leitura com o motivo e o caminho para voltar; depois de pagar, o
 plano valer na hora e `vendi 30` funcionar.
 
 ### 6. Atraso, troca e cancelamento (Estilo Moda)
-1. Assinatura → Trocar para o Pro. Depois para o Essencial.
+1. Assinatura → Trocar para o Empresa+ CRM. Depois para o Essencial.
 2. Pague a próxima cobrança com "Deixar vencer" e depois com Pix.
 3. Cancelar a assinatura.
 

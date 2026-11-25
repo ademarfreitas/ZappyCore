@@ -58,6 +58,8 @@ Object.assign(process.env, {
   ASAAS_TOKEN: asaas.chave, ASAAS_URL: asaas.base, ASAAS_AMBIENTE: 'sandbox', ASAAS_WEBHOOK_TOKEN: TOKEN_AVISO,
   FOCUS_TOKEN_PRINCIPAL: 'PRINCIPAL', FOCUS_URL_PRODUCAO: focus.url, FOCUS_URL_HOMOLOGACAO: focus.url, FOCUS_GATILHO_SEGREDO: 'sandbox-gatilho',
   APP_URL: BASE,
+  // a demonstração aberta do site (src/demo.js): http://127.0.0.1:8100/demo
+  DEMO_ABERTA: '1',
 });
 
 const { consulta } = await import('../src/banco.js');
