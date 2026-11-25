@@ -9,7 +9,7 @@ import {
   criaLink, entraComLink, leSessao, encerraSessao, encerraTodas,
   limpaAcessos, cookie, cookieDeSessao, cookieVazio,
 } from './acesso.js';
-import { demoAberta, demoPronta, entraNaDemo } from './demo.js';
+import { demoAberta, demoPronta, entraNaDemo, esperaMontagem } from './demo.js';
 import { painel as dadosDoPainel, informaCaixa, paraCobrar } from './consultas.js';
 import { paginaPainel, paginaSimples, topo, moldura, SCRIPT, ABAS } from './html.js';
 import { paginaRelatorio, paginaRelatorios, csvDoRelatorio, tabelaDoRelatorio, paginaTrancada } from './html-relatorios.js';
@@ -3530,13 +3530,20 @@ async function demoWeb(req, res) {
     return html(res, paginaSimples({ titulo: 'Demonstração', mensagem: 'Muitas aberturas deste computador',
       detalhe: 'Espere alguns minutos e tente de novo.' }), cabecalhosSeguros(null));
   }
-  const casaId = await demoPronta(hojeISO());
+  let casaId = await demoPronta(hojeISO());
+  if (!casaId) {
+    // No Cloud Run o processador só anda durante uma requisição: a montagem
+    // em segundo plano ficaria parada. Então o visitante segura a requisição
+    // enquanto ela anda (até 25 s) e a página tenta de novo logo em seguida.
+    await Promise.race([esperaMontagem(), new Promise((ok) => setTimeout(ok, 25000))]);
+    casaId = await demoPronta(hojeISO());
+  }
   const s = casaId ? await entraNaDemo(casaId, req.headers['user-agent']) : null;
   if (!s) {
     // a primeira montagem leva cerca de um minuto: a página tenta de novo sozinha
     return html(res, paginaSimples({ titulo: 'Demonstração', mensagem: 'Preparando a demonstração…',
       detalhe: 'Estamos montando a empresa de exemplo com 90 dias de movimento. Esta página abre sozinha em alguns segundos.',
-      extra: '<meta http-equiv="refresh" content="15"><div style="margin-top:18px"><a class="bt" href="/demo">Tentar agora</a></div>' }), cabecalhosSeguros(null));
+      extra: '<meta http-equiv="refresh" content="1"><div style="margin-top:18px"><a class="bt" href="/demo">Tentar agora</a></div>' }), cabecalhosSeguros(null));
   }
   // sessão curta: o visitante não precisa de 7 dias
   res.writeHead(302, { location: '/painel', 'cache-control': 'no-store', 'set-cookie': cookieDeSessao(s.sessao, 1) }).end();

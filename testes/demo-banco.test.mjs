@@ -65,10 +65,15 @@ try {
   console.log('\na primeira visita monta a demonstração');
   const site = await (await fetch(`${BASE}/`)).text();
   confere('o site mostra "Ver a demonstração"', site.includes('href="/demo"'));
+  const t0 = Date.now();
   let r = await fetch(`${BASE}/demo`, { redirect: 'manual' });
   const primeira = await r.text();
-  confere('enquanto monta, "Preparando a demonstração…" com nova tentativa sozinha', r.status === 200 && primeira.includes('Preparando') && primeira.includes('http-equiv="refresh"'));
-  let cookie = null;
+  const segurou = Date.now() - t0;
+  // no Cloud Run o processador só anda durante a requisição: a primeira visita
+  // fica aberta enquanto monta (até 25 s); montagem rápida já entra de uma vez
+  confere('a primeira visita espera a montagem: entra direto ou "Preparando…" depois de ~25 s',
+    (r.status === 302 && segurou < 26000) || (r.status === 200 && primeira.includes('Preparando') && primeira.includes('http-equiv="refresh"') && segurou > 20000), `${r.status} ${segurou} ms`);
+  let cookie = r.status === 302 ? r.headers.get('set-cookie')?.split(';')[0] : null;
   for (let i = 0; i < 120 && !cookie; i++) {
     await new Promise((ok) => setTimeout(ok, 1000));
     r = await fetch(`${BASE}/demo`, { redirect: 'manual' });
