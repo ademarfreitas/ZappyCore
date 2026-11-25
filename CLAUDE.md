@@ -109,7 +109,8 @@ PLANOS.md · PDV.md · FISCAL.md · FISCAL-DIRETO.md · ASSINATURA.md · CONTADO
 AGENTES.md (custo do WhatsApp, sugestões, créditos de campanha) ·
 CRM.md · SEGURANCA.md · INFRA.md · AUDITORIA-2026-10-05.md (achados e correções) ·
 CONCORRENTES.md (mercado brasileiro) · SIMULACAO-CUSTOS-2026-10.md ·
-PROPOSTA-ESTRATEGICA-2026-10.md · TESTES-ENTERPRISE.md · TESTES-BETA.md.
+PROPOSTA-ESTRATEGICA-2026-10.md · TESTES-ENTERPRISE.md · TESTES-BETA.md ·
+ROTEIRO-DEMONSTRACAO.md (apresentação de 10 minutos e a demonstração aberta `/demo`, `src/demo.js`, liga com `DEMO_ABERTA=1`).
 
 ## Decisões tomadas (não repropor sem o usuário pedir)
 

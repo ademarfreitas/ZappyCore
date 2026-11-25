@@ -3411,7 +3411,9 @@ async function perguntarWeb(req, res, url) {
       } else {
         // o analista (IA com as consultas do sistema); sem ele, a regra fixa
         const negocio = (await consulta('SELECT negocio_nome FROM casa WHERE id = $1', [dono.casaId])).rows[0]?.negocio_nome ?? '';
-        const a = await perguntaAoAnalista({ casaId: dono.casaId, hoje: hojeISO(), plano, acesso: dono.acesso, negocio, nome: dono.nome }, q)
+        // na demonstração, cada visitante faz até 8 perguntas à IA por hora; depois, só a regra fixa
+        const semIa = dono.demo && ipAcimaDoLimite(req, 8, 60, perguntasDaDemoPorIp);
+        const a = semIa ? null : await perguntaAoAnalista({ casaId: dono.casaId, hoje: hojeISO(), plano, acesso: dono.acesso, negocio, nome: dono.nome }, q)
           .catch((e) => { console.error('analista:', e.message); return null; });
         if (a?.texto) { resposta = a.texto; analise = a; }
         else if (pergunta) resposta = await porRegra() ?? (a?.cota ? textoCotaCheia(a.limite) : null);
@@ -3467,15 +3469,17 @@ function mesmaOrigem(req) {
 
 // teto por IP, na memória desta instância: barra a varredura de números
 const pedidosPorIp = new Map();
-function ipAcimaDoLimite(req, max = 12, minutos = 60) {
+function ipAcimaDoLimite(req, max = 12, minutos = 60, mapa = pedidosPorIp) {
   const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
   const agora = Date.now();
-  const antes = (pedidosPorIp.get(ip) ?? []).filter((t) => agora - t < minutos * 60000);
+  const antes = (mapa.get(ip) ?? []).filter((t) => agora - t < minutos * 60000);
   antes.push(agora);
-  pedidosPorIp.set(ip, antes);
-  if (pedidosPorIp.size > 5000) pedidosPorIp.clear();
+  mapa.set(ip, antes);
+  if (mapa.size > 5000) mapa.clear();
   return antes.length > max;
 }
+/** Perguntas à IA na demonstração, por visitante: a cota é da empresa de exemplo, que todos dividem. */
+const perguntasDaDemoPorIp = new Map();
 
 
 const PLANOS_DO_SITE = ['essencial', 'empresa', 'pdv', 'crm'];
