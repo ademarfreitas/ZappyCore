@@ -448,8 +448,14 @@ function descricaoDaConta(texto, fornecedor) {
 /**
  * @returns {{intencao:string, faltando:string[], ...campos}}
  */
+// "50 reais e 30 centavos" → "50,30 reais": o resto do parser lê vírgula
+// decimal; sem isto o valor ficava R$ 50 e "e 30 centavos" ia para a descrição.
+const CENTAVOS = /\b(\d{1,3}(?:\.\d{3})*|\d+)\s*(reais|real)?\s+e\s+(\d{1,2})\s*centavos?\b/gi;
+const juntaCentavos = (t) => t.replace(CENTAVOS, (_, inteiro, palavra, cents) =>
+  `${inteiro},${String(cents).padStart(2, '0')}${palavra ? ' reais' : ''}`);
+
 export function interpreta(texto, hoje = hojeNoBrasil()) {
-  const t = limpa(texto);
+  const t = juntaCentavos(limpa(texto));
   if (!t) return { intencao: 'desconhecido', faltando: [] };
   const sem = semAcento(t).toLowerCase();
 

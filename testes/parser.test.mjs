@@ -229,5 +229,16 @@ confere('"pro Salão da Rita pra pagar dia 10": o cliente é o Salão, não "pag
 confere('"pra Maria pra pagar amanhã": Maria', interpreta('vendi 500 pra Maria pra pagar amanhã', '2026-09-01').cliente === 'Maria');
 confere('"vendi 300 pra pagar dia 5": sem cliente (e não "pagar")', !interpreta('vendi 300 pra pagar dia 5', '2026-09-01').cliente);
 
+console.log('\ncentavos por extenso');
+confere('"vendi 50 reais e 30 centavos" é 50,30 (antes ficava 50)', interpreta('vendi 50 reais e 30 centavos', '2026-09-01').valor === 50.3);
+confere('"pro João": cliente continua', interpreta('vendi 50 reais e 30 centavos pro João', '2026-09-01').cliente === 'João');
+{
+  const g = interpreta('gastei R$ 12 e 5 centavos de pão', '2026-09-01');
+  confere('"12 e 5 centavos de pão" é 12,05 e a descrição é "pão"', g.valor === 12.05 && g.descricao === 'pão', JSON.stringify(g));
+}
+confere('"3 coxinhas por 15 reais e 50 centavos" é 15,50', interpreta('vendi 3 coxinhas por 15 reais e 50 centavos', '2026-09-01').valor === 15.5);
+confere('"1.200 reais e 50 centavos" é 1200,50', interpreta('recebi 1.200 reais e 50 centavos do Pedro', '2026-09-01').valor === 1200.5);
+confere('"50 e 30 de troco" sem "centavos" continua 50', interpreta('vendi 50 e 30 de troco', '2026-09-01').valor === 50);
+
 console.log(`\n${passou} ok, ${falhou} falharam\n`);
 process.exitCode = falhou ? 1 : 0;
