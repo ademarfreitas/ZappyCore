@@ -29,7 +29,7 @@ export const col = (rotulo, tipo = 't', soma = false) => ({ rotulo, tipo, soma }
 
 // ------------------------------------------------------------------- CSV
 
-const celulaCsv = (v) => {
+export const celulaCsv = (v) => {
   if (v === null || v === undefined) return '';
   if (typeof v === 'number') return String(v).replace('.', ',');
   const s = String(v);

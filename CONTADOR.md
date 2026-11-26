@@ -71,32 +71,49 @@ WhatsApp do contador cadastrado, o link vai pronto para ele.
 
 ## O painel do contador (várias empresas)
 
-`src/contabil/escritorio.js`, tela em `html-parceiros.js` (`paginaCarteira`),
-migração 073. O escritório de contabilidade é um parceiro do tipo **contador**
-(PARCEIROS no console) e entra pelo link secreto do painel dele:
-`/parceiro/<código>/carteira`.
+Hoje é o **ambiente do contador** (`/escritorio`, `src/escritorio/`, migrações
+076 a 078; desenho em `analises/contador-multiempresa/03-desenho-tecnico.md`).
+O escritório tem conta própria (login individual, TOTP obrigatório). **A empresa
+decide quem vê o quê**: o contador A (clientes A, B, C) só acessa A, B e C; o
+contador B só D, E e F; um nunca vê o outro. Sem aceite do titular, nada abre.
 
-- **Quem aparece**: as empresas que o escritório trouxe e que deram a
-  permissão (Minha Empresa → Parceiro), e as que **conectaram o escritório pelo
-  código** em Contador e impostos (bloco "Escritório de contabilidade": a
-  empresa digita o código, vê o nome, confirma; troca ou desconecta quando
-  quiser). Conectar não mexe na comissão. Uma empresa tem um escritório por vez;
-  trocar ou desconectar derruba os acessos abertos do anterior.
+- **A empresa** (`/contador/escritorio`, permissão exportar; só o **titular**
+  convida, aprova, nega, pausa, retoma e revoga): convida um escritório por um
+  link de uso único (7 dias, só o hash no banco, aparece uma vez, com botão
+  copiar e e-mail pronto); vê os pedidos que escritórios fizeram pelo CNPJ e
+  aprova ou nega, **podendo reduzir o escopo** (ver, pacote, mapa, fechar) e
+  escolher o prazo (3, 6 ou 12 meses); pausa, retoma e revoga (vale na
+  requisição seguinte e derruba os links `/c/` do escritório); vê a **trilha**
+  de quem do escritório abriu o quê, agrupada por dia. Escritório que o Zappy
+  não conferiu aparece como "não conferido". Digitar o código do escritório só
+  cria um **pedido pendente**: ele aceita, nada abre na hora. Trocar de
+  escritório revoga o anterior.
+- **O escritório** (`/escritorio`): a carteira "minhas empresas" (só vínculo
+  ativo e dentro do prazo; o auxiliar só as atribuídas e nunca fecha mês), a
+  tela da empresa no mês, o pacote de uma e **de todas num ZIP** (teto de 80,
+  com LEIA-ME), o CSV da carteira (fórmula neutralizada: `= + - @`), **fechar as
+  prontas** e a atribuição de empresa a usuário. Pede acesso pelo **CNPJ** (um
+  ou lote de até 20): o vínculo nasce pendente, sem dado nenhum; a resposta é a
+  mesma exista ou não a empresa; 10 pedidos por usuário/dia (30 por escritório);
+  3 negações bloqueiam o par por 30 dias; o pedido expira em 15 dias. Também
+  aceita o convite da empresa estando logado.
 - **Por empresa, no mês** (padrão: o mês passado): regime, receita, DAS
   estimado (Simples), o que falta (checklist do fechamento + pendências) e a
   situação: *falta resolver*, *pronta para fechar*, *mês em andamento*,
-  *fechado*. Pronta = mês terminado, checklist limpo e nenhuma pendência alta
-  (venda sem natureza, venda para CNPJ sem nota).
-- **Ações**: "Abrir" (o Contador e impostos da empresa, pelo acesso de um dia
-  de sempre), o pacote de uma, **os pacotes de todas num ZIP** (um ZIP por
-  empresa + `00-carteira-AAAA-MM.csv`, até 80 empresas) e **fechar as
-  prontas** (confere de novo cada uma; só a origem do próprio site; fica na
-  auditoria com canal `contador`). Reabrir continua sendo só do dono.
+  *fechado*. Pronta = mês terminado, checklist limpo e nenhuma pendência alta.
+- **O link `/c/<token>`** de um parceiro contador só vale com o parceiro e o
+  escritório ativos e o vínculo vivo (dentro do prazo, com o escopo); o POST do
+  mapa e o de fechar conferem a Origin.
+- **As rotas antigas** `/parceiro/…/carteira` redirecionam para `/escritorio`;
+  "Abrir como contador" saiu. Cadastrar um parceiro contador no console cria
+  também o escritório dele (mesmo código).
 
-O escritório entra em `/parceiro/entrar` com e-mail e senha (SEGURANCA.md;
-o código no WhatsApp foi desligado em 25/11/2026); a primeira senha nasce do link secreto do painel, que
-depois disso deixa de abrir o painel. Falta: cadastro do escritório pelo
-próprio contador (hoje é pelo console).
+Teste de isolamento: `testes/escritorio-isolamento-banco.test.mjs` (X lista só
+A, B, C; Y só D, E, F; 404 idêntico ao da empresa inexistente em toda rota,
+com id na URL e no corpo; matriz de rotas × estados; dono de D não mexe no
+vínculo de A; teste estático de que só `dados.js` importa módulo de dado).
+Pendente: etapa 9 (sai `empresasDoEscritorio` e o legado), cadastro público
+do escritório já existe em `/escritorio/cadastro`.
 
 ## As regras (e como atualizar)
 

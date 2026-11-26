@@ -33,6 +33,7 @@ import { consulta, transacao } from './banco.js';
 import { documentoValido } from './empresa.js';
 import { paraWhats } from './telefone.js';
 import { CICLOS, PLANOS } from './planos.js';
+import { pedeAoEscritorio, revoga } from './escritorio/vinculo.js';
 
 /** O nome de exibição do programa. Trocar aqui troca em todo lugar. */
 export const NOME_PROGRAMA = 'Elo Zappy';
@@ -109,6 +110,7 @@ export async function cadastraParceiro(e) {
         `INSERT INTO parceiro (nome, documento, tipo, email, telefone, chave_pix, codigo, percentual, meses, observacao)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
         [d.nome, d.documento, d.tipo, d.email, d.telefone, d.chavePix, novoCodigo(), d.percentual, d.meses, d.observacao]);
+      if (d.tipo === 'contador') await criaEscritorioDoParceiro(r.rows[0]);
       return { parceiro: r.rows[0] };
     } catch (err) {
       if (err.code !== '23505') throw err;
@@ -117,6 +119,19 @@ export async function cadastraParceiro(e) {
     }
   }
   throw new Error('não consegui gerar um código de parceiro');
+}
+
+/**
+ * O parceiro contador cadastrado no console também é um escritório do ambiente
+ * do contador (mesmo código, mesmo documento), como a migração 076 fez com os
+ * que já existiam: assim a empresa o acha pelo código e ele entra em /escritorio.
+ * Não cria usuário nem vínculo: quem decide o que ele vê é o titular de cada empresa.
+ */
+async function criaEscritorioDoParceiro(p) {
+  await consulta(
+    `INSERT INTO escritorio (nome, documento, telefone, email_contato, codigo, situacao, origem, parceiro_id)
+     VALUES ($1, $2, $3, $4, $5, 'ativo', 'console', $6) ON CONFLICT DO NOTHING`,
+    [p.nome, p.documento, p.telefone ? String(p.telefone).slice(0, 20) : null, p.email ? String(p.email).slice(0, 120) : null, p.codigo, p.id]);
 }
 
 /** Muda os dados; o código e o documento não mudam (o link já foi espalhado). */
@@ -130,6 +145,8 @@ export async function atualizaParceiro(id, e) {
     `UPDATE parceiro SET nome = $2, tipo = $3, email = $4, telefone = $5, chave_pix = $6, percentual = $7, meses = $8,
             observacao = $9, ativo = $10 WHERE id = $1`,
     [id, d.nome, d.tipo, d.email, d.telefone, d.chavePix, d.percentual, d.meses, d.observacao, e.ativo !== 'nao']);
+  // desativar o parceiro suspende o escritório dele (nenhum acesso, nenhum link /c/); reativar devolve
+  await consulta(`UPDATE escritorio SET situacao = CASE WHEN $2 THEN 'ativo' ELSE 'suspenso' END WHERE parceiro_id = $1`, [id, e.ativo !== 'nao']);
   return { ok: true };
 }
 
@@ -290,24 +307,34 @@ export async function painelDoParceiro(parceiroId, hoje) {
 
 // ------------------------------------------------------------------ contador
 
-/** A empresa deixa (ou não) o parceiro contador ver o Contador e impostos. Tirar derruba os acessos abertos. */
-export async function permiteContador(casaId, sim) {
+/**
+ * A empresa deixa (ou não) o parceiro contador ver o Contador e impostos. Deixar
+ * NÃO abre nada: vira um pedido PENDENTE ao escritório do parceiro (o escritório
+ * aceita em /escritorio) com o escopo padrão (ver e pacote); tirar revoga o que
+ * houver (acesso, pedido e links /c/). Quem decide é o titular, em /contador/escritorio.
+ */
+export async function permiteContador(casaId, sim, { pessoaId = null } = {}) {
   await consulta('UPDATE casa SET parceiro_ve_contador = $2 WHERE id = $1', [casaId, !!sim]);
-  if (!sim) await consulta('UPDATE acesso_contador SET revogado_em = now() WHERE casa_id = $1 AND parceiro_id IS NOT NULL AND revogado_em IS NULL', [casaId]);
+  const esc = (await consulta(
+    `SELECT e.id, e.codigo FROM casa c JOIN escritorio e ON e.parceiro_id = c.parceiro_id WHERE c.id = $1`, [casaId])).rows[0];
+  if (!esc) return;
+  if (sim) { await pedeAoEscritorio(casaId, esc.codigo, { pessoaId }); return; }
+  const vivos = (await consulta(`SELECT id FROM escritorio_vinculo WHERE casa_id = $1 AND escritorio_id = $2 AND estado IN ('pendente', 'ativo', 'pausado')`, [casaId, esc.id])).rows;
+  for (const { id } of vivos) await revoga(casaId, id, { pessoaId });
 }
 
 /**
- * O parceiro contador abre o Contador e impostos de um cliente: um acesso de
- * contador novo (o mesmo /c/<código> de sempre), curto, criado na hora. Só
- * para parceiro do tipo contador, cliente dele, que deu a permissão.
+ * O link /c/ de 1 dia que o parceiro contador abria por empresa. Hoje só existe
+ * com VÍNCULO ATIVO (autorizado pelo titular, dentro do prazo, com o escopo ver)
+ * entre o escritório do parceiro e a empresa; o painel novo é /escritorio, que
+ * não usa link. Fica por compatibilidade e a rota /parceiro/…/contador/<id> já não o emite.
  */
 export async function abreAcessoDeContador(parceiro, casaId) {
-  if (parceiro?.tipo !== 'contador') return null;
-  // cliente que trouxe e deu a permissão, ou empresa que conectou o escritório pelo código (contabil/escritorio.js)
+  if (parceiro?.tipo !== 'contador' || !parceiro.ativo) return null;
   const ok = (await consulta(
-    `SELECT 1 FROM casa c WHERE c.id = $1 AND ((c.parceiro_id = $2 AND c.parceiro_ve_contador)
-        OR EXISTS (SELECT 1 FROM contador_empresa ce WHERE ce.casa_id = c.id AND ce.parceiro_id = $2 AND ce.revogado_em IS NULL))`,
-    [casaId, parceiro.id])).rowCount;
+    `SELECT 1 FROM escritorio e JOIN escritorio_vinculo v ON v.escritorio_id = e.id
+      WHERE e.parceiro_id = $1 AND e.situacao = 'ativo' AND v.casa_id = $2 AND v.estado = 'ativo' AND v.expira_em > now() AND 'ver' = ANY(v.escopos)`,
+    [parceiro.id, casaId])).rowCount;
   if (!ok) return null;
   const token = randomBytes(32).toString('base64url');
   await consulta(`INSERT INTO acesso_contador (casa_id, token_hash, expira_em, parceiro_id) VALUES ($1, $2, now() + interval '1 day', $3)`,

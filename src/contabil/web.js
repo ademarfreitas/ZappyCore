@@ -9,8 +9,10 @@
  *   POST /contador/link/<id>/cancelar      cancela
  *   POST /contador/fechar · /reabrir       fecha o mês / reabre (só o dono) — fechamento.js
  *   GET  /contador/mapa  POST              o plano de contas (mapa.js)
- *   POST /contador/escritorio              conecta (procurar → confirmar) ou desconecta o escritório de contabilidade (escritorio.js)
- *   GET  /c/<código>[?mes=] · /pacote.zip · /relatorio-mei · /mapa   o acesso do contador
+ *   GET  /contador/escritorio              o escritório de contabilidade: vínculo, pedidos, convite, trilha (vinculo.js)
+ *   POST /contador/escritorio              procurar o escritório pelo código e pedir (vira pedido: o escritório aceita)
+ *   POST /contador/escritorio/convidar · /cancelar-convite · /<id>/aprovar|negar|pausar|retomar|revogar   (só o titular)
+ *   GET  /c/<código>[?mes=] · /pacote.zip · /relatorio-mei · /mapa   o link da empresa (do dono) ou, se for de parceiro, só enquanto o vínculo vale
  *   POST /c/<código>/mapa                  o contador troca o plano de contas (a única escrita do link)
  *   POST /c/<código>/fechar                o contador fecha o mês (não reabre)
  *
@@ -27,7 +29,12 @@ import { paginaContador, relatorioMensalMei } from '../html-contador.js';
 import { mapaDaCasa, salvaMapa, lancamentosContabeis } from './mapa.js';
 import { paginaMapaContabil } from '../html-mapa-contabil.js';
 import { checklistDoMes, mesEstaFechado, mesesFechados, fechaMes, reabreMes } from '../fechamento.js';
-import { escritorioDaEmpresa, escritorioPorCodigo, conectaEscritorio, desconectaEscritorio } from './escritorio.js';
+import {
+  vinculosDaEmpresa, pedidosParaAprovar, conviteAbertoDaEmpresa, convidaEscritorio, cancelaConvite, procuraEscritorioPorCodigo, pedeAoEscritorio,
+  aprovaPedido, negaPedido, mudaAcesso, revoga, revogaTodos,
+} from '../escritorio/vinculo.js';
+import { trilhaAgrupadaDaEmpresa, resumoDaTrilha } from '../escritorio/trilha.js';
+import { paginaEscritorioDaEmpresa, blocoResumoDoEscritorio, mailtoDoConvite } from '../html-vinculo-escritorio.js';
 
 const DIAS_DO_LINK = 30;
 const hash = (t) => createHash('sha256').update(String(t)).digest('hex');
@@ -51,13 +58,24 @@ export function rotasDoContador(d) {
   async function tela(req, res, url, dono, extra = {}) {
     const hoje = hojeISO();
     const chave = mesValido(url.searchParams.get('mes'), hoje);
-    const [f, links, fech, escritorio] = await Promise.all([fechamentoDoMes(dono.casaId, chave), linksDa(dono.casaId), fechamentoDaTela(dono.casaId, chave, hoje), escritorioDaEmpresa(dono.casaId)]);
+    const [f, links, fech, vinc, pedidos] = await Promise.all([fechamentoDoMes(dono.casaId, chave), linksDa(dono.casaId), fechamentoDaTela(dono.casaId, chave, hoje), vinculosDaEmpresa(dono.casaId), pedidosParaAprovar(dono.casaId)]);
     const ano = f.cfg.regime === 'mei' ? await resumoDoAno(dono.casaId, Number(chave.slice(0, 4))) : null;
     const n = nonce();
     fech.podeReabrir = !!dono.acesso?.titular;
     html(res, paginaContador({ dono, plano: dono.plano, f, ano, hoje, form: tokenDoForm(req), nonce: n, links, fechamento: fech,
-      novoLink: extra.novoLink ?? null, erro: extra.erro ?? null, escritorio, escritorioAchado: extra.escritorioAchado ?? null,
-      aviso: extra.aviso ?? { salvo: 'Configuração salva.', cancelado: 'Link cancelado.', fechado: 'Mês fechado. Nada com data nele muda até o dono reabrir.', reaberto: 'Mês reaberto. A reabertura ficou na auditoria.', conectado: 'Escritório conectado. Ele já vê esta empresa no painel do contador.', desconectado: 'Escritório desconectado. Ele não vê mais esta empresa.' }[url.searchParams.get('feito')] ?? null }), cabecalhosSeguros(n));
+      novoLink: extra.novoLink ?? null, erro: extra.erro ?? null, blocoEscritorio: blocoResumoDoEscritorio({ atual: vinc.atual, pedidos }),
+      aviso: extra.aviso ?? { salvo: 'Configuração salva.', cancelado: 'Link cancelado.', fechado: 'Mês fechado. Nada com data nele muda até o dono reabrir.', reaberto: 'Mês reaberto. A reabertura ficou na auditoria.', desconectado: 'Escritório desconectado. Ele não vê mais esta empresa.' }[url.searchParams.get('feito')] ?? null }), cabecalhosSeguros(n));
+  }
+
+  // a tela do lado da empresa do ambiente do contador: vínculo, pedidos, convite, trilha
+  async function telaDoEscritorio(req, res, dono, { aviso = null, erro = null, achado = null, novo = null } = {}) {
+    const [v, convite, trilha, resumo, casa] = await Promise.all([
+      vinculosDaEmpresa(dono.casaId), conviteAbertoDaEmpresa(dono.casaId), trilhaAgrupadaDaEmpresa(dono.casaId), resumoDaTrilha(dono.casaId),
+      consulta('SELECT contador_email FROM casa WHERE id = $1', [dono.casaId]).then((r) => r.rows[0]),
+    ]);
+    const n = nonce();
+    html(res, paginaEscritorioDaEmpresa({ dono: { ...dono, contador_email: casa?.contador_email ?? '' }, plano: dono.plano, v, convite, novo, achado, trilha, resumo,
+      form: tokenDoForm(req), titular: !!dono.acesso?.titular, aviso, erro, nonce: n }), cabecalhosSeguros(n));
   }
 
   // o bloco "Fechamento do mês": fechado ou não, o checklist e os meses fechados
@@ -79,18 +97,37 @@ export function rotasDoContador(d) {
 
   // ------------------------------------------------------------ o acesso do contador
 
-  async function acessoDoLink(token, conta = false) {
+  /**
+   * O link /c/ vale se não foi revogado nem venceu. O link feito pelo DONO da empresa
+   * (parceiro_id nulo) é da empresa e só ela cancela. O link emitido a um escritório
+   * (parceiro_id) vale ENQUANTO o escritório e o parceiro estão ativos e o vínculo
+   * está ativo, dentro do prazo e com o escopo da operação: pausar, revogar, vencer,
+   * suspender o escritório ou desativar o parceiro derrubam o link na requisição seguinte.
+   */
+  async function acessoDoLink(token, conta = false, escopo = 'ver') {
     if (!/^[A-Za-z0-9_-]{30,64}$/.test(token)) return null;
     const r = await consulta(
-      `UPDATE acesso_contador SET acessos = acessos + $2, ultimo_acesso_em = CASE WHEN $2 = 1 THEN now() ELSE ultimo_acesso_em END
-        WHERE token_hash = $1 AND revogado_em IS NULL AND expira_em > now() RETURNING casa_id`, [hash(token), conta ? 1 : 0]);
+      `UPDATE acesso_contador a SET acessos = acessos + $2, ultimo_acesso_em = CASE WHEN $2 = 1 THEN now() ELSE ultimo_acesso_em END
+        WHERE a.token_hash = $1 AND a.revogado_em IS NULL AND a.expira_em > now()
+          AND (a.parceiro_id IS NULL OR EXISTS (
+            SELECT 1 FROM parceiro p
+              JOIN escritorio e ON e.parceiro_id = p.id AND e.situacao = 'ativo'
+              JOIN escritorio_vinculo v ON v.escritorio_id = e.id AND v.casa_id = a.casa_id AND v.estado = 'ativo' AND v.expira_em > now() AND $3::text = ANY(v.escopos)
+             WHERE p.id = a.parceiro_id AND p.ativo))
+        RETURNING a.casa_id`, [hash(token), conta ? 1 : 0, escopo]);
     return r.rows[0]?.casa_id ?? null;
   }
+  /** POST só da origem do próprio site: sem Origin ou de outro site, não passa (o link sozinho não basta). */
+  const origemDeFora = (req) => {
+    const origem = req.headers.origin;
+    if (!origem || origem === 'null') return origem === 'null';
+    try { return new URL(origem).host !== req.headers.host; } catch { return true; }
+  };
   const PUBLICO = (n) => ({ ...cabecalhosSeguros(n), 'x-robots-tag': 'noindex, nofollow', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store, private' });
 
   async function publico(req, res, url, token, sub) {
     if (ipAcimaDoLimite(req, 120, 60)) { res.writeHead(429).end(); return; }
-    const casaId = await acessoDoLink(token, !sub);
+    const casaId = await acessoDoLink(token, !sub, sub === 'pacote.zip' || sub === 'relatorio-mei' ? 'pacote' : sub === 'mapa' ? 'mapa' : 'ver');
     if (!casaId) return d.linkInvalido(res);
     const hoje = hojeISO();
     const chave = mesValido(url.searchParams.get('mes'), hoje);
@@ -114,13 +151,10 @@ export function rotasDoContador(d) {
    */
   async function fechaPeloLink(req, res, token) {
     if (ipAcimaDoLimite(req, 120, 60)) { res.writeHead(429).end(); return; }
-    const origem = req.headers.origin;
-    let deFora = false;
-    if (origem && origem !== 'null') { try { deFora = new URL(origem).host !== req.headers.host; } catch { deFora = true; } }
-    if (deFora || origem === 'null') { req.resume(); res.writeHead(403).end(); return; }
+    if (origemDeFora(req)) { req.resume(); res.writeHead(403).end(); return; }
     let campos;
     try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-    const casaId = await acessoDoLink(token, false);
+    const casaId = await acessoDoLink(token, false, 'fechar');
     if (!casaId) return d.linkInvalido(res);
     const chave = String(campos.get('mes') ?? '');
     const r = await fechaMes(casaId, chave, hojeISO(), { porContador: true, canal: 'contador' });
@@ -159,7 +193,9 @@ export function rotasDoContador(d) {
     // o contador troca o plano de contas pelo link: a ÚNICA escrita do link (não mexe em número nenhum)
     if (pub && post && pub[2] === 'mapa') {
       if (ipAcimaDoLimite(req, 30, 60)) { req.resume(); res.writeHead(429).end(); return true; }
-      const casaId = await acessoDoLink(pub[1]);
+      // o formulário do plano de contas só vale vindo do próprio site (o link sozinho não basta), como o de fechar
+      if (origemDeFora(req)) { req.resume(); res.writeHead(403).end(); return true; }
+      const casaId = await acessoDoLink(pub[1], false, 'mapa');
       if (!casaId) { req.resume(); d.linkInvalido(res); return true; }
       const empresa = (await consulta('SELECT negocio_nome, cnpj FROM casa WHERE id = $1', [casaId])).rows[0];
       const chave = mesValido(url.searchParams.get('mes'), hojeISO());
@@ -224,26 +260,68 @@ export function rotasDoContador(d) {
       await tela(Object.assign(req, { method: 'GET' }), res, new URL(`/contador?mes=${encodeURIComponent(chave)}`, 'http://x'), dono, { erro: r.erro });
       return true;
     }
-    if (post && c === '/contador/escritorio') {
+    // ------------------------------------------------------------ o escritório de contabilidade (escritorio/vinculo.js)
+    // Ver é de quem tem "exportar" (a regra de /contador); decidir (convidar, pedir, aprovar, negar, pausar, retomar,
+    // revogar) é só do titular. O casaId vem SEMPRE da sessão; o id do vínculo na URL é conferido contra ele.
+    if (get && c === '/contador/escritorio') {
+      const avisos = { pedido: 'Pedido enviado. O acesso só abre quando o escritório aceitar.', aprovado: 'Acesso liberado ao escritório.', negado: 'Pedido negado.', pausado: 'Acesso pausado: o escritório não vê nada até você retomar.',
+        retomado: 'Acesso retomado.', revogado: 'Acesso revogado: o escritório não vê mais esta empresa.', 'convite-cancelado': 'Convite cancelado.' };
+      await telaDoEscritorio(req, res, dono, { aviso: avisos[url.searchParams.get('feito')] ?? null });
+      return true;
+    }
+    const acaoDoVinculo = c.match(/^\/contador\/escritorio\/([0-9a-f-]{36})\/(aprovar|negar|pausar|retomar|revogar)$/i);
+    if (post && (c === '/contador/escritorio' || c === '/contador/escritorio/convidar' || c === '/contador/escritorio/cancelar-convite' || acaoDoVinculo)) {
       const f = await formulario(req, res);
       if (!f) return true;
-      const reabre = (extra) => tela(Object.assign(req, { method: 'GET' }), res, new URL('/contador', 'http://x'), dono, extra);
+      if (!dono.acesso?.titular) {
+        res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }).end('Só o titular da conta decide quem do escritório de contabilidade vê esta empresa.');
+        return true;
+      }
+      const eu = { pessoaId: dono.pessoaId };
+      const opcoes = { ...eu, escopos: f.getAll('escopos'), prazoMeses: f.get('prazo') };
+      const semVinculo = () => { res.writeHead(404, { 'cache-control': 'no-store' }).end(); return true; };
+      if (acaoDoVinculo) {
+        const id = acaoDoVinculo[1].toLowerCase();
+        const acao = acaoDoVinculo[2].toLowerCase();
+        const r = acao === 'aprovar' ? await aprovaPedido(dono.casaId, id, opcoes)
+          : acao === 'negar' ? await negaPedido(dono.casaId, id, eu)
+            : acao === 'revogar' ? await revoga(dono.casaId, id, eu)
+              : await mudaAcesso(dono.casaId, id, acao === 'pausar' ? 'pausar' : 'retomar', eu);
+        if (r.naoAchou) return semVinculo();
+        if (r.erro) { await telaDoEscritorio(req, res, dono, { erro: r.erro }); return true; }
+        vai(res, `/contador/escritorio?feito=${{ aprovar: 'aprovado', negar: 'negado', revogar: 'revogado', pausar: 'pausado', retomar: 'retomado' }[acao]}`);
+        return true;
+      }
+      if (c === '/contador/escritorio/convidar') {
+        const r = await convidaEscritorio(dono.casaId, { ...opcoes, email: f.get('email') });
+        const empresa = (await consulta('SELECT COALESCE(negocio_nome, nome) AS nome FROM casa WHERE id = $1', [dono.casaId])).rows[0]?.nome ?? 'a empresa';
+        const link = `${appUrl}/escritorio/convite/${r.token}`;
+        // o token aparece UMA vez, nesta resposta (no banco fica só o hash)
+        await telaDoEscritorio(req, res, dono, { novo: { link, mailto: mailtoDoConvite({ email: r.email, link, empresa }) }, aviso: 'Convite criado.' });
+        return true;
+      }
+      if (c === '/contador/escritorio/cancelar-convite') {
+        await cancelaConvite(dono.casaId, eu);
+        vai(res, '/contador/escritorio?feito=convite-cancelado');
+        return true;
+      }
       const acao = f.get('acao');
       if (acao === 'desconectar') {
-        await desconectaEscritorio(dono.casaId, { pessoaId: dono.pessoaId });
+        await revogaTodos(dono.casaId, eu);
         vai(res, '/contador?feito=desconectado#escritorio');
         return true;
       }
       if (acao === 'procurar') {
-        // mostra o nome antes de conectar: código digitado errado não entrega a empresa a outro escritório
-        const e = await escritorioPorCodigo(f.get('codigo'));
-        await reabre(e ? { escritorioAchado: { nome: e.nome, codigo: e.codigo } } : { erro: 'Não achei um escritório de contabilidade com esse código. Confira com o seu contador.' });
+        // mostra nome, CNPJ e CRC antes de pedir: código digitado errado não entrega a empresa a outro escritório
+        const e = await procuraEscritorioPorCodigo(f.get('codigo'));
+        await telaDoEscritorio(req, res, dono, e ? { achado: e } : { erro: 'Não achei um escritório de contabilidade com esse código. Confira com o seu contador.' });
         return true;
       }
       if (acao === 'conectar') {
-        const r = await conectaEscritorio(dono.casaId, f.get('codigo'), { pessoaId: dono.pessoaId });
-        if (r.erro) { await reabre({ erro: r.erro }); return true; }
-        vai(res, '/contador?feito=conectado#escritorio');
+        const r = await pedeAoEscritorio(dono.casaId, f.get('codigo'), opcoes);
+        if (r.erro) { await telaDoEscritorio(req, res, dono, { erro: r.erro }); return true; }
+        if (r.ja) { await telaDoEscritorio(req, res, dono, { aviso: r.ja === 'pendente' ? 'Já existe um pedido com este escritório.' : 'Este escritório já tem acesso.' }); return true; }
+        vai(res, '/contador/escritorio?feito=pedido');
         return true;
       }
       res.writeHead(400).end();
