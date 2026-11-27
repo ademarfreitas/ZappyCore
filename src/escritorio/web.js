@@ -28,7 +28,9 @@ import { estadoMfa, preparaMfa, confirmaMfa, verificaMfa, novosCodigos } from '.
 import {
   paginaCadastroEscritorio, paginaEntrarEscritorio, paginaVerificacaoEscritorio, paginaAtivarMfaEscritorio,
   paginaCodigosEscritorio, paginaContaEscritorio, paginaCarteiraEscritorio, paginaPedirAcesso, paginaConviteEscritorio, blocosDaEmpresaNoEscritorio,
+  paginaEquipeEscritorio, paginaAcessoColaborador,
 } from '../html-escritorio.js';
+import { equipeDoEscritorio, convitesAbertos, convidaColaborador, zeraAcesso, mudaColaborador, dadosDoLink, usaLink } from './equipe.js';
 import { paginaContador, relatorioMensalMei } from '../html-contador.js';
 import { paginaMapaContabil } from '../html-mapa-contabil.js';
 import { achaRota, existeComOutroMetodo } from './rotas.js';
@@ -36,6 +38,7 @@ import { despachaEmpresa } from './despacho.js';
 import { registraTrilha } from './trilha.js';
 import { empresasVisiveis } from './autoriza.js';
 import * as D from './dados.js';
+import { escoposDoFormulario } from './escopos.js';
 import { carteiraDoUsuario, csvDoUsuario, pacotesDoUsuario, fechaProntasDoUsuario } from './lote.js';
 import { mesDaCarteira, filtraCarteira, contaCarteira, nomeDeArquivo, FILTROS } from './carteira.js';
 import {
@@ -51,7 +54,9 @@ const GERE = ['admin', 'contador'];
 const nonce = () => randomBytes(16).toString('base64');
 
 export function rotasDoEscritorio(d) {
-  const { cabecalhosSeguros, corpoCru, corpoRecusado, hojeISO } = d;
+  const { cabecalhosSeguros, corpoCru, corpoRecusado, hojeISO, appUrl = '' } = d;
+  /** O link de uso único do colaborador (o Zappy não manda e-mail: o admin entrega). */
+  const linkDeAcesso = (req, token) => `${appUrl || `https://${String(req.headers.host ?? '').replace(/[^A-Za-z0-9.:-]/g, '')}`}/escritorio/acesso/${token}`;
   const PUBLICO = (n) => ({
     ...cabecalhosSeguros(n), 'x-robots-tag': 'noindex, nofollow', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store, private',
     'x-content-type-options': 'nosniff', 'strict-transport-security': 'max-age=31536000; includeSubDomains', 'permissions-policy': 'camera=(), microphone=(), geolocation=()',
@@ -219,7 +224,7 @@ export function rotasDoEscritorio(d) {
       if (!f) return;
       const u = sessao.usuario;
       if (limiteDoIp(req, 'esc-pedir', 40, 60)) { res.writeHead(429).end(); return; }
-      const r = await pedeAcessoPorCnpj(u, { texto: f.get('cnpjs'), escopos: f.getAll('escopos') }, contextoDe(req));
+      const r = await pedeAcessoPorCnpj(u, { texto: f.get('cnpjs'), escopos: escoposDoFormulario(f) }, contextoDe(req));
       if (r.erro) { await telaDoPedido(res, sessao, { erro: r.erro, valor: String(f.get('cnpjs') ?? '').slice(0, 600) }, 400); return; }
       await telaDoPedido(res, sessao, { enviado: r.recebidos });
     },
@@ -279,6 +284,59 @@ export function rotasDoEscritorio(d) {
       await encerraTodas(sessao.usuario.id, sessao.token);
       vai(res, '/escritorio/conta?feito=encerradas');
     },
+
+    // ------------------------------------------------------------ a equipe (só o admin)
+    async equipe(req, res, { sessao, url }) {
+      if (sessao.usuario.perfil !== 'admin') { naoExiste(res); return; }
+      const avisos = { perfil: 'Pronto.' };
+      const erros = { admin: 'O escritório precisa de pelo menos um administrador ativo.' };
+      await telaDaEquipe(res, sessao, { aviso: avisos[url.searchParams.get('feito')] ?? null, erro: erros[url.searchParams.get('erro')] ?? null });
+    },
+
+    async convidaColaborador(req, res, { sessao }) {
+      const f = await lerCampos(req, res);
+      if (!f) return;
+      if (sessao.usuario.perfil !== 'admin') { naoExiste(res); return; }
+      if (limiteDoIp(req, 'esc-equipe', 30, 60)) { res.writeHead(429).end(); return; }
+      const r = await convidaColaborador(sessao.usuario, { email: f.get('email'), perfil: f.get('perfil') });
+      if (r.erros) { await telaDaEquipe(res, sessao, { erros: r.erros, erro: r.erros._ ?? null }, 400); return; }
+      await telaDaEquipe(res, sessao, { link: { para: r.email, url: linkDeAcesso(req, r.token) } });
+    },
+
+    async zeraColaborador(req, res, { sessao, id }) {
+      req.resume?.();
+      if (sessao.usuario.perfil !== 'admin') { naoExiste(res); return; }
+      if (limiteDoIp(req, 'esc-equipe', 30, 60)) { res.writeHead(429).end(); return; }
+      const r = await zeraAcesso(sessao.usuario, id, contextoDe(req));
+      if (!r.ok) { naoExiste(res); return; }
+      await telaDaEquipe(res, sessao, { link: { para: r.nome, url: linkDeAcesso(req, r.token) }, aviso: `O acesso de ${r.nome} foi zerado e as sessões dela encerradas.` });
+    },
+
+    async mudaColaborador(req, res, { sessao, id }) {
+      const f = await lerCampos(req, res);
+      if (!f) return;
+      if (sessao.usuario.perfil !== 'admin') { naoExiste(res); return; }
+      const ativo = f.get('ativo') === 'sim' ? true : f.get('ativo') === 'nao' ? false : null;
+      const r = await mudaColaborador(sessao.usuario, id, { perfil: f.get('perfil'), ativo });
+      if (r.naoAchou) { naoExiste(res); return; }
+      vai(res, `/escritorio/equipe?${r.ok ? 'feito=perfil' : 'erro=admin'}`);
+    },
+
+    // ------------------------------------------------------------ o link do colaborador (público, uso único)
+    async acesso(req, res, { token }) {
+      const dados = await dadosDoLink(token);
+      pagina(res, (n) => paginaAcessoColaborador({ dados, token, nonce: n }), dados ? 200 : 404);
+    },
+
+    async usaAcesso(req, res, { token }) {
+      const f = await lerCampos(req, res);
+      if (!f) return;
+      if (limiteDoIp(req, 'esc-acesso', 20, 15)) { pagina(res, (n) => paginaAcessoColaborador({ dados: null, nonce: n }), 429); return; }
+      const r = await usaLink(token, { nome: f.get('nome'), senha: f.get('senha'), confirma: f.get('confirma') }, { aparelho: aparelhoDe(req) });
+      if (r.invalido) { pagina(res, (n) => paginaAcessoColaborador({ dados: null, nonce: n }), 404); return; }
+      if (r.erros) { const dados = await dadosDoLink(token); pagina(res, (n) => paginaAcessoColaborador({ dados, token, erros: r.erros, nonce: n }), 400); return; }
+      vai(res, '/escritorio/seguranca', { 'set-cookie': cookieDoEscritorio(r.sessao) });
+    },
   };
   const AVISOS = {
     senha: 'Senha trocada. As outras sessões foram encerradas.',
@@ -310,10 +368,12 @@ export function rotasDoEscritorio(d) {
       const [t, visiveis, equipe] = await Promise.all([D.telaDoMes(sel, chave, hoje), empresasVisiveis(u.id, 'ver'), u.perfil === 'admin' ? equipeDoVinculo(sel) : []]);
       const escopos = (visiveis.find((x) => x.casaId === sel.casaId)?.escopos ?? ['ver']).filter((e) => !(u.perfil === 'auxiliar' && e === 'fechar'));
       const form = tokenDoFormulario(sessao.token);
-      const avisos = { fechado: 'Mês fechado. Nada com data nele muda até o dono reabrir.', atribuido: 'Atribuição salva.' };
+      const avisos = { fechado: 'Mês fechado. Nada com data nele muda até o dono reabrir.', atribuido: 'Atribuição salva.', pedido: 'Pedido enviado. A empresa vê em Contador e impostos.', resolvido: 'Pedido atualizado.' };
       const aviso = avisos[url.searchParams.get('feito')] ?? null;
       const erro = url.searchParams.get('erro') === 'fechar' ? 'Não deu para fechar este mês (ele ainda não terminou ou já estava fechado).' : null;
-      const blocos = blocosDaEmpresaNoEscritorio({ u, form, casa: sel.casaId, equipe, podeEncerrar: GERE.includes(u.perfil), aviso, erro });
+      const erroPedido = url.searchParams.get('erro') === 'pedido' ? 'Não deu para enviar o pedido: escreva o que precisa (e um prazo que não esteja no passado).' : null;
+      const extras = { alerta: t.alerta, mudou: t.mudou, pedidos: t.pedidos, contasNaoNumericas: t.contasNaoNumericas, erroPedido };
+      const blocos = blocosDaEmpresaNoEscritorio({ u, form, casa: sel.casaId, equipe, podeEncerrar: GERE.includes(u.perfil), aviso, erro, mes: chave, escopos, extras });
       pagina(res, (n) => paginaContador({ f: t.f, ano: t.ano, hoje, nonce: n, publico: true, base: baseDaEmpresa(sel), empresa: t.empresa, fechamento: t.fechamento, form, escopos, ...blocos }));
     },
 
@@ -330,6 +390,37 @@ export function rotasDoEscritorio(d) {
       const n = nonce();
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...PUBLICO(n) });
       res.end(relatorioMensalMei({ empresa: r.empresa, f: r.f }));
+    },
+
+    async empresaLancamentos(req, res, { sel, url }) {
+      const chave = mesValido(url.searchParams.get('mes'), hojeISO());
+      const r = await D.lancamentosNoLayout(sel, chave, String(url.searchParams.get('sistema') ?? ''));
+      if (!r) { naoExiste(res); return; }
+      baixa(res, r.dados, r.tipo, `${nomeDeArquivo(r.empresa)}-${chave}-${r.arquivo}`);
+    },
+
+    async empresaFiscal(req, res, { sel, url }) {
+      const chave = mesValido(url.searchParams.get('mes'), hojeISO());
+      const p = await D.fiscal(sel, chave);
+      baixa(res, p.zip, 'application/zip', `notas-${nomeDeArquivo(p.empresa)}-${chave}.zip`);
+    },
+
+    async empresaPedeDocumento(req, res, { sel }) {
+      const f = await lerCampos(req, res);
+      if (!f) return;
+      const hoje = hojeISO();
+      const chave = mesValido(String(f.get('mes') ?? ''), hoje);
+      const r = await D.pedeDocumento(sel, { texto: f.get('texto'), mes: chave, prazo: f.get('prazo'), movimentoId: f.get('movimento') }, hoje);
+      vai(res, `${baseDaEmpresa(sel)}?mes=${encodeURIComponent(chave)}&${r.ok ? 'feito=pedido' : 'erro=pedido'}#pedidos`);
+    },
+
+    async empresaFechaPedido(req, res, { sel }) {
+      const f = await lerCampos(req, res);
+      if (!f) return;
+      const chave = mesValido(String(f.get('mes') ?? ''), hojeISO());
+      const r = await D.fechaPedidoDeDocumento(sel, f.get('pedido'), { cancelar: f.get('acao') === 'cancelar' });
+      if (r.naoAchou) { naoExiste(res); return; }
+      vai(res, `${baseDaEmpresa(sel)}?mes=${encodeURIComponent(chave)}&feito=resolvido#pedidos`);
     },
 
     async empresaMapa(req, res, { sel, sessao, url }) { await telaDoMapa(res, sel, sessao, mesValido(url.searchParams.get('mes'), hojeISO())); },
@@ -377,6 +468,11 @@ export function rotasDoEscritorio(d) {
     const n = nonce();
     res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...PUBLICO(n) });
     res.end(paginaMapaContabil({ mapa: m.mapa, amostra: m.amostra, form, nonce: n, publico: true, base: baseDaEmpresa(sel), empresa: m.empresa, mes: chave, antes, ...extra }));
+  }
+
+  async function telaDaEquipe(res, sessao, extra = {}, status = 200) {
+    const [equipe, convites] = await Promise.all([equipeDoEscritorio(sessao.usuario.escritorioId), convitesAbertos(sessao.usuario.escritorioId)]);
+    pagina(res, (n) => paginaEquipeEscritorio({ u: sessao.usuario, form: tokenDoFormulario(sessao.token), equipe, convites, nonce: n, ...extra }), status);
   }
 
   async function telaDaConta(res, sessao, { erros = {}, aviso = null, codigos = null } = {}, status = 200) {

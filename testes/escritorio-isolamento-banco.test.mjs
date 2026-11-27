@@ -224,7 +224,7 @@ try {
   console.log('\nteste estático: só o gateway chama os módulos de dados');
   const pasta = new URL('../src/escritorio/', import.meta.url);
   const arquivos = readdirSync(pasta).filter((f) => f.endsWith('.js'));
-  const DADO = /from\s+['"][^'"]*(contabil\/(apuracao|pacote|mapa|escritorio|web)|\/fechamento|\/apuracao|\/estoque|\/financeiro|\/venda|\/movimento|\/mapa-contabil)[^'"]*['"]/;
+  const DADO = /from\s+['"][^'"]*(contabil\/(apuracao|pacote|mapa|escritorio|web|fiscal-pacote|exportacao|pedidos|retrato|limites)|\/fechamento|\/apuracao|\/estoque|\/financeiro|\/venda|\/movimento|\/mapa-contabil)[^'"]*['"]/;
   const infratores = arquivos.filter((f) => f !== 'dados.js' && DADO.test(readFileSync(new URL(f, pasta), 'utf8')));
   confere('só dados.js importa módulo de dado de empresa', infratores.length === 0, infratores.join());
   const web = readFileSync(new URL('web.js', pasta), 'utf8') + readFileSync(new URL('lote.js', pasta), 'utf8') + readFileSync(new URL('despacho.js', pasta), 'utf8');

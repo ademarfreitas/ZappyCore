@@ -15,13 +15,13 @@
  */
 import { esc, moldura, topo } from './html.js';
 import { documentoBonito } from './empresa.js';
+import { ESCOPOS, ROTULO_ESCOPO, PERFIS_DE_ACESSO, perfilDosEscopos } from './escritorio/escopos.js';
 
 const dataBR = (d) => (d ? new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '—');
 const horaBR = (d) => (d ? new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }) : '—');
-const ROTULO_ESCOPO = { ver: 'ver os números do mês', pacote: 'baixar o pacote e o relatório do MEI', mapa: 'trocar o plano de contas', fechar: 'fechar o mês' };
 const ACAO_DA_TRILHA = {
   carteira: 'abriu a carteira', ver_mes: 'abriu o mês', pacote: 'baixou o pacote', pacote_lote: 'baixou o pacote (em lote)', relatorio: 'abriu o relatório do MEI',
-  mapa_ver: 'abriu o plano de contas', mapa_salvar: 'salvou o plano de contas', fechar_mes: 'fechou o mês', convite_aceito: 'aceitou o vínculo', pedir: 'pediu acesso',
+  mapa_ver: 'abriu o plano de contas', fiscal: 'baixou as notas fiscais', lancamentos: 'baixou os lançamentos para o sistema contábil', pedido_documento: 'pediu um documento', pedido_resolvido: 'deu um pedido por resolvido', mapa_salvar: 'salvou o plano de contas', fechar_mes: 'fechou o mês', convite_aceito: 'aceitou o vínculo', pedir: 'pediu acesso',
 };
 const MOTIVO = { negado: 'pedido negado', revogado_empresa: 'revogado pela empresa', revogado_escritorio: 'encerrado pelo escritório', expirado: 'venceu', substituido: 'trocado por outro escritório', suspenso: 'escritório suspenso' };
 
@@ -48,9 +48,20 @@ const etConferido = (c) => (c
 const identidade = (x) => `<b>${esc(x.nome)}</b> · CNPJ/CPF ${esc(documentoBonito(x.documento) ?? x.documento)}${x.crc_uf ? ` · CRC-${esc(x.crc_uf)} ${esc(x.crc_numero ?? '')}` : ''} ${etConferido(x.conferido)}`;
 const campo = (form) => `<input type="hidden" name="form" value="${esc(form)}">`;
 
-function checkEscopos(selecionados, { todos = ['ver', 'pacote', 'mapa', 'fechar'], nome = 'escopos' } = {}) {
+/**
+ * Os perfis prontos (Só fiscal, Contábil, Completo) e, embaixo, as caixas para
+ * quem quer escolher um a um. O servidor usa o perfil quando um vem marcado
+ * (escoposDoFormulario); "Escolher abaixo" usa as caixas.
+ */
+function checkEscopos(selecionados, { todos = ESCOPOS, nome = 'escopos', perfis = true } = {}) {
+  const atual = perfilDosEscopos(selecionados);
+  // só os perfis que cabem no que está disponível (ao aprovar, o dono não dá mais do que foi pedido)
+  const cabem = Object.entries(PERFIS_DE_ACESSO).filter(([, p]) => p.escopos.every((e) => todos.includes(e)));
+  const radios = perfis && cabem.length
+    ? `<div class="ve-escopos" role="radiogroup" aria-label="Perfil de acesso">${cabem.map(([k, p]) => `<label><input type="radio" name="perfil" value="${k}"${atual === k ? ' checked' : ''}><span><b>${esc(p.nome)}</b>: ${esc(p.explica)}</span></label>`).join('')}
+      <label><input type="radio" name="perfil" value=""${atual && cabem.some(([k]) => k === atual) ? '' : ' checked'}><span><b>Escolher abaixo</b></span></label></div>` : '';
   // "ver" é sempre: sem ele não há o que fazer; vai num campo escondido (caixa marcada e travada só para mostrar)
-  return `<div class="ve-escopos">${todos.map((e) => (e === 'ver'
+  return `${radios}<div class="ve-escopos">${todos.map((e) => (e === 'ver'
     ? `<label><input type="checkbox" checked disabled><input type="hidden" name="${nome}" value="ver"><span>${esc(escopo(e))} (sempre)</span></label>`
     : `<label><input type="checkbox" name="${nome}" value="${e}"${selecionados.includes(e) ? ' checked' : ''}><span>${esc(escopo(e))}</span></label>`)).join('')}</div>`;
 }
@@ -93,7 +104,7 @@ function blocoPedidos(v, { form, titular }) {
       <div class="dica">Pedido por ${esc(p.pedido_por ?? 'alguém do escritório')} em ${esc(dataBR(p.pedido_em))} · vale até ${esc(dataBR(p.expira_em))}</div>
       ${titular ? `<form method="post" action="/contador/escritorio/${esc(p.id)}/aprovar" style="margin-top:8px">${campo(form)}
         <div class="dica">Marque o que libera (só dá para manter ou reduzir o que ele pediu):</div>
-        ${checkEscopos(p.escopos, { todos: ['ver', 'pacote', 'mapa', 'fechar'].filter((e) => p.escopos.includes(e)) })}
+        ${checkEscopos(p.escopos, { todos: ESCOPOS.filter((e) => p.escopos.includes(e)) })}
         ${seletorDePrazo(12)}
         <div class="ve-acoes" style="margin-top:8px"><button class="bt" type="submit">Aprovar</button></div></form>
         <form method="post" action="/contador/escritorio/${esc(p.id)}/negar" style="margin-top:6px">${campo(form)}<button class="bt2" type="submit">Negar</button></form>`
@@ -186,6 +197,27 @@ export function paginaEscritorioDaEmpresa({ dono, plano, v, convite = null, novo
 }
 
 /** O resumo curto que a tela /contador mostra no lugar do bloco antigo, com o aviso de pedidos. */
+/**
+ * Os pedidos de documento do escritório, na tela "Contador e impostos" do dono:
+ * o que o contador precisa, com o campo para responder. Some quando não há nada.
+ */
+export function blocoPedidosDoContador({ pedidos = [], form = '', erro = null }) {
+  if (!pedidos.length) return '';
+  const abertos = pedidos.filter((p) => p.estado === 'aberto' || p.estado === 'respondido');
+  const resolvidos = pedidos.filter((p) => p.estado === 'resolvido').slice(0, 5);
+  const item = (p) => `<div class="ve-par"><div style="flex:1;min-width:240px"><b>${esc(p.texto)}</b>
+      <div class="dica">${esc(p.escritorio)} · ${esc(p.usuario_nome)} · ${esc(horaBR(p.criado_em))}${p.mes ? ` · mês ${esc(p.mes)}` : ''}${p.prazo ? ` · <b>prazo ${esc(dataBR(p.prazo))}</b>` : ''}${p.estado === 'resolvido' ? ' · resolvido' : ''}</div>
+      ${p.resposta ? `<div style="font-size:13.5px;margin-top:4px"><span class="dica">Sua resposta:</span> ${esc(p.resposta)}</div>` : ''}
+      ${p.estado === 'aberto' || p.estado === 'respondido' ? `<form method="post" action="/contador/pedidos/${esc(p.id)}/responder" style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">${campo(form)}
+        <input name="resposta" maxlength="2000" required placeholder="Ex.: lancei a nota hoje / essa despesa não tem nota" style="flex:1;min-width:220px;height:38px;border:1px solid var(--borda);border-radius:8px;padding:0 10px">
+        <button class="bt2" type="submit">${p.resposta ? 'Trocar a resposta' : 'Responder'}</button></form>` : ''}</div></div>`;
+  return `<style>${ESTILO}</style><section class="cx" id="pedidos-contador"><h2 style="margin-top:0">O seu contador pediu ${abertos.length ? `(${abertos.length})` : ''}</h2>
+    <div class="dica">Responda aqui; o escritório vê na hora. Se for um documento, lance-o no Zappy (nota de compra, despesa, extrato) e conte o que fez.</div>
+    ${erro ? `<div class="alerta-f urgente" role="alert" style="margin-top:8px">${esc(erro)}</div>` : ''}
+    ${abertos.map(item).join('')}
+    ${resolvidos.length ? `<h3 style="margin:12px 0 4px;font-size:15px">Resolvidos</h3>${resolvidos.map(item).join('')}` : ''}</section>`;
+}
+
 export function blocoResumoDoEscritorio({ atual, pedidos = 0 }) {
   const linha = atual
     ? `<div class="link-c" style="margin-top:12px"><span><b>${esc(atual.nome)}</b> · ${atual.estado === 'pausado' ? 'acesso pausado' : 'com acesso'} até ${esc(dataBR(atual.expira_em))} ${atual.conferido ? '' : '· <i>não conferido pelo Zappy Core</i>'}</span></div>`

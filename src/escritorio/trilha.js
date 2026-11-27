@@ -11,7 +11,9 @@
  */
 import { consulta } from '../banco.js';
 
-export const ACOES = ['carteira', 'ver_mes', 'pacote', 'pacote_lote', 'relatorio', 'mapa_ver', 'mapa_salvar', 'fechar_mes', 'pedir', 'convite_aceito', 'login', 'login_falhou', 'negado'];
+export const ACOES = ['carteira', 'ver_mes', 'pacote', 'pacote_lote', 'relatorio', 'mapa_ver', 'mapa_salvar', 'fechar_mes', 'pedir', 'convite_aceito', 'login', 'login_falhou', 'negado',
+  // migração 079
+  'fiscal', 'lancamentos', 'pedido_documento', 'pedido_resolvido', 'acesso_zerado'];
 /** As ações de leitura que se agrupam por dia (o mesmo predicado do índice da 077). */
 export const AGRUPADAS = ['carteira', 'ver_mes', 'mapa_ver'];
 

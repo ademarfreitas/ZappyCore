@@ -34,7 +34,9 @@ import {
   aprovaPedido, negaPedido, mudaAcesso, revoga, revogaTodos,
 } from '../escritorio/vinculo.js';
 import { trilhaAgrupadaDaEmpresa, resumoDaTrilha } from '../escritorio/trilha.js';
-import { paginaEscritorioDaEmpresa, blocoResumoDoEscritorio, mailtoDoConvite } from '../html-vinculo-escritorio.js';
+import { escoposDoFormulario } from '../escritorio/escopos.js';
+import { pedidosParaODono, respondePedido } from './pedidos.js';
+import { paginaEscritorioDaEmpresa, blocoResumoDoEscritorio, blocoPedidosDoContador, mailtoDoConvite } from '../html-vinculo-escritorio.js';
 
 const DIAS_DO_LINK = 30;
 const hash = (t) => createHash('sha256').update(String(t)).digest('hex');
@@ -58,13 +60,14 @@ export function rotasDoContador(d) {
   async function tela(req, res, url, dono, extra = {}) {
     const hoje = hojeISO();
     const chave = mesValido(url.searchParams.get('mes'), hoje);
-    const [f, links, fech, vinc, pedidos] = await Promise.all([fechamentoDoMes(dono.casaId, chave), linksDa(dono.casaId), fechamentoDaTela(dono.casaId, chave, hoje), vinculosDaEmpresa(dono.casaId), pedidosParaAprovar(dono.casaId)]);
+    const [f, links, fech, vinc, pedidos, documentos] = await Promise.all([fechamentoDoMes(dono.casaId, chave), linksDa(dono.casaId), fechamentoDaTela(dono.casaId, chave, hoje), vinculosDaEmpresa(dono.casaId), pedidosParaAprovar(dono.casaId),
+      pedidosParaODono(dono.casaId).catch(() => [])]);
     const ano = f.cfg.regime === 'mei' ? await resumoDoAno(dono.casaId, Number(chave.slice(0, 4))) : null;
     const n = nonce();
     fech.podeReabrir = !!dono.acesso?.titular;
     html(res, paginaContador({ dono, plano: dono.plano, f, ano, hoje, form: tokenDoForm(req), nonce: n, links, fechamento: fech,
-      novoLink: extra.novoLink ?? null, erro: extra.erro ?? null, blocoEscritorio: blocoResumoDoEscritorio({ atual: vinc.atual, pedidos }),
-      aviso: extra.aviso ?? { salvo: 'Configuração salva.', cancelado: 'Link cancelado.', fechado: 'Mês fechado. Nada com data nele muda até o dono reabrir.', reaberto: 'Mês reaberto. A reabertura ficou na auditoria.', desconectado: 'Escritório desconectado. Ele não vê mais esta empresa.' }[url.searchParams.get('feito')] ?? null }), cabecalhosSeguros(n));
+      novoLink: extra.novoLink ?? null, erro: extra.erro ?? null, blocoEscritorio: blocoPedidosDoContador({ pedidos: documentos, form: tokenDoForm(req), erro: extra.erroPedido ?? null }) + blocoResumoDoEscritorio({ atual: vinc.atual, pedidos }),
+      aviso: extra.aviso ?? { salvo: 'Configuração salva.', cancelado: 'Link cancelado.', fechado: 'Mês fechado. Nada com data nele muda até o dono reabrir.', reaberto: 'Mês reaberto. A reabertura ficou na auditoria.', respondido: 'Resposta enviada ao escritório.', desconectado: 'Escritório desconectado. Ele não vê mais esta empresa.' }[url.searchParams.get('feito')] ?? null }), cabecalhosSeguros(n));
   }
 
   // a tela do lado da empresa do ambiente do contador: vínculo, pedidos, convite, trilha
@@ -223,6 +226,16 @@ export function rotasDoContador(d) {
       else await salvaDoMapa(req, res, dono.casaId, tokenDoForm(req), `dono:${dono.pessoaId ?? ''}`.slice(0, 60), tela);
       return true;
     }
+    const respostaDoPedido = c.match(/^\/contador\/pedidos\/([0-9a-f-]{36})\/responder$/i);
+    if (post && respostaDoPedido) {
+      const f = await formulario(req, res);
+      if (!f) return true;
+      const r = await respondePedido(dono.casaId, respostaDoPedido[1].toLowerCase(), f.get('resposta'), { pessoaId: dono.pessoaId ?? null });
+      if (r.naoAchou) { res.writeHead(404, { 'cache-control': 'no-store' }).end(); return true; }
+      if (r.erro) { await tela(Object.assign(req, { method: 'GET' }), res, new URL('/contador', 'http://x'), dono, { erroPedido: r.erro }); return true; }
+      res.writeHead(303, { location: '/contador?feito=respondido#pedidos-contador', 'cache-control': 'no-store' }).end();
+      return true;
+    }
     if (get && c === '/contador/relatorio-mei') { await relatorio(res, dono.casaId, mesValido(url.searchParams.get('mes'), hoje)); return true; }
     if (post && c === '/contador/config') {
       const f = await formulario(req, res);
@@ -278,7 +291,7 @@ export function rotasDoContador(d) {
         return true;
       }
       const eu = { pessoaId: dono.pessoaId };
-      const opcoes = { ...eu, escopos: f.getAll('escopos'), prazoMeses: f.get('prazo') };
+      const opcoes = { ...eu, escopos: escoposDoFormulario(f), prazoMeses: f.get('prazo') };
       const semVinculo = () => { res.writeHead(404, { 'cache-control': 'no-store' }).end(); return true; };
       if (acaoDoVinculo) {
         const id = acaoDoVinculo[1].toLowerCase();

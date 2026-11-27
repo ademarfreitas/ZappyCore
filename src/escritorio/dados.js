@@ -16,6 +16,13 @@ import { pacoteDoMes } from '../contabil/pacote.js';
 import { mapaDaCasa, salvaMapa, lancamentosContabeis } from '../contabil/mapa.js';
 import { linhaDaEmpresa } from '../contabil/escritorio.js';
 import { checklistDoMes, mesEstaFechado, mesesFechados, fechaMes } from '../fechamento.js';
+import { pacoteFiscal } from '../contabil/fiscal-pacote.js';
+import { SISTEMAS, sistemaValido } from '../contabil/exportacao.js';
+import { vendasSemNotaDe } from '../contabil/pacote.js';
+import { criaPedido, pedidosParaOEscritorio, fechaPedido, contaPedidos } from '../contabil/pedidos.js';
+import { mudouDepoisDeFechar } from '../contabil/retrato.js';
+import { alertaDaEmpresa } from '../contabil/limites.js';
+import { PLANO_REFERENCIAL } from '../contabil/mapa.js';
 import { ehSelado } from './autoriza.js';
 import { registraTrilha } from './trilha.js';
 
@@ -93,7 +100,15 @@ export async function telaDoMes(sel, chave, hoje) {
   const empresa = (await consulta('SELECT negocio_nome, cnpj FROM casa WHERE id = $1', [sel.casaId])).rows[0] ?? null;
   const [f, checklist, fechado, meses] = await Promise.all([fechamentoDoMes(sel.casaId, chave), checklistDoMes(sel.casaId, chave), mesEstaFechado(sel.casaId, chave), mesesFechados(sel.casaId)]);
   const ano = f.cfg.regime === 'mei' ? await resumoDoAno(sel.casaId, Number(chave.slice(0, 4))) : null;
-  return { empresa, f, ano, fechamento: { chave, fechado, checklist, meses, podeFechar: chave < String(hoje).slice(0, 7) } };
+  const [pedidos, mudou, alerta, mapaAtual] = await Promise.all([
+    pedidosParaOEscritorio(sel.casaId, sel.escritorioId).catch(() => []),
+    mudouDepoisDeFechar(sel.casaId, chave, f).catch(() => null),
+    alertaDaEmpresa(sel.casaId, f.cfg.regime, chave).catch(() => null),
+    mapaDaCasa(sel.casaId),
+  ]);
+  // o Domínio importa pela conta reduzida (só número): avisa antes de o contador baixar
+  const contasNaoNumericas = PLANO_REFERENCIAL.map((p) => mapaAtual[p.chave]?.conta).filter((c) => c && !/^\d+$/.test(c));
+  return { empresa, f, ano, pedidos, mudou, alerta, contasNaoNumericas, fechamento: { chave, fechado, checklist, meses, podeFechar: chave < String(hoje).slice(0, 7) } };
 }
 
 /** A linha da empresa na carteira (situação e números do mês). Escopo ver; a trilha agrupa por dia. */
@@ -101,7 +116,42 @@ export async function linhaDaCarteira(sel, chave, hoje) {
   exige(sel, 'ver');
   await trilha(sel, 'carteira', chave);
   const e = (await consulta('SELECT COALESCE(negocio_nome, nome) AS empresa, cnpj FROM casa WHERE id = $1', [sel.casaId])).rows[0];
-  return linhaDaEmpresa({ id: sel.casaId, empresa: e?.empresa ?? 'empresa', cnpj: e?.cnpj ?? null }, chave, hoje);
+  const pedidos = (await contaPedidos([sel.casaId], sel.escritorioId).catch(() => new Map())).get(sel.casaId) ?? null;
+  return linhaDaEmpresa({ id: sel.casaId, empresa: e?.empresa ?? 'empresa', cnpj: e?.cnpj ?? null }, chave, hoje, { pedidos });
+}
+
+/** O pacote FISCAL do mês (XML de saída e entrada e a conferência). Escopo fiscal. */
+export async function fiscal(sel, chave) {
+  exige(sel, 'fiscal');
+  await trilha(sel, 'fiscal', chave);
+  const empresa = (await consulta('SELECT COALESCE(negocio_nome, nome) AS nome FROM casa WHERE id = $1', [sel.casaId])).rows[0]?.nome ?? 'empresa';
+  const f = await fechamentoDoMes(sel.casaId, chave);
+  return { ...(await pacoteFiscal(sel.casaId, chave, { vendasSemNota: vendasSemNotaDe(f) })), empresa };
+}
+
+/** Os lançamentos do mês no layout de um sistema contábil (exportacao.js). Escopo pacote. */
+export async function lancamentosNoLayout(sel, chave, sistema) {
+  exige(sel, 'pacote');
+  if (!sistemaValido(sistema) || !chaveDoMes(chave)) return null;
+  await trilha(sel, 'lancamentos', chave);
+  const e = (await consulta('SELECT COALESCE(negocio_nome, nome) AS nome, cnpj FROM casa WHERE id = $1', [sel.casaId])).rows[0] ?? {};
+  const linhas = await lancamentosContabeis(sel.casaId, `${chave}-01`, ultimoDia(chave));
+  const s = SISTEMAS[sistema];
+  return { dados: s.gera({ cnpj: e.cnpj, linhas }), tipo: s.tipo, arquivo: s.arquivo, empresa: e.nome ?? 'empresa' };
+}
+
+/** O escritório pede um documento à empresa. Escopo ver (quem vê o mês pode perguntar). */
+export async function pedeDocumento(sel, entrada, hoje) {
+  exige(sel, 'ver');
+  await trilha(sel, 'pedido_documento', entrada?.mes && chaveDoMes(entrada.mes) ? entrada.mes : null);
+  return criaPedido({ casaId: sel.casaId, escritorioId: sel.escritorioId, vinculoId: sel.vinculoId, usuarioId: sel.usuarioId, usuarioNome: sel.usuarioNome }, entrada, hoje);
+}
+
+/** O escritório dá um pedido por resolvido (ou cancela). Escopo ver. */
+export async function fechaPedidoDeDocumento(sel, pedidoId, { cancelar = false } = {}) {
+  exige(sel, 'ver');
+  await trilha(sel, 'pedido_resolvido');
+  return fechaPedido({ casaId: sel.casaId, escritorioId: sel.escritorioId }, pedidoId, { cancelar });
 }
 
 /** O pacote de uma empresa DENTRO do ZIP em lote (a trilha diz "pacote_lote"). Escopo pacote. */

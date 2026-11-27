@@ -72,7 +72,7 @@ WhatsApp do contador cadastrado, o link vai pronto para ele.
 ## O painel do contador (várias empresas)
 
 Hoje é o **ambiente do contador** (`/escritorio`, `src/escritorio/`, migrações
-076 a 078; desenho em `analises/contador-multiempresa/03-desenho-tecnico.md`).
+076 a 079; desenho em `analises/contador-multiempresa/03-desenho-tecnico.md`).
 O escritório tem conta própria (login individual, TOTP obrigatório). **A empresa
 decide quem vê o quê**: o contador A (clientes A, B, C) só acessa A, B e C; o
 contador B só D, E e F; um nunca vê o outro. Sem aceite do titular, nada abre.
@@ -81,7 +81,7 @@ contador B só D, E e F; um nunca vê o outro. Sem aceite do titular, nada abre.
   convida, aprova, nega, pausa, retoma e revoga): convida um escritório por um
   link de uso único (7 dias, só o hash no banco, aparece uma vez, com botão
   copiar e e-mail pronto); vê os pedidos que escritórios fizeram pelo CNPJ e
-  aprova ou nega, **podendo reduzir o escopo** (ver, pacote, mapa, fechar) e
+  aprova ou nega, **podendo reduzir o escopo** (ver, pacote, fiscal, mapa, fechar) e
   escolher o prazo (3, 6 ou 12 meses); pausa, retoma e revoga (vale na
   requisição seguinte e derruba os links `/c/` do escritório); vê a **trilha**
   de quem do escritório abriu o quê, agrupada por dia. Escritório que o Zappy
@@ -107,6 +107,46 @@ contador B só D, E e F; um nunca vê o outro. Sem aceite do titular, nada abre.
 - **As rotas antigas** `/parceiro/…/carteira` redirecionam para `/escritorio`;
   "Abrir como contador" saiu. Cadastrar um parceiro contador no console cria
   também o escritório dele (mesmo código).
+
+### Onda 1 (migração 079, estudo dos concorrentes de 27/11/2026)
+
+O que o contador mais usa nos concorrentes (Conta Azul, Omie, Bling, Tiny,
+QuickBooks, Xero, Nibo) e o que ninguém faz bem, agora no Zappy:
+
+- **Lançamentos no layout do sistema contábil** (`src/contabil/exportacao.js`,
+  rota `…/lancamentos?sistema=&mes=`, escopo pacote): Domínio (Leiaute com
+  Separador, registros 0000/6000/6100, latin1), Alterdata (TXT de colunas A–J)
+  e CSV genérico com `;` (Questor, Contmatic e outros). O pacote do mês leva os
+  três em `sistemas-contabeis/`, com o "como importar" no LEIA-ME. Conta sem
+  código reduzido numérico no mapa aparece como aviso (o Domínio recusa).
+- **Pacote fiscal** (`src/contabil/fiscal-pacote.js`, `…/fiscal.zip`, escopo
+  novo **fiscal**): XML de saída (NF-e/NFC-e) e de **entrada** (o XML da nota de
+  compra passa a ser guardado na importação, `nota_compra.xml`), as duas
+  planilhas e a `CONFERENCIA.txt`: buracos na numeração (descontadas as
+  inutilizadas), canceladas, rejeitadas, contingência pendente e vendas sem nota.
+- **Perfis de acesso** (`PERFIS_DE_ACESSO` em `escopos.js`): *Só fiscal*,
+  *Contábil* (sem fechar) e *Completo*; as caixas continuam para quem quer
+  ajustar. O dono escolhe no aceite; o escritório sugere no pedido.
+- **Pedido de documento** (`src/contabil/pedidos.js`, tabela
+  `escritorio_pedido_documento`): o contador pede um comprovante ou explicação
+  dentro do Zappy (no lugar do WhatsApp), opcionalmente ligado a um lançamento;
+  o dono vê em `/contador`, responde, e o contador dá por resolvido. Aberto
+  entra no "o que falta" da carteira. Até 50 abertos por empresa.
+- **Alerta de limite do regime** (`src/contabil/limites.js`): MEI perto dos
+  R$ 81 mil (até 20% acima × mais de 20%) e Simples perto do sublimite de
+  R$ 3,6 mi e do teto de R$ 4,8 mi, na carteira e no CSV.
+- **Retrato do mês fechado** (`src/contabil/retrato.js`, tabela
+  `periodo_retrato`): fechar o mês guarda receita, despesas, resultado e número
+  de lançamentos; se o dono reabrir e mudar, a carteira mostra "mudou depois de
+  fechado" com a diferença, como pendência alta.
+- **Equipe do escritório** (`/escritorio/equipe`, `src/escritorio/equipe.js`):
+  o administrador convida colaborador (link de uso único), muda perfil, desativa
+  (sempre fica um administrador) e **zera o acesso** de quem perdeu a senha ou o
+  celular: apaga senha, TOTP e códigos, encerra as sessões e gera um link para a
+  pessoa criar senha nova e ativar o app de novo (fica na trilha).
+
+Teste: `testes/contador-onda1.test.mjs` (sem banco) e
+`testes/escritorio-onda1-banco.test.mjs` (com banco e servidor).
 
 Teste de isolamento: `testes/escritorio-isolamento-banco.test.mjs` (X lista só
 A, B, C; Y só D, E, F; 404 idêntico ao da empresa inexistente em toda rota,

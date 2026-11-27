@@ -63,5 +63,6 @@ export const ARQUIVOS_COM_BANCO = [
   'escritorio-vinculo-banco.test.mjs',
   'escritorio-isolamento-banco.test.mjs',
   'escritorio-etapas-banco.test.mjs',
+  'escritorio-onda1-banco.test.mjs',
   'demo-banco.test.mjs',
 ];
