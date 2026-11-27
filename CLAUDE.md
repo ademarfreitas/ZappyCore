@@ -104,7 +104,9 @@ conferir as páginas no ar → commit/push (combinado).
   em 127.0.0.1:17890, só aceita Origin do Zappy. Detalhes em PDV.md.
 
 - **Ambiente do contador** (`/escritorio`, `src/escritorio/`, migrações 076 e 077; desenho em
-  `analises/contador-multiempresa/03-desenho-tecnico.md`, migração 078 também; etapas 1 a 5 prontas, 6 a 9 pendentes; teste de isolamento em `testes/escritorio-isolamento-banco.test.mjs`):
+  `analises/contador-multiempresa/03-desenho-tecnico.md`, migração 078 também; etapas 1 a 5 prontas, 6 a 9 pendentes;
+  onda 1 dos concorrentes na migração 079: lançamentos no layout Domínio/Alterdata/CSV, escopo fiscal com XML de entrada,
+  perfis de acesso, pedido de documento, alerta de limite MEI/Simples, retrato do mês fechado, equipe do escritório — ver CONTADOR.md; teste de isolamento em `testes/escritorio-isolamento-banco.test.mjs`):
   conta do escritório com login individual e TOTP obrigatório; vínculo com estados, escopos e prazo;
   `autoriza()` é a única regra de acesso a empresa, `dados.js` o único que chama módulos de dados
   (recebe o selo, grava a trilha antes), acesso negado responde 404. Rota nova de empresa entra na
