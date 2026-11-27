@@ -95,3 +95,40 @@ export async function lancaComissoes(casaId, mes, { vencimento, pessoaId = null 
   if (lancadas) await audita(casaId, { pessoaId, entidade: 'comissao', acao: 'lancou', depois: { mes, pessoas: lancadas, total: c.total } });
   return { ok: true, lancadas };
 }
+
+/**
+ * Estorna a comissão lançada quando uma venda é desfeita.
+ * Chamado por `desfazOperacao` dentro da mesma transação (`c`).
+ * Se a comissão do mês ainda não foi lançada como conta a pagar, nada a fazer.
+ * Se já foi lançada, cancela o movimento de saída e ajusta o valor em `comissao_lancada`.
+ */
+export async function estornaComissaoDaVenda(c, casaId, vendaIds) {
+  if (!vendaIds.length) return;
+  // acha os vendedores e meses afetados pelas vendas canceladas
+  const afetados = (await c.query(
+    `SELECT DISTINCT v.vendedor_id, to_char(v.data, 'YYYY-MM') AS mes
+       FROM venda v WHERE v.casa_id = $1 AND v.id = ANY($2::uuid[]) AND v.vendedor_id IS NOT NULL`, [casaId, vendaIds])).rows;
+  for (const { vendedor_id, mes } of afetados) {
+    const cl = (await c.query(
+      'SELECT valor::float AS valor, movimento_id FROM comissao_lancada WHERE casa_id = $1 AND funcionario_id = $2 AND mes = $3', [casaId, vendedor_id, mes])).rows[0];
+    if (!cl || !cl.movimento_id) continue;
+    // recalcula a comissão sem as vendas canceladas
+    const novoValor = Number((await c.query(
+      `SELECT COALESCE(SUM(b.valor * CASE WHEN v.total > 0 THEN (v.total - v.custo_total) / v.total ELSE 0 END), 0)::float
+         FROM movimento_baixa b JOIN movimento m ON m.id = b.movimento_id JOIN venda v ON v.id = m.venda_id
+        WHERE v.casa_id = $1 AND v.vendedor_id = $2 AND m.tipo = 'entrada' AND m.cancelado_em IS NULL
+          AND b.data BETWEEN $3 AND $4`,
+      [casaId, vendedor_id, `${mes}-01`, new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).toISOString().slice(0, 10)]
+    )).rows[0].sum ?? 0);
+    const f = (await c.query('SELECT comissao_pct::float AS pct, comissao_base AS base FROM funcionario WHERE id = $1', [vendedor_id])).rows[0];
+    const novaComissao = calcula({ pct: f?.pct, base: f?.base, recebido: novoValor, margemRecebida: novoValor });
+    const diferenca = cent((cl.valor ?? 0) - novaComissao);
+    if (diferenca <= 0) continue;
+    // cancela o movimento original e cria um de entrada para estornar a diferença
+    await c.query("UPDATE movimento SET cancelado_em = now() WHERE id = $1 AND casa_id = $2 AND tipo = 'saida' AND categoria = 'comissoes'", [cl.movimento_id, casaId]);
+    await c.query(
+      "INSERT INTO movimento (casa_id, tipo, valor, data_fato, data_caixa, situacao, bolso, categoria) VALUES ($1, 'entrada', $2, now(), now(), 'pendente', 'negocio', 'comissoes')",
+      [casaId, diferenca]);
+    await c.query('UPDATE comissao_lancada SET valor = $4, lancada_em = now() WHERE casa_id = $1 AND funcionario_id = $2 AND mes = $3', [casaId, vendedor_id, mes, novaComissao]);
+  }
+}

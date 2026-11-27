@@ -38,7 +38,7 @@ const DIAS = 90;
 const dia = 86400000;
 const soma = (hoje, n) => new Date(Date.parse(`${hoje}T12:00:00Z`) + n * dia).toISOString().slice(0, 10);
 // o dono da demonstração de cada dia tem um número só dele (pessoa.telefone é único)
-const telefoneDoDono = (hoje) => `5500${hoje.replace(/-/g, '')}`;
+const telefoneDoDono = (hoje, vertical = 'emporio') => `5500${vertical.slice(0, 3).toUpperCase()}${hoje.replace(/-/g, '').slice(2)}`;
 const telefoneDoCliente = (n) => `55009${String(n).padStart(8, '0')}`;
 
 /** Sorteio com semente: a demonstração sai igual todo dia (só as datas andam). */
@@ -49,34 +49,98 @@ function sorteio(semente) {
 
 const virgula = (n) => n.toFixed(2).replace('.', ',');
 
+// --- Datasets por vertical ---------------------------------------------------
 // [nome, preço, custo, estoque inicial, mínimo, categoria, código de barras, plural para a frase]
-const PRODUTOS = [
-  ['Café especial', 24.9, 13.8, 120, 15, 'Mercearia', '7894900011517', 'cafés especiais'],
-  ['Queijo minas', 32.9, 19.5, 80, 10, 'Frios', '7894900011524', 'queijos minas'],
-  ['Pão de queijo', 29.9, 14.9, 100, 12, 'Congelados', '7894900011531', 'pães de queijo'],
-  ['Doce de leite', 18.9, 9.2, 90, 10, 'Mercearia', '7894900011548', 'doces de leite'],
-  ['Azeite', 42.9, 26.4, 60, 8, 'Mercearia', '7894900011555', 'azeites'],
-  ['Vinho tinto', 59.9, 31, 48, 6, 'Bebidas', '7894900011562', 'vinhos tintos'],
-  ['Mel silvestre', 27.9, 14, 50, 6, 'Mercearia', '7894900011579', 'méis silvestres'],
-  ['Cesta de café', 149.9, 78, 30, 4, 'Presentes', '7894900011586', 'cestas de café'],
-];
+const VERTICAIS = {
+  emporio: {
+    nome: 'Empório Vila Nova', tipo: 'produto', cidade: 'Uberlândia',
+    produtos: [
+      ['Café especial', 24.9, 13.8, 120, 15, 'Mercearia', '7894900011517', 'cafés especiais'],
+      ['Queijo minas', 32.9, 19.5, 80, 10, 'Frios', '7894900011524', 'queijos minas'],
+      ['Pão de queijo', 29.9, 14.9, 100, 12, 'Congelados', '7894900011531', 'pães de queijo'],
+      ['Doce de leite', 18.9, 9.2, 90, 10, 'Mercearia', '7894900011548', 'doces de leite'],
+      ['Azeite', 42.9, 26.4, 60, 8, 'Mercearia', '7894900011555', 'azeites'],
+      ['Vinho tinto', 59.9, 31, 48, 6, 'Bebidas', '7894900011562', 'vinhos tintos'],
+      ['Mel silvestre', 27.9, 14, 50, 6, 'Mercearia', '7894900011579', 'méis silvestres'],
+      ['Cesta de café', 149.9, 78, 30, 4, 'Presentes', '7894900011586', 'cestas de café'],
+    ],
+    fieis: [
+      ['Marta Alves', [0, 2], 7, 2], ['Rogério Pinto', [5, 2], 14, 45],
+      ['Juliana Costa', [2, 3], 10, 4], ['Sérgio Mota', [1, 1], 7, 38],
+      ['Helena Duarte', [6, 2], 15, 6], ['Paulo Henrique', [4, 1], 20, 12],
+    ],
+    empresas: [['Hotel Serra Azul', 640, 15], ['Contabilidade Prisma', 450, 30], ['Restaurante Bom Prato', 380, 10]],
+    despesas: [[25, 'paguei 2500 de aluguel'], [20, 'paguei 2200 de salário'], [18, 'paguei 410 de luz'], [15, 'paguei 129 de internet'], [12, 'paguei 2600 de mercadoria para Laticínios Serra'], [8, 'paguei 350 de marketing'], [5, 'paguei 1400 de mercadoria para Café Montanha']],
+  },
+  petshop: {
+    nome: 'Pet Shop Amigo Fiel', tipo: 'produto', cidade: 'Belo Horizonte',
+    produtos: [
+      ['Ração Premium Cães 15kg', 189.9, 112, 40, 8, 'Ração', '7891234567890', 'rações premium'],
+      ['Ração Gatos Adultos 10kg', 149.9, 85, 35, 6, 'Ração', '7891234567891', 'rações gatos'],
+      ['Antipulgas Frontline', 89.9, 42, 25, 5, 'Saúde', '7891234567892', 'antipulgas'],
+      ['Shampoo Neutro Pet', 34.9, 12.5, 50, 10, 'Higiene', '7891234567893', 'shampoos neutros'],
+      ['Brinquedo Mordedor', 29.9, 11, 60, 12, 'Acessórios', '7891234567894', 'brinquedos mordedores'],
+      ['Coleira Ajustável', 45.9, 18, 30, 6, 'Acessórios', '7891234567895', 'coleiras ajustáveis'],
+      ['Petisco Natural', 19.9, 7.5, 80, 15, 'Petiscos', '7891234567896', 'petiscos naturais'],
+      ['Areia Sanitária Gatos 4kg', 32.9, 14, 45, 10, 'Higiene', '7891234567897', 'areias sanitárias'],
+    ],
+    fieis: [
+      ['Patrícia Mendes', [0, 1], 14, 3], ['Roberto Silva', [1, 1], 30, 12],
+      ['Camila Santos', [2, 1], 45, 50], ['Fernando Lima', [3, 2], 30, 8],
+      ['Amanda Costa', [4, 1], 21, 5], ['Diego Oliveira', [5, 1], 25, 40],
+    ],
+    empresas: [['Clínica Vet Vida', 890, 30], ['Pet Hotel Recanto', 1200, 15]],
+    despesas: [[25, 'paguei 3200 de aluguel'], [22, 'paguei 2800 de salário da banhista'], [20, 'paguei 1800 de salário do tosador'], [18, 'paguei 520 de luz'], [15, 'paguei 189 de internet'], [12, 'paguei 4500 de ração para Distribuidora PetBrasil'], [8, 'paguei 350 de marketing no Instagram']],
+  },
+  oficina: {
+    nome: 'Oficina Mecânica Torque', tipo: 'servico', cidade: 'Curitiba',
+    produtos: [
+      ['Óleo Motor 5W30 1L', 42.9, 22, 80, 15, 'Lubrificantes', '7892345678901', 'óleos motor'],
+      ['Filtro de Óleo', 28.9, 11, 60, 12, 'Filtros', '7892345678902', 'filtros de óleo'],
+      ['Filtro de Ar', 35.9, 14, 40, 8, 'Filtros', '7892345678903', 'filtros de ar'],
+      ['Pastilha de Freio Dianteira', 129.9, 55, 20, 4, 'Freios', '7892345678904', 'pastilhas de freio'],
+      ['Amortecedor Dianteiro', 289.9, 145, 12, 3, 'Suspensão', '7892345678905', 'amortecedores dianteiros'],
+      ['Correia Dentada', 89.9, 38, 15, 3, 'Motor', '7892345678906', 'correias dentadas'],
+      ['Vela de Ignição', 24.9, 9, 48, 10, 'Ignição', '7892345678907', 'velas de ignição'],
+      ['Fluido de Freio 500ml', 32.9, 13, 30, 6, 'Lubrificantes', '7892345678908', 'fluidos de freio'],
+    ],
+    fieis: [
+      ['Ricardo Gomes', [0, 2], 90, 15], ['Ana Paula Torres', [1, 3], 180, 85],
+      ['Carlos Eduardo', [2, 2], 120, 25], ['Mariana Freitas', [3, 1], 365, 200],
+      ['João Pedro Alves', [6, 4], 90, 45], ['Luciana Barbosa', [7, 2], 60, 10],
+    ],
+    empresas: [['Transportadora Rápida Sul', 3500, 30], ['Locadora CityCar', 2800, 15]],
+    despesas: [[25, 'paguei 4500 de aluguel do galpão'], [22, 'paguei 3800 de salário do mecânico chefe'], [20, 'paguei 3200 de salário do auxiliar'], [18, 'paguei 780 de luz'], [15, 'paguei 250 de internet'], [12, 'paguei 6800 de peças para AutoPeças Brasil'], [8, 'paguei 450 de marketing local']],
+  },
+  distribuidora: {
+    nome: 'Distribuidora Alimentos do Vale', tipo: 'produto', cidade: 'Joinville',
+    produtos: [
+      ['Arroz Tipo 1 5kg', 24.9, 17.8, 500, 100, 'Grãos', '7893456789012', 'arrozes tipo 1'],
+      ['Feijão Carioca 1kg', 8.9, 5.2, 800, 200, 'Grãos', '7893456789013', 'feijões carioca'],
+      ['Macarrão Espaguete 500g', 4.9, 2.8, 1200, 300, 'Massas', '7893456789014', 'macarrões espaguete'],
+      ['Óleo de Soja 900ml', 6.9, 4.1, 600, 150, 'Óleos', '7893456789015', 'óleos de soja'],
+      ['Farinha de Trigo 1kg', 5.9, 3.2, 400, 100, 'Farinhas', '7893456789016', 'farinhas de trigo'],
+      ['Açúcar Cristal 1kg', 4.9, 2.9, 700, 150, 'Açúcar', '7893456789017', 'açúcares cristal'],
+      ['Café Torrado 500g', 14.9, 8.5, 300, 60, 'Café', '7893456789018', 'cafés torrados'],
+      ['Leite UHT 1L', 4.5, 3.1, 1000, 250, 'Laticínios', '7893456789019', 'leites UHT'],
+    ],
+    fieis: [
+      ['Mercado São José', [0, 20], 7, 2], ['Padaria Pão Quente', [4, 50], 3, 1],
+      ['Supermercado Bom Preço', [7, 100], 7, 5], ['Minimercado da Esquina', [1, 30], 14, 45],
+      ['Empório Natural Vida', [6, 15], 14, 8], ['Restaurante Sabor Caseiro', [3, 24], 7, 3],
+    ],
+    empresas: [['Rede SuperMais', 18500, 15], ['Grupo Alimentar Sul', 12800, 15], ['Hospital Regional Joinville', 8900, 30]],
+    despesas: [[25, 'paguei 8500 de aluguel do galpão'], [22, 'paguei 4200 de salário do gerente'], [20, 'paguei 3600 de salário do estoquista'], [18, 'paguei 3200 de salário do representante comercial'], [15, 'paguei 1200 de luz'], [12, 'paguei 45000 de mercadoria para Moagem Santa Catarina'], [8, 'paguei 2800 de frete para Transportadora Transul']],
+  },
+};
 
-// clientes com ritmo de compra: [nome, o que leva (índice do produto, quantidade), a cada N dias, última compra (dias atrás)]
-const FIEIS = [
-  ['Marta Alves', [0, 2], 7, 2],
-  ['Rogério Pinto', [5, 2], 14, 45],      // sumiu: o CRM mostra para reconquistar
-  ['Juliana Costa', [2, 3], 10, 4],
-  ['Sérgio Mota', [1, 1], 7, 38],         // sumiu também
-  ['Helena Duarte', [6, 2], 15, 6],
-  ['Paulo Henrique', [4, 1], 20, 12],
-];
+/** Lista de verticais disponíveis para a página de seleção. */
+export const LISTA_VERTICAIS = Object.entries(VERTICAIS).map(([k, v]) => ({ id: k, nome: v.nome, cidade: v.cidade }));
 
-// clientes empresa, que compram a prazo: [nome, valor, a cada N dias]
-const EMPRESAS = [
-  ['Hotel Serra Azul', 640, 15],
-  ['Contabilidade Prisma', 450, 30],
-  ['Restaurante Bom Prato', 380, 10],
-];
+// Compatibilidade retroativa: constantes usadas pelo código existente
+const PRODUTOS = VERTICAIS.emporio.produtos;
+const FIEIS = VERTICAIS.emporio.fieis;
+const EMPRESAS = VERTICAIS.emporio.empresas;
 
 async function venda(casaId, frase, data) {
   const r = interpreta(frase, data);
@@ -94,23 +158,24 @@ async function gasto(casaId, frase, data) {
  * Monta uma empresa de demonstração com os dados em volta de `hoje`.
  * Devolve o id. Não apaga a anterior (quem chama apaga depois de pronta).
  */
-export async function semeiaDemo(hoje) {
-  const tel = telefoneDoDono(hoje);
+export async function semeiaDemo(hoje, vertical = 'emporio') {
+  const v = VERTICAIS[vertical] ?? VERTICAIS.emporio;
+  const tel = telefoneDoDono(hoje, vertical);
   // sobra de uma montagem que caiu no meio, no mesmo dia: começa do zero
   await consulta(`DELETE FROM casa WHERE demo AND id IN (SELECT casa_id FROM pessoa WHERE telefone = $1)`, [tel]);
   const casaId = await salvaCasa(tel, {
-    titular: 'Clara Nogueira', negocioNome: NEGOCIO_DEMO, negocioTipo: 'produto', mei: false, usaPessoal: false,
+    titular: 'Clara Nogueira', negocioNome: v.nome, negocioTipo: v.tipo, mei: false, usaPessoal: false,
     termosVersao: VERSAO_TERMOS, termosEm: new Date().toISOString(),
   });
-  await consulta(`UPDATE casa SET demo = true, demo_dia = $2, demo_pronta_em = NULL,
-      telefone = '3432100000', email = 'contato@emporio.exemplo', endereco = 'Rua das Acácias, 210 - Vila Nova',
-      pix_cidade = 'Uberlândia' WHERE id = $1`, [casaId, hoje]);
+  await consulta(`UPDATE casa SET demo = true, demo_dia = $2, demo_pronta_em = NULL, demo_vertical = $3,
+      telefone = '3432100000', email = 'contato@demo.exemplo', endereco = 'Rua Principal, 100',
+      pix_cidade = $4 WHERE id = $1`, [casaId, hoje, vertical, v.cidade]);
   // o plano mais completo, vencendo bem depois do dia de hoje (amanhã tem outra)
   await definePlano(casaId, 'crm', { ciclo: 'mensal', ate: soma(hoje, 30), origem: 'console' });
 
-  for (const [nome, preco, custo, estoque, minimo, categoria, cb] of PRODUTOS) {
+  for (const [nome, preco, custo, estoque, minimo, categoria, cb] of v.produtos) {
     // o estoque inicial cobre os 90 dias de venda e termina perto do que está na tabela
-    await criaProduto(casaId, { nome, preco, custo, estoque: estoque + (nome === 'Cesta de café' ? 10 : 350), estoque_minimo: minimo, codigo_barras: cb });
+    await criaProduto(casaId, { nome, preco, custo, estoque: estoque + (estoque < 50 ? 10 : 350), estoque_minimo: minimo, codigo_barras: cb });
     await consulta('UPDATE produto SET categoria = $3 WHERE casa_id = $1 AND nome = $2', [casaId, nome, categoria]);
   }
 
@@ -124,18 +189,18 @@ export async function semeiaDemo(hoje) {
     const fimDeSemana = [0, 6].includes(new Date(`${data}T12:00:00Z`).getUTCDay());
     const n = 6 + Math.floor(acaso() * 4) + (fimDeSemana ? 3 : 0);
     for (let i = 0; i < n; i++) {
-      const [, preco, , , , , , plural] = PRODUTOS[Math.floor(acaso() * (PRODUTOS.length - 1))];
+      const [, preco, , , , , , plural] = v.produtos[Math.floor(acaso() * (v.produtos.length - 1))];
       const q = 1 + Math.floor(acaso() * 3);
       fila.push([d, `vendi ${q} ${plural} ${formas[Math.floor(acaso() * formas.length)]} a ${virgula(preco)} cada`]);
     }
   }
   // clientes fiéis, no ritmo de cada um
-  for (const [nome, [p, q], cada, ultima] of FIEIS) {
-    const [, preco, , , , , , plural] = PRODUTOS[p];
+  for (const [nome, [p, q], cada, ultima] of v.fieis) {
+    const [, preco, , , , , , plural] = v.produtos[p];
     for (let d = ultima; d <= DIAS; d += cada) fila.push([d, `vendi ${q} ${plural} pra ${nome} no pix a ${virgula(preco)} cada`]);
   }
   // empresas a prazo
-  for (const [nome, valor, cada] of EMPRESAS) {
+  for (const [nome, valor, cada] of v.empresas) {
     for (let d = 3; d <= DIAS; d += cada) fila.push([d, `vendi ${valor} pro ${nome} pra pagar dia ${Number(soma(hoje, -d + 20).slice(8, 10))}`]);
   }
   // clientes de vez em quando (o balcão conhece pelo nome)
@@ -143,11 +208,12 @@ export async function semeiaDemo(hoje) {
     'Leonardo Prado', 'Mariana Castro', 'Natália Freitas', 'Otávio Ramos', 'Priscila Moura', 'Ricardo Alves', 'Tatiane Borges'];
   for (let d = DIAS; d >= 0; d -= 2) {
     const nome = OCASIONAIS[Math.floor(acaso() * OCASIONAIS.length)];
-    const [, preco, , , , , , plural] = PRODUTOS[Math.floor(acaso() * (PRODUTOS.length - 1))];
+    const [, preco, , , , , , plural] = v.produtos[Math.floor(acaso() * (v.produtos.length - 1))];
     fila.push([d, `vendi ${1 + Math.floor(acaso() * 3)} ${plural} pra ${nome} ${formas[Math.floor(acaso() * formas.length)]} a ${virgula(preco)} cada`]);
   }
-  // fim de ano chegando: cestas para presente
-  for (const d of [9, 6, 4, 2, 1]) fila.push([d, `vendi 2 cestas de café no cartão a ${virgula(149.9)} cada`]);
+  // venda extra do último produto (ex: cestas, serviços especiais)
+  const ultimoProduto = v.produtos[v.produtos.length - 1];
+  for (const d of [9, 6, 4, 2, 1]) fila.push([d, `vendi 2 ${ultimoProduto[7]} no cartão a ${virgula(ultimoProduto[1])} cada`]);
 
   fila.sort((a, b) => b[0] - a[0]);
   for (const [d, frase] of fila) await venda(casaId, frase, soma(hoje, -d));
@@ -159,12 +225,10 @@ export async function semeiaDemo(hoje) {
   // as despesas do mês, nos três meses
   for (const m of [0, 1, 2]) {
     const base = 30 * m;
-    const lista = [
-      [base + 25, 'paguei 2500 de aluguel'], [base + 20, 'paguei 2200 de salário'], [base + 18, 'paguei 410 de luz'],
-      [base + 15, 'paguei 129 de internet'], [base + 12, 'paguei 2600 de mercadoria para Laticínios Serra'],
-      [base + 8, 'paguei 350 de marketing'], [base + 5, 'paguei 1400 de mercadoria para Café Montanha'],
-    ];
-    for (const [d, frase] of lista) if (d <= DIAS) await gasto(casaId, frase, soma(hoje, -d));
+    for (const [diaOffset, frase] of v.despesas) {
+      const d = base + diaOffset;
+      if (d <= DIAS) await gasto(casaId, frase, soma(hoje, -d));
+    }
   }
   // contas a pagar que vêm aí
   await gasto(casaId, `a pagar 2500 de aluguel dia ${Number(soma(hoje, 5).slice(8, 10))}`, hoje);
@@ -179,7 +243,7 @@ export async function semeiaDemo(hoje) {
 
   // relacionamento: telefones que não existem, aniversário, quem aceitou ofertas, etiquetas
   let n = 1;
-  for (const nome of [...FIEIS.map((f) => f[0]), ...EMPRESAS.map((e) => e[0]), ...OCASIONAIS]) {
+  for (const nome of [...v.fieis.map((f) => f[0]), ...v.empresas.map((e) => e[0]), ...OCASIONAIS]) {
     await consulta('UPDATE cliente SET telefone = $3 WHERE casa_id = $1 AND nome = $2', [casaId, nome, telefoneDoCliente(n++)]);
   }
   await consulta(`UPDATE cliente SET aniversario = $2, origem = 'instagram' WHERE casa_id = $1 AND nome = 'Marta Alves'`, [casaId,`1985-${soma(hoje, 2).slice(5)}`]);
@@ -222,7 +286,8 @@ export async function demoPronta(hoje) {
   const deHoje = r.rows.find((x) => x.dia === hoje);
   const emAndamento = deHoje && !deHoje.demo_pronta_em && deHoje.recente;
   if ((!deHoje || (!deHoje.demo_pronta_em && !emAndamento)) && !montando) {
-    montando = semeiaDemo(hoje)
+    const verticalPadrao = 'emporio';
+    montando = semeiaDemo(hoje, verticalPadrao)
       .then(async (id) => {
         // pronta a nova, sai a velha (em cascata: lançamentos, clientes, sessões)
         await consulta('DELETE FROM casa WHERE demo AND id <> $1', [id]);

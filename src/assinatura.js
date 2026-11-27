@@ -5,7 +5,7 @@
  * `npm run plano`; quando houver cobrança, é o aviso de pagamento que chama —
  * e nada mais no sistema precisa mudar.
  */
-import { consulta, transacao } from './banco.js';
+import { consulta, transacao, tabelaSegura } from './banco.js';
 import { PLANOS, CICLOS, planoEfetivo, fimDoTeste, vencimentoDoCiclo, DIAS_DE_TESTE } from './planos.js';
 
 /**
@@ -73,5 +73,5 @@ export async function quantos(casaId, tipo) {
   const tabela = { clientes: 'cliente', fornecedores: 'fornecedor', produtos: 'produto' }[tipo];
   if (!tabela) return 0;
   const extra = tabela === 'produto' ? ' AND ativo' : '';
-  return Number((await consulta(`SELECT count(*) FROM ${tabela} WHERE casa_id = $1${extra}`, [casaId])).rows[0].count);
+  return Number((await consulta(`SELECT count(*) FROM ${tabelaSegura(tabela)} WHERE casa_id = $1${extra}`, [casaId])).rows[0].count);
 }

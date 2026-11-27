@@ -128,6 +128,7 @@ import { importaExtrato, importaCsv, formatoDaCasa, pendentesComSugestao, concil
 import { sugestoesPontuadas, aceitaEmLote, regrasDaCasa, criaRegra, apagaRegra } from './conciliacao-regras.js';
 import { taxasContratadas, salvaTaxaContratada, apagaTaxaContratada } from './pdv/recebiveis.js';
 import { sugestoesDoExtrato, sugereRepasse, confirmaRepasse, desfazRepasse, repassesRecentes, aReceberPorDia } from './pdv/repasse.js';
+import { paginaParceiroContador } from './html-parceiro-contador.js';
 import { criaChave, chavesDaCasa, revogaChave, autentica as autenticaApi, respondeApi, criaWebhook, webhooksDaCasa, apagaWebhook, disparaEvento, entregaFila, EVENTOS as EVENTOS_API } from './api-publica.js';
 import { sugestoes, criaPedido, pedidosDaCasa, pedidoDaCasa, mudaSituacao, textoDoPedido as textoDoPedidoCompra } from './reposicao.js';
 import { paginaOrcamento, paginaProjecao, paginaMes, paginaTarefas, paginaAprovacoes, paginaAuditoria, paginaContratos, paginaComissoes, paginaConciliacao, paginaMaquininha, paginaIntegracoes, paginaReposicao, paginaSugestoes, paginaCreditos } from './html-gestao2.js';
@@ -1649,6 +1650,17 @@ function html(res, corpo, cabecalhos = {}) {
   res.end(corpo);
 }
 
+/** Página de erro estilizada com status HTTP correto (403/404/500). */
+function erroHtml(res, status, titulo, mensagem, detalhe = '') {
+  res.writeHead(status, {
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': 'no-store, private',
+    'referrer-policy': 'same-origin',
+    'x-content-type-options': 'nosniff',
+  });
+  res.end(paginaSimples({ titulo, mensagem, detalhe }));
+}
+
 /** GET /entrar?t=… — consome o link e abre a sessão. */
 async function entrar(req, res, url) {
   const dono = await entraComLink(url.searchParams.get('t'), req.headers['user-agent']);
@@ -1780,7 +1792,7 @@ async function modeloWeb(req, res, url) {
   const dono = await donoOuEntrar(req, res);
   if (!dono) return;
   const m = url.pathname.match(/^\/importar\/modelo\/([a-z]+)\.(csv|xlsx)$/);
-  if (!m || !QUAIS_IMPORTAVEIS.has(m[1])) { res.writeHead(404).end(); return; }
+  if (!m || !QUAIS_IMPORTAVEIS.has(m[1])) { erroHtml(res, 404, 'Modelo não encontrado', 'Esse modelo de importação não existe.'); return; }
   if (m[2] === 'csv') {
     res.writeHead(200, cabecalhosDoArquivo(`modelo-${m[1]}.csv`, 'csv'));
     res.end(modeloCsv(m[1]));
@@ -1797,11 +1809,11 @@ async function importaWeb(req, res, url) {
   const dono = await donoOuEntrar(req, res);
   if (!dono) return;
   const m = url.pathname.match(/^\/importar\/([a-z]+)$/);
-  if (!m || !QUAIS_IMPORTAVEIS.has(m[1])) { res.writeHead(404).end(); return; }
+  if (!m || !QUAIS_IMPORTAVEIS.has(m[1])) { erroHtml(res, 404, 'Não encontrado', 'Essa página de importação não existe.'); return; }
   let campos;
   try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); }
   catch { res.writeHead(413).end('planilha grande demais'); return; }
-  if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+  if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
 
   const plano = await planoDaCasa(dono.casaId, hojeISO());
   // planilha do Excel: vem em base64 no campo `xlsx` (o navegador não lê .xlsx como texto)
@@ -1904,7 +1916,7 @@ async function venderWeb(req, res) {
   if (!dono) return;
   let campos;
   try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-  if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+  if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
   const valores = Object.fromEntries([...campos].filter(([k]) => k !== 'form'));
   const hoje = hojeISO();
   const volta = (extra) => relatoriosWeb(req, res, new URL('http://x/vendas'), ABA_DO_MENU['/vendas'], extra);
@@ -1972,7 +1984,7 @@ ${corpoReceber({ form: tokenDoForm(req), titulo, hoje, erro, valores })}</main>`
 
   let campos;
   try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-  if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+  if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
   const valores = { valor: campos.get('valor') ?? '', data: campos.get('data') ?? '' };
   const valor = numeroDito(valores.valor);
   const dia = /^\d{4}-\d{2}-\d{2}$/.test(valores.data) ? valores.data : hoje;
@@ -2019,7 +2031,7 @@ ${corpoPagar({ form: tokenDoForm(req), titulo, hoje, erro, valores })}</main>`;
 
   let campos;
   try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-  if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+  if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
   const valores = { valor: campos.get('valor') ?? '', data: campos.get('data') ?? '' };
   const valor = numeroDito(valores.valor);
   const dia = /^\d{4}-\d{2}-\d{2}$/.test(valores.data) ? valores.data : hoje;
@@ -2071,10 +2083,10 @@ async function cadastroWeb(req, res, url) {
   const dono = await donoOuEntrar(req, res);
   if (!dono) return;
   const qual = url.pathname.match(/^\/cadastrar\/(clientes|fornecedores|produtos)$/)?.[1];
-  if (!qual) { res.writeHead(404).end(); return; }
+  if (!qual) { erroHtml(res, 404, 'Não encontrado', 'Esse item não existe ou foi removido.'); return; }
   let campos;
   try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-  if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+  if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
 
   const plano = await planoDaCasa(dono.casaId, hojeISO());
   const valores = Object.fromEntries([...campos].filter(([k]) => k !== 'form'));
@@ -2142,7 +2154,7 @@ async function confirmaProdutoWeb(req, res) {
   if (!dono) return;
   let campos;
   try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-  if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+  if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
   const plano = await planoDaCasa(dono.casaId, hojeISO());
   if (trancaDoCadastro(plano, 'produtos')) { res.writeHead(403).end(); return; }
 
@@ -2188,7 +2200,7 @@ async function logoWeb(req, res, url) {
   let campos;
   try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); }
   catch { return await empresaWeb(req, res, url, { logoAviso: 'A imagem ficou grande demais. Tente um arquivo menor.' }); }
-  if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+  if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
   if (campos.get('remover') === '1') {
     await salvaLogo(dono.casaId, null);
     return await empresaWeb(req, res, url, { salvou: true });
@@ -2206,7 +2218,7 @@ async function salvaEmpresaWeb(req, res, url) {
   try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
   // o mesmo token de formulário das outras telas: sem ele, um site de fora
   // poderia trocar o telefone que assina as suas cobranças
-  if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+  if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
 
   const mudancas = {}; const erros = {}; const valores = {};
   for (const c of CAMPOS_EMPRESA) {
@@ -2334,7 +2346,7 @@ async function cobrarWeb(req, res, url) {
   const dono = await donoOuEntrar(req, res);
   if (!dono) return;
   const id = url.pathname.slice('/cobrar/'.length);
-  if (!/^[0-9a-f-]{36}$/i.test(id)) { res.writeHead(404).end(); return; }
+  if (!/^[0-9a-f-]{36}$/i.test(id)) { erroHtml(res, 404, 'ID inválido', 'O identificador informado não é válido.'); return; }
 
   const hoje = hojeISO();
   const c = await paraCobrar(dono.casaId, hoje);
@@ -2436,9 +2448,9 @@ async function salvaFichaWeb(req, res, url) {
   if (!dono) return;
   let campos;
   try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-  if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+  if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
   const id = url.pathname.split('/')[2];
-  if (!(await clienteDaCasa(dono.casaId, id))) { res.writeHead(404).end(); return; }
+  if (!(await clienteDaCasa(dono.casaId, id))) { erroHtml(res, 404, 'Cliente não encontrado', 'Esse cliente não existe ou foi removido.'); return; }
   const valores = Object.fromEntries([...campos].filter(([k]) => k !== 'form'));
   const v = validaCadastro('clientes', valores);
   if (!v.ok) return fichaWeb(req, res, url, { erros: v.erros, valores });
@@ -2483,7 +2495,7 @@ async function relatoriosWeb(req, res, url, aba = null, { importado = null, cada
     return;
   }
 
-  if (!RELATORIOS[qual]) { res.writeHead(404).end(); return; }
+  if (!RELATORIOS[qual]) { erroHtml(res, 404, 'Relatório não encontrado', 'Esse relatório não existe.'); return; }
   const ativo = aba?.ativo ?? 'relatorios';
   // o plano manda aqui também — e no servidor, não só no botão da tela
   const base = RECURSO_DO_RELATORIO[qual] ?? 'relatorio_basico';
@@ -2511,13 +2523,13 @@ async function relatoriosWeb(req, res, url, aba = null, { importado = null, cada
     const nome = `relatorio-${qual}${RELATORIOS[qual].periodo ? `-${codigo}` : ''}-${hoje}.${tipo}`;
     if (tipo === 'csv') {
       const tc = tabelaDoRelatorio(qual, dados);
-      if (!tc) { res.writeHead(404).end(); return; }
+      if (!tc) { erroHtml(res, 404, 'Não encontrado', 'Esse item não existe ou foi removido.'); return; }
       res.writeHead(200, cabecalhosDoArquivo(nome, 'csv'));
       res.end(csvDaTabela(semCusto ? semColunas(tc, COLUNAS_DE_CUSTO) : tc));
       return;
     }
     let t = tabelaDoRelatorio(qual, dados);
-    if (!t) { res.writeHead(404).end(); return; }
+    if (!t) { erroHtml(res, 404, 'Não encontrado', 'Esse item não existe ou foi removido.'); return; }
     if (semCusto) t = semColunas(t, COLUNAS_DE_CUSTO);
     const p = RELATORIOS[qual].periodo ? periodoDoCodigo(codigo, hoje) : null;
     t.subtitulo = p ? `Período: ${dataBR(p.de)} a ${dataBR(p.ate)}` : `Posição em ${dataBR(hoje)}`;
@@ -2631,7 +2643,7 @@ async function equipeWeb(req, res, url, { cadastro = null } = {}) {
   if (req.method === 'POST' && !cadastro) {
     let campos;
     try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-    if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+    if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
     if (!gere) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }).end('Só o titular, o proprietário ou o gerente adicionam pessoas à equipe.'); return; }
     // checkbox desmarcado não vem no POST: sem isto, voltar com erro remarcaria o acesso
     const valores = { ...Object.fromEntries([...campos].filter(([k]) => k !== 'form')), acesso: campos.get('acesso') ?? '' };
@@ -2675,7 +2687,7 @@ async function perfisWeb(req, res, url) {
   if (req.method === 'POST') {
     let campos;
     try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-    if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+    if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
     cargo = campos.get('cargo');
     const r = campos.get('acao') === 'padrao'
       ? await restauraPerfil(dono.casaId, cargo, { acesso: dono.acesso })
@@ -2715,7 +2727,7 @@ async function membroWeb(req, res, url, { salvou = false, erros = {}, valores = 
   if (req.method === 'POST' && !valores && !salvou) {
     let campos;
     try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-    if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+    if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
     const v2 = { ...Object.fromEntries([...campos].filter(([k]) => k !== 'form')), acesso: campos.get('acesso') ?? '' };
     const v = validaMembro(v2, { editando: true });
     if (v.ok && !cargos.includes(v.dados.cargo)) v.ok = false, v.erros = { cargo: 'Você não pode dar esse cargo. Gerente e Proprietário são definidos pelo proprietário.' };
@@ -2753,7 +2765,7 @@ async function servicosWeb(req, res, url, { cadastro = null } = {}) {
   if (req.method === 'POST' && !cadastro) {
     let campos;
     try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-    if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+    if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
     const valores = Object.fromEntries([...campos].filter(([k]) => k !== 'form'));
     const v = validaServico(valores);
     if (!v.ok) return servicosWeb(req, res, url, { cadastro: { aberto: true, erros: v.erros, valores } });
@@ -2786,7 +2798,7 @@ async function servicoWeb(req, res, url, { salvou = false, erros = {}, valores =
   if (req.method === 'POST' && !valores && !salvou) {
     let campos;
     try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-    if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+    if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
     const v2 = Object.fromEntries([...campos].filter(([k]) => k !== 'form'));
     const v = validaServico(v2);
     if (!v.ok) return servicoWeb(req, res, url, { erros: v.erros, valores: v2 });
@@ -2833,7 +2845,7 @@ async function propostasWeb(req, res, url) {
   if (req.method === 'POST') {
     let campos;
     try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-    if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+    if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
     const opcoes = await opcoesDoOrcamento(dono);
     // vendedor faz orçamento em nome dele, qualquer que seja o valor enviado
     if (dono.acesso.soPropriosOrcamentos) campos.set('vendedor', dono.acesso.funcionarioId ?? '');
@@ -2911,7 +2923,7 @@ async function propostaWeb(req, res, url, { erro = null } = {}) {
   if (req.method === 'POST' && !erro) {
     let campos;
     try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-    if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+    if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
     const opcoes = await opcoesDoOrcamento(dono);
     if (dono.acesso.soPropriosOrcamentos) campos.set('vendedor', dono.acesso.funcionarioId ?? '');
     const v = validaProposta(campos, hoje, { vendedores: opcoes.vendedores });
@@ -2949,10 +2961,10 @@ async function acaoPropostaWeb(req, res, url) {
   const [, , id, acao] = url.pathname.split('/');
   let campos;
   try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-  if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+  if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
   const hoje = hojeISO();
   const p = await propostaDaCasa(dono.casaId, id);
-  if (!p || !podeVerProposta(dono, p)) { res.writeHead(404).end(); return; }
+  if (!p || !podeVerProposta(dono, p)) { erroHtml(res, 404, 'Proposta não encontrada', 'Essa proposta não existe ou você não tem permissão para vê-la.'); return; }
   const volta = (erro) => propostaWeb(Object.assign(req, { method: 'GET' }), res, new URL(`http://x/orcamentos/${id}`), { erro });
 
   if (acao === 'cancelar') {
@@ -3008,7 +3020,7 @@ async function faturaWeb(req, res, url) {
   if (acao === 'enviar' && req.method === 'POST') {
     let campos;
     try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-    if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+    if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
     const token = await linkDaFatura(dono.casaId, id);
     const link = `${APP_URL}/f/${token}`;
     const mensagem = `Olá, ${f.cliente ?? ''}! Segue a fatura${f.parcela ? ` (parcela ${f.parcela})` : ''} da ${empresa?.negocio_nome ?? dono.negocio ?? ''}: ${dinheiroBR(f.aberto)}, vence em ${dataBR(f.vencimento)}.\n\n${link}\n\n${empresa?.pix_chave ? 'Pelo link dá para pagar com Pix.' : 'Pelo link você vê os detalhes.'}`;
@@ -3221,9 +3233,9 @@ async function financeiroWeb(req, res, url) {
   await garanteFixas(dono.casaId, hoje).catch(() => {});
   const plano = await planoDaCasa(dono.casaId, hoje);
   const m = url.pathname.match(/^\/financeiro(?:\/([a-z]+)(\.csv|\.xlsx)?)?\/?$/);
-  if (!m) { res.writeHead(404).end(); return; }
+  if (!m) { erroHtml(res, 404, 'Não encontrado', 'Essa página não existe.'); return; }
   const aba = m[1] ?? 'contas';
-  if (!ABAS_FIN.some(([k]) => k === aba)) { res.writeHead(404).end(); return; }
+  if (!ABAS_FIN.some(([k]) => k === aba)) { erroHtml(res, 404, 'Aba não encontrada', 'Essa aba do financeiro não existe.'); return; }
   // fluxo de caixa é do Plus, como no painel; o resto é de todo plano
   const recurso = aba === 'fluxo' ? 'projecao' : 'contas';
   if (!pode(plano, recurso)) {
@@ -3277,7 +3289,7 @@ async function cadastraFornecedorWeb(req, res) {
   if (!dono) return;
   let campos;
   try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-  if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+  if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
   const volta = (cad) => res.writeHead(303, { location: `/fornecedores?cad=${cad}`, 'cache-control': 'no-store' }).end();
   const nome = String(campos.get('nome') ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
   if (!nome) return volta('vazio');
@@ -3351,7 +3363,7 @@ async function avisosWeb(req, res, url) {
   if (!dono) return;
   let campos;
   try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-  if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+  if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
   if (url.pathname === '/avisos/lidos') {
     await marcaLidos(dono.casaId);
     res.writeHead(303, { location: '/painel', 'cache-control': 'no-store' }).end();
@@ -3444,7 +3456,7 @@ async function desfazerWeb(req, res, url) {
   if (!dono) return;
   let campos;
   try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-  if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+  if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
   const op = await operacaoPorId(dono.casaId, campos.get('id'));
   if (!op) return await historicoWeb(req, res, url, 'Não achei esse lançamento.');
   // desfazer o lançamento de outra pessoa é do gerente e do proprietário
@@ -3667,7 +3679,7 @@ async function senhaWeb(req, res, url) {
   const dono = await donoOuEntrar(req, res);
   if (!dono) return;
   const conta = await contaDe(dono.pessoaId);
-  if (!conta) { res.writeHead(404).end(); return; }
+  if (!conta) { erroHtml(res, 404, 'Conta não encontrada', 'Essa conta não existe ou foi removida.'); return; }
   const m = await estadoMfa(dono.pessoaId);
   const mfa = { ativo: m.ativo, feito: url.searchParams.get('mfa') };
   const mostra = (extra = {}) => html(res, paginaSenha({ conta, recuperacao: dono.recuperacao, form: tokenDoForm(req), mfa, ...extra }), cabecalhosSeguros(null));
@@ -3698,7 +3710,7 @@ async function empresasWeb(req, res, url) {
   if (req.method === 'POST') {
     let campos;
     try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-    if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+    if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
     const troca = url.pathname.match(/^\/empresas\/([0-9a-f-]{36})\/entrar$/i);
     if (troca) {
       const r = await entraNaEmpresa(dono, troca[1], req.headers['user-agent']);
@@ -3763,7 +3775,7 @@ async function gestaoWeb(req, res, url) {
     if (req.method === 'POST') {
       let campos;
       try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-      if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+      if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
       const acao = campos.get('acao');
       if (acao === 'sugeridos') { await criaCentrosSugeridos(dono.casaId); aviso = 'Centros criados e ligados às categorias.'; }
       else if (acao === 'novo') { const r = await criaCentro(dono.casaId, campos.get('nome')); if (r.erro) erro = r.erro; else aviso = 'Centro de custo criado.'; }
@@ -3775,7 +3787,7 @@ async function gestaoWeb(req, res, url) {
     const { centros, mapa } = await centrosDaCasa(dono.casaId);
     return html(res, paginaCentros({ dono, plano, centros, mapa, categorias: await categoriasDeGasto(), form: tokenDoForm(req), aviso, erro }), cabecalhosSeguros(null));
   }
-  res.writeHead(404).end();
+  erroHtml(res, 404, 'Página não encontrada', 'Essa página de centros de custo não existe.');
 }
 
 /** POST /clientes/<id>/credito — o limite de crédito do cliente (credito.js). */
@@ -3784,7 +3796,7 @@ async function creditoWeb(req, res, url) {
   if (!dono) return;
   let campos;
   try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-  if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+  if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
   const id = url.pathname.split('/')[2];
   const r = await defineLimite(dono.casaId, id, campos.get('limite'));
   // a regra de atraso vale para a empresa toda: só o proprietário ou o gerente muda
@@ -3809,7 +3821,7 @@ async function gestao2Web(req, res, url) {
   let campos = null;
   if (req.method === 'POST') {
     try { campos = new URLSearchParams((await corpoCru(req)).toString('utf8')); } catch (e) { corpoRecusado(res, e); return; }
-    if (campos.get('form') !== tokenDoForm(req)) { res.writeHead(403).end(); return; }
+    if (campos.get('form') !== tokenDoForm(req)) { erroHtml(res, 403, 'Sessão expirada', 'O formulário perdeu a validade. Recarregue a página e tente de novo.'); return; }
   }
   const form = tokenDoForm(req);
   const volta = (destino) => { res.writeHead(303, { location: destino, 'cache-control': 'no-store' }).end(); };
@@ -4088,7 +4100,7 @@ async function gestao2Web(req, res, url) {
     const [s, pedidos] = await Promise.all([sugestoes(dono.casaId, hoje), pedidosDaCasa(dono.casaId)]);
     return mostra(paginaReposicao({ dono, plano, s, pedidos, form, erro, aviso: feito === 'pedido' ? `Pedido nº ${url.searchParams.get('n')} criado.` : feito ? 'Feito.' : null }));
   }
-  res.writeHead(404).end();
+  erroHtml(res, 404, 'Página não encontrada', 'Essa página de reposição não existe.');
 }
 
 /** As rotas de gestão2 (para o despacho). */
@@ -4276,6 +4288,10 @@ const servidor = http.createServer(async (req, res) => {
     if (/^\/para\/[a-z-]{2,40}$/.test(url.pathname) && req.method === 'GET') return await siteWeb(req, res, url);
     if (url.pathname === '/comecar' && req.method === 'GET') return await comecarWeb(req, res, url);
     if (url.pathname === '/demo' && req.method === 'GET') return await demoWeb(req, res);
+    if (url.pathname === '/parceiro/contador' && req.method === 'GET') {
+      const n = randomBytes(16).toString('base64');
+      return html(res, paginaParceiroContador({ nonce: n }), cabecalhosSeguros(n));
+    }
     // a demonstração é só para ver (antes de qualquer rota que grave)
     if (temBanco() && await bloqueiaNaDemo(req, res, url)) return;
     if (url.pathname === '/robots.txt') return texto(res, robots(), 'text/plain');
@@ -4384,7 +4400,7 @@ const servidor = http.createServer(async (req, res) => {
     // /entrar/verificacao/whatsapp (código no WhatsApp) desligado em 25/11/2026: ver mfa.js
     if (temBanco() && req.method === 'POST' && url.pathname === '/conta/mfa') return await mfaWeb(req, res);
 
-    res.writeHead(404).end();
+    erroHtml(res, 404, 'Página não encontrada', 'O endereço que você acessou não existe no Zappy.');
   } catch (erro) {
     // mês fechado (fechamento.js, 059): o banco recusou e nada foi gravado —
     // a pessoa vê o porquê e o que fazer, não um erro genérico

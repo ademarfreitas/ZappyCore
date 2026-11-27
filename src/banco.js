@@ -3,6 +3,23 @@ import { createHash } from 'node:crypto';
 import { FUSO } from './data.js';
 
 /**
+ * Allowlist de nomes de tabelas que podem ser interpolados em SQL.
+ * Tabelas fora desta lista nunca aparecem em queries dinâmicas — se alguma
+ * configuração interna for corrompida ou manipulada, o erro é imediato.
+ */
+const TABELAS_PERMITIDAS = new Set([
+  'cliente', 'fornecedor', 'produto',
+  'movimento', 'venda', 'estoque_movimento',
+  'caixa_operacao', 'operacao',
+]);
+
+/** Valida um nome de tabela contra a allowlist antes de interpolar em SQL. */
+export function tabelaSegura(nome) {
+  if (!TABELAS_PERMITIDAS.has(nome)) throw new Error(`tabela não permitida: ${nome}`);
+  return nome;
+}
+
+/**
  * Conexão com o Postgres (Neon).
  *
  * Duas URLs de propósito:

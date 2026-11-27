@@ -14,10 +14,11 @@
  * com o valor de antes.
  */
 import { randomUUID } from 'node:crypto';
-import { consulta, transacao } from './banco.js';
+import { consulta, transacao, tabelaSegura } from './banco.js';
 import { cifra, decifra } from './cifra.js';
 import { estornaDaVenda } from './crm/cashback.js';
 import { estornaCredito } from './credito-cliente.js';
+import { estornaComissaoDaVenda } from './comissoes.js';
 import { guardaNumerosApagados } from './numero-venda.js';
 import { desfazNosDepositos } from './deposito.js';
 import { desfazBaixasDaOperacao } from './baixas.js';
@@ -38,7 +39,7 @@ export async function marcaOperacao(c, casaId, operacaoId) {
   if (!operacaoId) return;
   for (const tabela of ['movimento', 'venda', 'estoque_movimento']) {
     await c.query(
-      `UPDATE ${tabela} SET operacao_id = $2 WHERE casa_id = $1 AND criado_em = now() AND operacao_id IS NULL`,
+      `UPDATE ${tabelaSegura(tabela)} SET operacao_id = $2 WHERE casa_id = $1 AND criado_em = now() AND operacao_id IS NULL`,
       [casaId, operacaoId]);
   }
 }
@@ -197,6 +198,8 @@ export async function desfazOperacao(casaId, id, { doPdv = false } = {}) {
           WHERE p.vale_id = v.id AND p.forma = 'vale' AND p.casa_id = $1 AND p.venda_id = ANY($2::uuid[])`, [casaId, vendas]);
       // o cashback que a venda deu sai do saldo do cliente (o que ele já usou fica usado)
       for (const vid of vendas) await estornaDaVenda(c, casaId, vid);
+      // estorna a comissão lançada se a venda tinha vendedor e a comissão já foi lançada como conta a pagar
+      await estornaComissaoDaVenda(c, casaId, vendas);
       // venda que nasceu de orçamento aprovado: o orçamento volta a esperar resposta
       await c.query(
         `UPDATE proposta SET status = 'enviado', venda_id = NULL, respondido_em = NULL, resposta_nome = NULL, resposta_ip = NULL

@@ -4,7 +4,7 @@
  * Venda é documento, movimento é dinheiro: uma venda gera de 1 a N contas a
  * receber. Ver ERP-EMPRESA.md.
  */
-import { transacao, consulta, semAcentoSql } from './banco.js';
+import { transacao, consulta, semAcentoSql, tabelaSegura } from './banco.js';
 import { parcelas as divideEmParcelas, somaMeses } from './negocio.js';
 import { baixaNaVenda, entradaDeEstoque, achaProduto, avisoDeEstoque, EstoqueInsuficiente } from './estoque.js';
 import { creditoDoCliente, podeVenderAPrazo } from './credito.js';
@@ -38,13 +38,13 @@ export const naFrase = (v) => (Number.isInteger(Number(v)) ? String(Number(v)) :
 export async function achaOuCria(c, tabela, casaId, nome, novos = null) {
   const limpo = String(nome).replace(/\s+/g, ' ').trim();
   const achado = await c.query(
-    `SELECT id FROM ${tabela} WHERE casa_id = $1 AND ${semAcentoSql('nome')} = ${semAcentoSql('$2')} ORDER BY criado_em LIMIT 1`,
+    `SELECT id FROM ${tabelaSegura(tabela)} WHERE casa_id = $1 AND ${semAcentoSql('nome')} = ${semAcentoSql('$2')} ORDER BY criado_em LIMIT 1`,
     [casaId, limpo],
   );
   if (achado.rowCount) return achado.rows[0].id;
 
   const novo = await c.query(
-    `INSERT INTO ${tabela} (casa_id, nome) VALUES ($1, $2)
+    `INSERT INTO ${tabelaSegura(tabela)} (casa_id, nome) VALUES ($1, $2)
      ON CONFLICT (casa_id, nome) DO UPDATE SET nome = EXCLUDED.nome RETURNING id, (xmax = 0) AS criado`,
     [casaId, limpo],
   );
@@ -453,7 +453,7 @@ export async function cadastraNome(casaId, tabela, nome, telefone = null) {
   // guardado normalizado: é daqui que a cobrança monta o link do WhatsApp
   const tel = tabela === 'cliente' ? paraWhats(telefone) : null;
   return transacao(async (c) => {
-    const ja = (await c.query(`SELECT id, nome FROM ${tabela} WHERE casa_id = $1 AND ${semAcentoSql('nome')} = ${semAcentoSql('$2')} ORDER BY criado_em LIMIT 1`, [casaId, limpo])).rows[0];
+    const ja = (await c.query(`SELECT id, nome FROM ${tabelaSegura(tabela)} WHERE casa_id = $1 AND ${semAcentoSql('nome')} = ${semAcentoSql('$2')} ORDER BY criado_em LIMIT 1`, [casaId, limpo])).rows[0];
     const id = ja?.id ?? await achaOuCria(c, tabela, casaId, limpo);
     // telefone novo sobrescreve o antigo; frase sem telefone não apaga o que já havia.
     // Número que já é de OUTRO cliente não é gravado: o cadastro entra, o número não.

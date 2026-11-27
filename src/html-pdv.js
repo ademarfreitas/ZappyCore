@@ -725,7 +725,7 @@ $('#recusadas').addEventListener('click',abreRecusadas);
 var cam=$('#cam');if(!('BarcodeDetector' in window))cam.style.display='none';
 cam.addEventListener('click',function(){var m=$('#m-cam'),v=$('#cam-v');m.classList.add('aberto');var det=new BarcodeDetector({formats:['ean_13','ean_8','upc_a','upc_e','code_128']});
   navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}}).then(function(st){v.srcObject=st;v.play();var para=function(){st.getTracks().forEach(function(t){t.stop();});m.classList.remove('aberto');};
-    $('#cam-fecha').onclick=para;var le=function(){if(!m.classList.contains('aberto'))return;det.detect(v).then(function(cs){if(cs.length){para();leuCodigo(cs[0].rawValue);}else requestAnimationFrame(le);}).catch(function(){requestAnimationFrame(le);});};le();})
+    $('#cam-fecha').addEventListener('click',para);var le=function(){if(!m.classList.contains('aberto'))return;det.detect(v).then(function(cs){if(cs.length){para();leuCodigo(cs[0].rawValue);}else requestAnimationFrame(le);}).catch(function(){requestAnimationFrame(le);});};le();})
   .catch(function(){m.classList.remove('aberto');msg('Sem acesso à câmera.',true);});});
 
 // ---------------- menu "Mais" e atalhos

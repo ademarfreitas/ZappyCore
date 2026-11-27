@@ -16,7 +16,7 @@
  * a tabela não aceita dois nomes iguais na mesma empresa, e é melhor o dono
  * ver os dois e renomear do que ter um sumido dentro do outro.
  */
-import { semAcentoSql } from './banco.js';
+import { semAcentoSql, tabelaSegura } from './banco.js';
 import { paraWhats, nacional, variacoes } from './telefone.js';
 
 const TABELAS = new Set(['cliente', 'fornecedor']);
@@ -49,17 +49,17 @@ export async function casaCadastro(c, tabela, casaId, { nome, documento = null, 
   const col = 'id, nome, documento, telefone';
 
   if (doc) {
-    const r = (await c.query(`SELECT ${col} FROM ${tabela} WHERE casa_id = $1 AND documento = $2 ORDER BY criado_em LIMIT 1`, [casaId, doc])).rows[0];
+    const r = (await c.query(`SELECT ${col} FROM ${tabelaSegura(tabela)} WHERE casa_id = $1 AND documento = $2 ORDER BY criado_em LIMIT 1`, [casaId, doc])).rows[0];
     if (r) return { achado: r, por: 'documento' };
   }
   if (formas.length) {
-    const r = (await c.query(`SELECT ${col} FROM ${tabela} WHERE casa_id = $1 AND telefone = ANY($2::text[]) ORDER BY criado_em LIMIT 1`, [casaId, formas])).rows[0];
+    const r = (await c.query(`SELECT ${col} FROM ${tabelaSegura(tabela)} WHERE casa_id = $1 AND telefone = ANY($2::text[]) ORDER BY criado_em LIMIT 1`, [casaId, formas])).rows[0];
     // achado pelo telefone, mas com OUTRO CPF: não é a mesma pessoa (número que trocou de dono)
     if (r && !(doc && r.documento && r.documento !== doc)) return { achado: r, por: 'telefone' };
   }
   const limpo = String(nome ?? '').replace(/\s+/g, ' ').trim();
   const r = (await c.query(
-    `SELECT ${col} FROM ${tabela} WHERE casa_id = $1 AND ${semAcentoSql('nome')} = ${semAcentoSql('$2')} ORDER BY criado_em LIMIT 1`,
+    `SELECT ${col} FROM ${tabelaSegura(tabela)} WHERE casa_id = $1 AND ${semAcentoSql('nome')} = ${semAcentoSql('$2')} ORDER BY criado_em LIMIT 1`,
     [casaId, limpo])).rows[0];
   if (r) {
     const outroDoc = doc && r.documento && r.documento !== doc;
@@ -74,7 +74,7 @@ export async function casaCadastro(c, tabela, casaId, { nome, documento = null, 
 async function nomeLivre(c, tabela, casaId, nome) {
   for (let n = 2; n < 100; n++) {
     const tenta = `${nome.slice(0, 190)} (${n})`;
-    const ja = await c.query(`SELECT 1 FROM ${tabela} WHERE casa_id = $1 AND ${semAcentoSql('nome')} = ${semAcentoSql('$2')}`, [casaId, tenta]);
+    const ja = await c.query(`SELECT 1 FROM ${tabelaSegura(tabela)} WHERE casa_id = $1 AND ${semAcentoSql('nome')} = ${semAcentoSql('$2')}`, [casaId, tenta]);
     if (!ja.rowCount) return tenta;
   }
   throw new Error('nomes repetidos demais');

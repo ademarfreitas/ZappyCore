@@ -24,7 +24,7 @@
  * é sempre uma ADIÇÃO, confirmada com a conta na tela (30 + 20 = 50), e a outra
  * opção é não mexer no estoque. Baixar estoque é outra operação, com motivo.
  */
-import { consulta, transacao, semAcentoSql } from './banco.js';
+import { consulta, transacao, semAcentoSql, tabelaSegura } from './banco.js';
 import { paraWhats, bonito } from './telefone.js';
 import { documentoValido, documentoBonito } from './empresa.js';
 import { achaProduto, cadastraProduto, entradaDeEstoque, contagemDeEstoque } from './estoque.js';
@@ -173,7 +173,7 @@ export function validaCadastro(qual, entrada) {
 export async function cadastraPessoa(casaId, qual, dados, { limite = Infinity, jaTem = 0 } = {}) {
   const f = FORMULARIOS[qual];
   const ja = (await consulta(
-    `SELECT id, nome FROM ${f.tabela} WHERE casa_id = $1 AND ${semAcentoSql('nome')} = ${semAcentoSql('$2')}
+    `SELECT id, nome FROM ${tabelaSegura(f.tabela)} WHERE casa_id = $1 AND ${semAcentoSql('nome')} = ${semAcentoSql('$2')}
      ORDER BY criado_em LIMIT 1`, [casaId, dados.nome])).rows[0];
   if (!ja && jaTem >= limite) return { cheio: true, nome: dados.nome };
 
@@ -187,12 +187,12 @@ export async function cadastraPessoa(casaId, qual, dados, { limite = Infinity, j
   const campos = ['telefone', 'documento', 'observacao', 'endereco', 'cidade', 'uf'].filter((k) => dados[k] !== null && dados[k] !== undefined);
   if (campos.length) {
     await consulta(
-      `UPDATE ${f.tabela} SET ${campos.map((k, i) => `${k} = $${i + 3}`).join(', ')}
+      `UPDATE ${tabelaSegura(f.tabela)} SET ${campos.map((k, i) => `${k} = $${i + 3}`).join(', ')}
         WHERE casa_id = $1 AND ${semAcentoSql('nome')} = ${semAcentoSql('$2')}`,
       [casaId, dados.nome, ...campos.map((k) => dados[k])]);
   }
   const id = ja?.id ?? (await consulta(
-    `SELECT id FROM ${f.tabela} WHERE casa_id = $1 AND ${semAcentoSql('nome')} = ${semAcentoSql('$2')} ORDER BY criado_em LIMIT 1`,
+    `SELECT id FROM ${tabelaSegura(f.tabela)} WHERE casa_id = $1 AND ${semAcentoSql('nome')} = ${semAcentoSql('$2')} ORDER BY criado_em LIMIT 1`,
     [casaId, dados.nome])).rows[0]?.id;
   return { novo: !ja, nome: ja?.nome ?? dados.nome, id };
 }
