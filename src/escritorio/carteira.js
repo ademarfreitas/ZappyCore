@@ -66,8 +66,10 @@ export const nomeDeArquivo = (t) => String(t ?? 'empresa').normalize('NFD').repl
 
 /** A carteira em CSV (";" e UTF-8 com BOM, como o resto do pacote), com as fórmulas neutralizadas. */
 export function csvDaCarteira(linhas, chave) {
-  const cab = ['Empresa', 'CNPJ/CPF', 'Regime', 'Mês', 'Situação', 'Receita do mês', 'Resultado', 'DAS estimado', 'Pendências', 'Itens do checklist', 'O que falta'];
+  const cab = ['Empresa', 'CNPJ/CPF', 'Regime', 'Mês', 'Situação', 'Receita do mês', 'Resultado', 'DAS estimado', 'Pendências', 'Itens do checklist', 'O que falta',
+    'Limite do regime', 'Pedidos de documento em aberto'];
   const corpo = linhas.map((l) => [l.empresa, l.cnpj ?? '', REGIMES[l.regime] ?? l.regime ?? '', chave, SITUACOES[l.situacao]?.rotulo ?? l.situacao,
-    l.receita ?? null, l.resultado ?? null, l.das ?? null, l.pendencias ?? 0, l.checklistPendentes ?? 0, (l.falta ?? []).join(' | ')]);
+    l.receita ?? null, l.resultado ?? null, l.das ?? null, l.pendencias ?? 0, l.checklistPendentes ?? 0, (l.falta ?? []).join(' | '),
+    l.alerta?.texto ?? '', (l.pedidosAbertos ?? 0) + (l.pedidosRespondidos ?? 0)]);
   return `﻿${[cab, ...corpo].map((r) => r.map(celulaCsv).join(';')).join('\r\n')}\r\n`;
 }

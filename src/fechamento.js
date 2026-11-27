@@ -90,6 +90,9 @@ export async function fechaMes(casaId, chave, hoje, { pessoaId = null, porContad
      ON CONFLICT (casa_id, mes) DO NOTHING`, [casaId, `${chave}-01`, pessoaId, porContador]);
   if (!r.rowCount) return { erro: `${nomeDoMes(chave)} já estava fechado.` };
   await audita(casaId, { pessoaId, entidade: 'periodo', entidadeId: chave, acao: 'fechar', depois: { mes: chave, fechado: true, porContador }, canal });
+  // o retrato dos números no fechamento (contabil/retrato.js): se o dono reabrir e mudar, o contador fica sabendo.
+  // import dinâmico: retrato.js usa a apuração, que não deve ser carregada por quem só fecha/reabre
+  await import('./contabil/retrato.js').then((m) => m.guardaRetrato(casaId, chave)).catch((e) => console.error('retrato do mês:', e.message));
   return { ok: true };
 }
 

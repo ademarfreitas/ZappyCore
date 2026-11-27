@@ -58,7 +58,7 @@ for (let i = 0; i < 6; i++) acima = acimaDoLimite(chave, 5, 1);
 confere('limite: o sexto pedido passa do teto de 5', acima && !acimaDoLimite(`${chave}x`, 5, 1));
 
 console.log('\nescopos');
-confere('lista fechada de 4 escopos; padrão ver + pacote', ESCOPOS.length === 4 && ESCOPOS_PADRAO.join() === 'ver,pacote' && ESCOPOS.every(escopoValido) && !escopoValido('reabrir') && !escopoValido(undefined));
+confere('lista fechada de 5 escopos (fiscal desde a 079); padrão ver + pacote', ESCOPOS.join() === 'ver,pacote,fiscal,mapa,fechar' && ESCOPOS_PADRAO.join() === 'ver,pacote' && ESCOPOS.every(escopoValido) && !escopoValido('reabrir') && !escopoValido(undefined));
 confere('normaliza escopos de formulário: descarta o inválido, sem repetição, na ordem', normalizaEscopos(['fechar', 'reabrir', 'ver', 'ver']).join() === 'ver,fechar' && normalizaEscopos(undefined).length === 0 && normalizaEscopos('pacote').join() === 'pacote');
 
 console.log('\na tabela de rotas');

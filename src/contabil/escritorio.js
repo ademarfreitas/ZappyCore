@@ -22,6 +22,8 @@ import {
 import { procuraEscritorioPorCodigo, pedeAoEscritorio, revogaTodos } from '../escritorio/vinculo.js';
 import { fechamentoDoMes } from './apuracao.js';
 import { checklistDoMes, mesEstaFechado } from '../fechamento.js';
+import { alertaDaEmpresa } from './limites.js';
+import { mudouDepoisDeFechar } from './retrato.js';
 
 export { MAXIMO_NO_ZIP, SITUACOES, FILTROS, situacaoDaEmpresa, mesDaCarteira, filtraCarteira, contaCarteira, nomeDeArquivo, csvDaCarteira };
 
@@ -40,17 +42,32 @@ export const desconectaEscritorio = revogaTodos;
 
 // ------------------------------------------------------------------ a linha da empresa no mês
 
-/** Uma empresa no mês: a situação e os números da linha da carteira. */
-export async function linhaDaEmpresa(e, chave, hoje) {
+/**
+ * Uma empresa no mês: a situação e os números da linha da carteira.
+ * `pedidos` = { abertos, respondidos } dos pedidos de documento deste escritório
+ * (contabil/pedidos.js); o alerta de limite (limites.js) e "mudou depois de
+ * fechado" (retrato.js) entram no que falta.
+ */
+export async function linhaDaEmpresa(e, chave, hoje, { pedidos = null } = {}) {
   try {
     const [f, checklist, fechado] = await Promise.all([fechamentoDoMes(e.id, chave), checklistDoMes(e.id, chave), mesEstaFechado(e.id, chave)]);
-    const altas = f.pendencias.filter((p) => p.nivel === 'alto').length;
-    const falta = [...checklist.itens.filter((i) => i.n > 0).map((i) => `${i.rotulo} (${i.n})`), ...f.pendencias.map((p) => p.titulo)];
+    const [alerta, mudou] = await Promise.all([
+      alertaDaEmpresa(e.id, f.cfg.regime, chave).catch(() => null),
+      mudouDepoisDeFechar(e.id, chave, f).catch(() => null),
+    ]);
+    const altas = f.pendencias.filter((p) => p.nivel === 'alto').length + (mudou ? 1 : 0);
+    const abertos = pedidos?.abertos ?? 0, respondidos = pedidos?.respondidos ?? 0;
+    const falta = [
+      ...(mudou ? [`Mudou depois de fechado: ${mudou.diferencas.map((d) => d.rotulo.toLowerCase()).join(', ')}`] : []),
+      ...(respondidos ? [`O cliente respondeu ${respondidos} pedido(s) de documento`] : []),
+      ...(abertos ? [`${abertos} pedido(s) de documento esperando o cliente`] : []),
+      ...checklist.itens.filter((i) => i.n > 0).map((i) => `${i.rotulo} (${i.n})`), ...f.pendencias.map((p) => p.titulo)];
+    const pendentesDoChecklist = checklist.pendentes + (abertos || respondidos ? 1 : 0);
     return {
       ...e, regime: f.cfg.regime, receita: cent(f.receitas.total), resultado: cent(f.resultado),
       das: f.simples ? cent(f.simples.dasEstimado) : null, pendencias: f.pendencias.length, altas,
-      checklistPendentes: checklist.pendentes, falta, fechado,
-      situacao: situacaoDaEmpresa({ fechado, chave, hoje, checklistPendentes: checklist.pendentes, altas }),
+      checklistPendentes: pendentesDoChecklist, falta, fechado, alerta, mudou: !!mudou, pedidosAbertos: abertos, pedidosRespondidos: respondidos,
+      situacao: situacaoDaEmpresa({ fechado, chave, hoje, checklistPendentes: pendentesDoChecklist, altas }),
     };
   } catch (err) {
     console.error(`carteira do contador (${e.id}):`, err.message);

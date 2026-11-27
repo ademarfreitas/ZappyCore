@@ -19,6 +19,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { consulta } from '../banco.js';
 import { leNotaXml } from './nota-xml.js';
+import { guardaXmlDaCompra } from '../contabil/fiscal-pacote.js';
 import { previaDaNota, validaEscolhas, importaNota, notasImportadas } from './entrada.js';
 import { chaveDoProduto } from '../estoque.js';
 import { depositosDaCasa } from '../deposito.js';
@@ -154,7 +155,11 @@ export function rotasDeCompras(d) {
         limiteProdutos: dono.plano?.limites?.produtos ?? Infinity, pedidoId, despesasExtras, depositoId: f.get('deposito') || null, sha256: g.sha256,
         usarCredito: podeContas && f.get('credito') === '1' });
       if (r.erro) { await confere(req, res, dono, { nota, previa: f.get('previa'), pedidoId, erros: [r.erro], valores, despesasExtras }); return true; }
-      if (r.ok) await consulta('DELETE FROM nota_compra_previa WHERE id = $1 AND casa_id = $2', [f.get('previa'), dono.casaId]);
+      if (r.ok) {
+        // o XML fica com a nota: o contador recebe no pacote fiscal (fiscal-pacote.js)
+        await guardaXmlDaCompra(dono.casaId, nota.chave, g.xml).catch((e) => console.error('xml da compra:', e.message));
+        await consulta('DELETE FROM nota_compra_previa WHERE id = $1 AND casa_id = $2', [f.get('previa'), dono.casaId]);
+      }
       pagina(res, (n) => paginaNotaFeita({ dono, plano: dono.plano, nonce: n, r }));
       return true;
     }

@@ -294,7 +294,7 @@ try {
   const pasta = new URL('../src/escritorio/', import.meta.url);
   const arquivos = readdirSync(pasta).filter((f) => f.endsWith('.js'));
   // módulos de DADO de empresa; html-*, planilha, fiscal/zip e contabil/regras (regras puras) não leem dado
-  const MODULOS_DE_DADOS = /from\s+['"][^'"]*(contabil\/(apuracao|pacote|mapa|escritorio|web)|\/fechamento|\/apuracao|\/estoque|\/financeiro|\/venda|\/movimento|\/mapa-contabil)[^'"]*['"]/;
+  const MODULOS_DE_DADOS = /from\s+['"][^'"]*(contabil\/(apuracao|pacote|mapa|escritorio|web|fiscal-pacote|exportacao|pedidos|retrato|limites)|\/fechamento|\/apuracao|\/estoque|\/financeiro|\/venda|\/movimento|\/mapa-contabil)[^'"]*['"]/;
   const infratores = arquivos.filter((f) => f !== 'dados.js' && MODULOS_DE_DADOS.test(readFileSync(new URL(f, pasta), 'utf8')));
   confere('nenhum arquivo de src/escritorio/ além de dados.js importa módulo de dados de empresa', infratores.length === 0, infratores.join());
   const comCasaId = arquivos.filter((f) => !['autoriza.js', 'trilha.js', 'vinculo.js'].includes(f) && /casa_id/.test(readFileSync(new URL(f, pasta), 'utf8')));
@@ -304,7 +304,7 @@ try {
   confere('toda função do gateway recebe o selo como primeiro argumento e o confere', exportadas.length >= 6 && exportadas.every((n) => new RegExp(`function ${n}\\(sel[^)]*\\) \\{\\n  exige\\(sel,`).test(fonteDados)), exportadas.join());
   confere('o gateway grava a trilha ANTES de chamar o módulo de dados (ordem no código)', exportadas.every((n) => {
     const corpo = fonteDados.slice(fonteDados.indexOf(`function ${n}(`)).split(/\nexport /)[0];
-    return corpo.indexOf('await trilha(') > -1 && corpo.indexOf('await trilha(') < corpo.search(/fechamentoDoMes|pacoteDoMes|mapaDaCasa|salvaMapa|fechaMes|FROM casa/);
+    return corpo.indexOf('await trilha(') > -1 && corpo.indexOf('await trilha(') < corpo.search(/fechamentoDoMes|pacoteDoMes|mapaDaCasa|salvaMapa|fechaMes|FROM casa|pacoteFiscal|lancamentosContabeis|criaPedido|fechaPedido\(/);
   }));
 
   console.log('\nas entradas na trilha (servidor)');

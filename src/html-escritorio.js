@@ -6,6 +6,7 @@
 import { esc, moldura } from './html.js';
 import { documentoBonito } from './empresa.js';
 import { SITUACOES, FILTROS } from './escritorio/carteira.js';
+import { ROTULO_ESCOPO, rotuloDoEscopo, PERFIS_DE_ACESSO, perfilDosEscopos } from './escritorio/escopos.js';
 
 const ESTILO = `
 .ec{max-width:460px;margin:40px auto;padding:0 16px}
@@ -97,7 +98,7 @@ export function paginaEntrarEscritorio({ erro = null, valor = '', nonce = null }
     <label>Senha<input name="senha" type="password" autocomplete="current-password" maxlength="200" required></label>
     <button class="bt" type="submit">Continuar</button>
   </form>
-  <p class="dica" style="margin-top:12px">Depois da senha, o código do app autenticador. Escritório novo? <a href="/escritorio/cadastro">Cadastrar</a>. Esqueceu a senha ou perdeu o celular? Fale com o administrador do seu escritório ou com a equipe do Zappy Core.</p>
+  <p class="dica" style="margin-top:12px">Depois da senha, o código do app autenticador. Escritório novo? <a href="/escritorio/cadastro">Cadastrar</a>. Perdeu o celular? Use um código de recuperação. Esqueceu a senha? O administrador do seu escritório zera o acesso em <i>Equipe</i> e lhe entrega um link para criar outra (o administrador sem acesso fala com a equipe do Zappy Core).</p>
 </section>`, nonce);
 }
 
@@ -149,7 +150,7 @@ export function paginaCodigosEscritorio({ codigos, nonce = null } = {}) {
 /** A barra de cima: quem está logado e o menu do ambiente. */
 export function barraDoEscritorio(u, form) {
   return `<div class="topo"><div><b>${esc(u.escritorioNome)}</b> · ${esc(u.nome)} (${esc(u.perfil)})</div>
-  <nav class="menu"><a href="/escritorio">Carteira</a><a href="/escritorio/pedir">Pedir acesso</a><a href="/escritorio/conta">Minha conta</a></nav>
+  <nav class="menu"><a href="/escritorio">Carteira</a><a href="/escritorio/pedir">Pedir acesso</a>${u.perfil === 'admin' ? '<a href="/escritorio/equipe">Equipe</a>' : ''}<a href="/escritorio/conta">Minha conta</a></nav>
   <form method="post" action="/escritorio/sair">${campoForm(form)}<button class="bt2" type="submit">Sair</button></form></div>`;
 }
 const barra = barraDoEscritorio;
@@ -157,8 +158,7 @@ const barra = barraDoEscritorio;
 const dataBR = (d) => (d ? new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '—');
 const reais = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const nomeDoMes = (mes) => new Date(`${mes}-15T12:00:00Z`).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-const ROTULO_ESCOPO = { ver: 'ver os números do mês', pacote: 'baixar o pacote e o relatório do MEI', mapa: 'trocar o plano de contas', fechar: 'fechar o mês' };
-export const rotuloDoEscopo = (e) => ROTULO_ESCOPO[e] ?? e;
+export { rotuloDoEscopo };
 const COR_SITUACAO = { pendente: '#A8380A', pronto: '#0B6B3A', aberto: '#5B6576', fechado: '#1F3A5F', erro: '#A8380A' };
 const etiqueta = (s) => `<span class="pc-et" style="color:${COR_SITUACAO[s] ?? '#5B6576'};border-color:currentColor">${esc(SITUACOES[s]?.rotulo ?? s)}</span>`;
 
@@ -178,9 +178,9 @@ function tabelaDaCarteira(linhas, chave) {
     const lista = falta.length
       ? `<ul class="pc-falta">${falta.slice(0, 3).map((x) => `<li>${esc(x)}</li>`).join('')}${falta.length > 3 ? `<li class="dica">e mais ${falta.length - 3}</li>` : ''}</ul>`
       : '<span class="dica">nada</span>';
-    const pacote = (l.escopos ?? []).includes('pacote') ? `<a class="bt2" href="/escritorio/empresas/${esc(l.id)}/pacote.zip?mes=${esc(chave)}">Pacote</a>` : '';
+    const pacote = `${(l.escopos ?? []).includes('pacote') ? `<a class="bt2" href="/escritorio/empresas/${esc(l.id)}/pacote.zip?mes=${esc(chave)}">Pacote</a>` : ''}${(l.escopos ?? []).includes('fiscal') ? `<a class="bt2" href="/escritorio/empresas/${esc(l.id)}/fiscal.zip?mes=${esc(chave)}">Notas</a>` : ''}`;
     return `<tr>
-      <td data-r="Empresa"><b>${esc(l.empresa)}</b>${l.cnpj ? `<div class="dica">${esc(documentoBonito(l.cnpj) ?? l.cnpj)}</div>` : ''}</td>
+      <td data-r="Empresa"><b>${esc(l.empresa)}</b>${l.cnpj ? `<div class="dica">${esc(documentoBonito(l.cnpj) ?? l.cnpj)}</div>` : ''}${l.alerta ? `<div style="font-size:12px;margin-top:3px;color:${l.alerta.nivel === 'urgente' ? '#A8380A' : '#8A5A00'}">${esc(l.alerta.texto)}</div>` : ''}</td>
       <td data-r="Situação">${etiqueta(l.situacao)}</td>
       <td data-r="Receita" class="d">${l.receita === undefined ? '—' : reais(l.receita)}</td>
       <td data-r="DAS estimado" class="d">${l.das === null || l.das === undefined ? '—' : reais(l.das)}</td>
@@ -243,8 +243,11 @@ export function paginaPedirAcesso({ u, form, erro = null, enviado = null, valor 
   <form method="post" action="/escritorio/pedir">${campoForm(form)}
     <label>CNPJ das empresas<textarea name="cnpjs" rows="4" maxlength="600" style="border:1px solid var(--borda);border-radius:8px;padding:10px;font-size:15px" required>${esc(valor)}</textarea></label>
     <fieldset style="border:1px solid var(--borda);border-radius:8px;padding:10px 12px"><legend class="dica">O que você quer poder fazer (o titular pode reduzir)</legend>
+      ${Object.entries(PERFIS_DE_ACESSO).map(([k, p]) => `<label class="ck"><input type="radio" name="perfil" value="${k}"${perfilDosEscopos(escopos) === k ? ' checked' : ''}><span><b>${esc(p.nome)}</b>: ${esc(p.explica)}</span></label>`).join('')}
+      <label class="ck"><input type="radio" name="perfil" value=""${perfilDosEscopos(escopos) ? '' : ' checked'}><span><b>Escolher abaixo</b></span></label>
       <label class="ck"><input type="checkbox" name="escopos" value="ver" checked disabled><input type="hidden" name="escopos" value="ver"><span>${esc(ROTULO_ESCOPO.ver)}</span></label>
       <label class="ck"><input type="checkbox" name="escopos" value="pacote"${marca('pacote')}><span>${esc(ROTULO_ESCOPO.pacote)}</span></label>
+      <label class="ck"><input type="checkbox" name="escopos" value="fiscal"${marca('fiscal')}><span>${esc(ROTULO_ESCOPO.fiscal)}</span></label>
       <label class="ck"><input type="checkbox" name="escopos" value="mapa"${marca('mapa')}><span>${esc(ROTULO_ESCOPO.mapa)}</span></label>
       <label class="ck"><input type="checkbox" name="escopos" value="fechar"${marca('fechar')}><span>${esc(ROTULO_ESCOPO.fechar)}</span></label></fieldset>
     <button class="bt" type="submit">Enviar o pedido</button>
@@ -284,8 +287,8 @@ export function paginaConviteEscritorio({ dados = null, u = null, form = '', tok
  * tela do dono, paginaContador): a barra de cima e, embaixo, a equipe (só o
  * admin atribui) e o encerramento do vínculo.
  */
-export function blocosDaEmpresaNoEscritorio({ u, form, casa, equipe = [], podeEncerrar = false, aviso: av = null, erro = null }) {
-  const topo = `${barra(u, form)}<div class="topo" style="margin:0 0 8px"><a href="/escritorio">← Carteira</a></div>${aviso(av)}${alerta(erro)}`;
+export function blocosDaEmpresaNoEscritorio({ u, form, casa, equipe = [], podeEncerrar = false, aviso: av = null, erro = null, mes = null, escopos = [], extras = null }) {
+  const topo = `${barra(u, form)}<div class="topo" style="margin:0 0 8px"><a href="/escritorio">← Carteira</a></div>${aviso(av)}${alerta(erro)}${extras ? painelDoContador({ form, casa, mes, escopos, ...extras }) : ''}`;
   const atribuicao = u.perfil === 'admin'
     ? `<section class="cx"><h2 style="margin-top:0">Quem do escritório cuida desta empresa</h2>
       <div class="dica">Administradores e contadores veem todas as empresas do escritório; o auxiliar vê só as que forem atribuídas a ele.</div>
@@ -331,4 +334,110 @@ ${aviso(av)}
   <form method="post" action="/escritorio/conta/encerrar" style="margin-top:10px">${campoForm(form)}<button class="bt2" type="submit">Encerrar as outras sessões</button></form>
   <div class="dica" style="margin-top:8px">A sessão dura 12 horas.</div>
 </section>`, nonce, true);
+}
+
+// ------------------------------------------------------------ onda 1: arquivos, notas, alertas, pedidos, equipe
+
+const horaBR = (d) => (d ? new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }) : '—');
+const ESTADO_PEDIDO = { aberto: 'esperando a empresa', respondido: 'a empresa respondeu', resolvido: 'resolvido', cancelado: 'cancelado' };
+const COR_ALERTA = { urgente: '#A8380A', atencao: '#8A5A00', ok: '#0B6B3A' };
+
+/**
+ * O painel do contador no topo da tela da empresa: o alerta de limite, "mudou
+ * depois de fechado", os arquivos para o sistema contábil, as notas e os
+ * pedidos de documento. Só os botões que o escopo permite.
+ */
+export function painelDoContador({ form, casa, mes, escopos = [], alerta: al = null, mudou = null, pedidos = [], contasNaoNumericas = [], erroPedido = null }) {
+  const base = `/escritorio/empresas/${esc(casa)}`;
+  const q = `mes=${esc(mes)}`;
+  const partes = [];
+  if (al) partes.push(`<div class="alerta-f ${al.nivel === 'urgente' ? 'urgente' : 'info'}" role="status" style="margin-bottom:12px;border-left:4px solid ${COR_ALERTA[al.nivel] ?? '#5B6576'}"><div><b>Limite do regime</b> ${esc(al.texto)}</div></div>`);
+  if (mudou) {
+    partes.push(`<div class="alerta-f urgente" role="alert" style="margin-bottom:12px"><div><b>Os números mudaram depois do fechamento de ${esc(horaBR(mudou.fechadoEm))}</b>
+      ${mudou.diferencas.map((d) => `${esc(d.rotulo)}: ${d.campo === 'lancamentos' ? `${d.antes} → ${d.agora}` : `${esc(reais(d.antes))} → ${esc(reais(d.agora))}`}`).join(' · ')}.
+      O dono reabriu o mês e mexeu. Confira antes de entregar de novo.</div></div>`);
+  }
+  const arquivos = [];
+  if (escopos.includes('pacote')) {
+    arquivos.push(`<a class="bt2" href="${base}/lancamentos?sistema=dominio&${q}">Domínio (.txt)</a>`,
+      `<a class="bt2" href="${base}/lancamentos?sistema=alterdata&${q}">Alterdata (.txt)</a>`,
+      `<a class="bt2" href="${base}/lancamentos?sistema=generico&${q}">Questor, Contmatic e outros (.csv)</a>`);
+  }
+  if (escopos.includes('fiscal')) arquivos.push(`<a class="bt2" href="${base}/fiscal.zip?${q}">Notas fiscais e conferência (.zip)</a>`);
+  if (arquivos.length) {
+    partes.push(`<section class="cx"><h2 style="margin-top:0">Arquivos para o seu sistema</h2>
+      <div class="pc-barra">${arquivos.join('')}</div>
+      ${escopos.includes('pacote') ? `<div class="dica">Os lançamentos do mês com conta débito e crédito, no plano de contas desta empresa. No Domínio: Utilitários &gt; Importação &gt; Importação Padrão &gt; "Leiaute Domínio Sistemas com Separador". Na Alterdata: Lançamentos &gt; Importação Financeira &gt; "Importação Personalizada - Texto".</div>` : ''}
+      ${escopos.includes('pacote') && contasNaoNumericas.length ? `<div class="dica" style="color:#8A5A00;margin-top:6px">O Domínio importa pela conta reduzida (só números). Este plano ainda tem ${contasNaoNumericas.length} conta(s) como ${esc(contasNaoNumericas.slice(0, 3).join(', '))}${escopos.includes('mapa') ? `: troque em <a href="${base}/mapa?${q}">Plano de contas</a>` : ''}.</div>` : ''}
+      ${escopos.includes('fiscal') ? '<div class="dica" style="margin-top:6px">O ZIP fiscal traz os XML de saída e de entrada e uma conferência: falha na numeração, contingência não transmitida, notas denegadas e vendas sem nota.</div>' : ''}
+    </section>`);
+  }
+  const abertos = pedidos.filter((p) => p.estado === 'aberto' || p.estado === 'respondido');
+  const resolvidos = pedidos.filter((p) => p.estado === 'resolvido').slice(0, 5);
+  const linhaPedido = (p) => `<div class="pc-par"><div style="flex:1;min-width:240px"><b>${esc(p.texto)}</b>
+      <div class="dica">${esc(ESTADO_PEDIDO[p.estado] ?? p.estado)} · pedido por ${esc(p.usuario_nome)} em ${esc(horaBR(p.criado_em))}${p.mes ? ` · mês ${esc(p.mes)}` : ''}${p.prazo ? ` · prazo ${esc(dataBR(p.prazo))}` : ''}${p.visto_em ? ` · visto pela empresa em ${esc(horaBR(p.visto_em))}` : ' · a empresa ainda não viu'}</div>
+      ${p.resposta ? `<div style="margin-top:4px;font-size:13.5px"><span class="dica">Resposta (${esc(horaBR(p.respondido_em))}):</span> ${esc(p.resposta)}</div>` : ''}</div>
+      ${p.estado === 'aberto' || p.estado === 'respondido' ? `<div class="pc-acoes"><form method="post" action="${base}/pedidos/resolver" style="margin:0">${campoForm(form)}<input type="hidden" name="pedido" value="${esc(p.id)}"><input type="hidden" name="mes" value="${esc(mes)}"><button class="bt2" type="submit">Resolvido</button></form>
+        <form method="post" action="${base}/pedidos/resolver" style="margin:0">${campoForm(form)}<input type="hidden" name="pedido" value="${esc(p.id)}"><input type="hidden" name="acao" value="cancelar"><input type="hidden" name="mes" value="${esc(mes)}"><button class="bt2" type="submit">Cancelar</button></form></div>` : ''}</div>`;
+  partes.push(`<section class="cx" id="pedidos"><h2 style="margin-top:0">Pedidos de documento</h2>
+    <div class="dica">Peça à empresa o que falta (nota, extrato, explicação). Ela vê em <i>Contador e impostos</i>, responde ali, e você vê quando ela abriu. No lugar do WhatsApp.</div>
+    ${alerta(erroPedido)}
+    <form method="post" action="${base}/pedidos" style="margin-top:8px">${campoForm(form)}<input type="hidden" name="mes" value="${esc(mes)}">
+      <label>O que você precisa<input name="texto" maxlength="1000" required placeholder="Ex.: a nota da despesa de R$ 1.250,00 do dia 12 (Aluguel)"></label>
+      <label style="max-width:220px">Prazo (opcional)<input name="prazo" type="date"></label>
+      <button class="bt" type="submit">Pedir à empresa</button></form>
+    ${abertos.length ? `<h3 style="margin:14px 0 4px;font-size:15px">Em aberto (${abertos.length})</h3>${abertos.map(linhaPedido).join('')}` : ''}
+    ${resolvidos.length ? `<h3 style="margin:14px 0 4px;font-size:15px">Resolvidos recentes</h3>${resolvidos.map(linhaPedido).join('')}` : ''}
+  </section>`);
+  return partes.join('');
+}
+
+/** GET /escritorio/equipe (só o admin). */
+export function paginaEquipeEscritorio({ u, form, equipe = [], convites = [], link = null, erros = {}, aviso: av = null, erro = null, nonce = null } = {}) {
+  const perfis = { admin: 'Administrador', contador: 'Contador', auxiliar: 'Auxiliar (só as empresas atribuídas)' };
+  const opcoes = (atual) => Object.entries(perfis).map(([k, r]) => `<option value="${k}"${k === atual ? ' selected' : ''}>${esc(r)}</option>`).join('');
+  const linhas = equipe.map((p) => {
+    const eu = p.id === u.id;
+    const situacao = !p.ativo ? 'desativado' : !p.tem_senha ? 'esperando criar a senha' : !p.mfa ? 'sem o app ativado' : `último acesso ${horaBR(p.ultimo_acesso_em)}`;
+    return `<div class="pc-par"><div style="flex:1;min-width:220px"><b>${esc(p.nome)}</b>${eu ? ' <span class="dica">(você)</span>' : ''}<div class="dica">${esc(p.email)} · ${esc(perfis[p.perfil] ?? p.perfil)} · ${esc(situacao)}${p.perfil === 'auxiliar' ? ` · ${p.empresas} empresa(s) atribuída(s)` : ''}</div></div>
+      ${eu ? '' : `<div class="pc-acoes">
+        <form method="post" action="/escritorio/equipe/${esc(p.id)}/mudar" style="margin:0;flex-direction:row;gap:6px">${campoForm(form)}<select name="perfil" style="height:36px">${opcoes(p.perfil)}</select><button class="bt2" type="submit">Trocar perfil</button></form>
+        ${p.ativo ? `<form method="post" action="/escritorio/equipe/${esc(p.id)}/zerar" style="margin:0">${campoForm(form)}<button class="bt2" type="submit">Zerar senha e app</button></form>` : ''}
+        <form method="post" action="/escritorio/equipe/${esc(p.id)}/mudar" style="margin:0">${campoForm(form)}<input type="hidden" name="ativo" value="${p.ativo ? 'nao' : 'sim'}"><button class="bt2" type="submit">${p.ativo ? 'Desativar' : 'Reativar'}</button></form></div>`}</div>`;
+  }).join('');
+  return pagina('Equipe · escritório', `${barra(u, form)}
+<h1 style="margin:4px 0 10px;font-size:22px">Equipe do escritório</h1>
+${aviso(av)}${alerta(erro)}
+${link ? `<section class="cx" role="status"><h2 style="margin-top:0">Link para ${esc(link.para)}</h2>
+  <div class="dica">Entregue este link à pessoa (e-mail, mensagem). Vale por 7 dias e uma vez só. Ela cria a senha e, em seguida, ativa o app autenticador. <b>O link não aparece de novo.</b></div>
+  <div class="seg" style="margin-top:8px;text-align:left">${esc(link.url)}</div></section>` : ''}
+<section class="cx"><h2 style="margin-top:0">Pessoas</h2>${linhas || '<div class="dica">Só você por enquanto.</div>'}
+  <div class="dica" style="margin-top:8px">Zerar apaga a senha, o app e os códigos de recuperação da pessoa e encerra as sessões dela; você recebe um link para ela recomeçar. Ninguém zera o próprio acesso.</div></section>
+<section class="cx"><h2 style="margin-top:0">Convidar alguém</h2>
+  <form method="post" action="/escritorio/equipe/convidar">${campoForm(form)}
+    <label>E-mail (vira o login)<input name="email" type="email" maxlength="120" required>${campoErro(erros, 'email')}</label>
+    <label>Perfil<select name="perfil">${opcoes('contador')}</select>${campoErro(erros, 'perfil')}</label>
+    <button class="bt" type="submit">Gerar o link de convite</button></form>
+  ${convites.length ? `<div class="dica" style="margin-top:10px">Links ainda abertos: ${convites.map((c) => `${esc(c.alvo ? `recomeço de ${c.alvo}` : c.email)} (até ${esc(dataBR(c.expira_em))})`).join('; ')}.</div>` : ''}
+</section>`, nonce, true);
+}
+
+/** GET/POST /escritorio/acesso/<token>: criar a senha pelo link do administrador. */
+export function paginaAcessoColaborador({ dados = null, token = '', erros = {}, nonce = null } = {}) {
+  if (!dados) {
+    return pagina('Link inválido · escritório', `<section class="cx"><h1 style="margin:0 0 6px;font-size:22px">Este link não vale mais</h1>
+      <div class="dica">Ele já foi usado ou passou de 7 dias. Peça um novo ao administrador do seu escritório.</div></section>`, nonce);
+  }
+  return pagina('Criar acesso · escritório', `<section class="cx">
+  <div class="sub">${esc(dados.escritorio)} · ambiente do contador</div>
+  <h1 style="margin:4px 0 6px;font-size:22px">${dados.recomeco ? 'Crie uma senha nova' : 'Crie o seu acesso'}</h1>
+  <div class="dica" style="margin-bottom:12px">Login: <b>${esc(dados.email)}</b>. Depois da senha, você ativa o app autenticador (obrigatório).</div>
+  ${alerta(erros._)}
+  <form method="post" action="/escritorio/acesso/${esc(token)}">
+    ${dados.recomeco ? '' : `<label>Seu nome<input name="nome" maxlength="120" autocomplete="name" required>${campoErro(erros, 'nome')}</label>`}
+    <label>Senha<input name="senha" type="password" autocomplete="new-password" maxlength="200" required>${campoErro(erros, 'senha')}</label>
+    <label>Repita a senha<input name="confirma" type="password" autocomplete="new-password" maxlength="200" required>${campoErro(erros, 'confirma')}</label>
+    <button class="bt" type="submit">Continuar</button>
+  </form>
+</section>`, nonce);
 }

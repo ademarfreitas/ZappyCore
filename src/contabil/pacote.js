@@ -27,6 +27,13 @@ import { REGIMES, FONTES } from './regras.js';
 import { relatorioMensalMei } from '../html-contador.js';
 import { mapaDaCasa, lancamentosContabeis, PLANO_REFERENCIAL, rotuloDaChave } from './mapa.js';
 import { arquivosDosSistemas, avisosDaExportacao } from './exportacao.js';
+import { arquivosDasEntradas, conferenciaDoMes, textoDaConferencia } from './fiscal-pacote.js';
+
+/** As vendas confirmadas do mês sem nota emitida: { n, total } (para a conferência fiscal). */
+export function vendasSemNotaDe(f) {
+  const sem = (f?.vendas ?? []).filter((v) => !v.comNota);
+  return { n: sem.length, total: Math.round(sem.reduce((s, v) => s + Number(v.total ?? 0), 0) * 100) / 100 };
+}
 
 const tipoDoc = { pj: 'Empresa (CNPJ)', pf: 'Pessoa física (CPF)', sem: 'Sem documento' };
 
@@ -121,6 +128,8 @@ function leiaMe(f, empresa, notas, avisosDominio = []) {
     '  06-lancamentos-contabeis  cada lançamento com conta débito e conta crédito, pronto para importar',
     '  07-plano-de-contas   o plano usado nos lançamentos (o referencial, ou o que você trocou no link)',
     notas ? `  notas/               XMLs de ${notas} nota(s) fiscal(is) do mês (produção)` : '  (sem notas fiscais emitidas pelo sistema neste mês)',
+    '  notas/entradas/      XMLs das notas de compra do mês; notas/notas-de-entrada.csv é a lista',
+    '  notas/CONFERENCIA.txt  numeração com falha, contingência, denegadas, vendas sem nota',
     '  sistemas-contabeis/  os lançamentos (06) prontos para importar: Domínio (leiaute com separador),',
     '                       Alterdata (importação personalizada em texto) e CSV genérico (Questor, Contmatic, Prosoft, SCI)',
     ...avisosDominio.map((a) => `                       atenção: ${a}`),
@@ -152,6 +161,11 @@ export async function pacoteDoMes(casaId, chave, hoje) {
   }
   const notas = await arquivosDasNotas(casaId, chave).catch(() => ({ arquivos: [], quantas: 0 }));
   for (const a of notas.arquivos) arquivos.push({ nome: `notas/${a.nome}`, dados: a.dados });
+  // as notas de compra do mês e a conferência fiscal (fiscal-pacote.js): o mesmo do pacote fiscal
+  const entradas = await arquivosDasEntradas(casaId, chave).catch(() => ({ arquivos: [], quantas: 0 }));
+  for (const a of entradas.arquivos) arquivos.push({ nome: `notas/${a.nome}`, dados: a.dados });
+  const conf = await conferenciaDoMes(casaId, chave, { vendasSemNota: vendasSemNotaDe(f) }).catch(() => null);
+  if (conf) arquivos.push({ nome: 'notas/CONFERENCIA.txt', dados: `﻿${textoDaConferencia(conf, empresa)}` });
   // os mesmos lançamentos no layout de importação de cada sistema contábil (exportacao.js)
   arquivos.push(...arquivosDosSistemas({ cnpj: empresa?.cnpj, linhas: partidas }));
   if (f.cfg.regime === 'mei') arquivos.push({ nome: 'relatorio-mensal-MEI.html', dados: relatorioMensalMei({ empresa, f }) });

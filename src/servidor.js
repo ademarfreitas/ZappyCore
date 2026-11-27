@@ -4219,7 +4219,7 @@ function parceirosWeb() {
 /** O ambiente do contador (escritorio/web.js): /escritorio. Montado na primeira vez que é pedido. */
 let rotasDoEscritorioWeb = null;
 function escritorioWeb() {
-  rotasDoEscritorioWeb ??= rotasDoEscritorio({ cabecalhosSeguros, corpoCru, corpoRecusado, hojeISO });
+  rotasDoEscritorioWeb ??= rotasDoEscritorio({ cabecalhosSeguros, corpoCru, corpoRecusado, hojeISO, appUrl: APP_URL });
   return rotasDoEscritorioWeb;
 }
 
