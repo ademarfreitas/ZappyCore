@@ -165,21 +165,26 @@ export function rotasDaEmpresaConfig(d) {
               erro = e instanceof CertificadoInvalido ? e.message : 'Não consegui abrir o certificado. Confira o arquivo e a senha.';
             }
             if (!erro) {
-              const pfxCifrado = cifra(pfxBuf.toString('base64'), 32768);
-              const senhaCifrada = cifra(senha, 128);
+              // reabre para pegar metadados (CNPJ, validade, nome) — já validamos acima
+              let meta = null;
+              try { meta = abreCertificado(pfxBuf, senha); } catch { /* já validado */ }
+              const pfxCifrado = cifra(pfxBuf.toString('base64'), 200000);
+              const senhaCifrada = cifra(senha, 200);
               if (!pfxCifrado || !senhaCifrada) {
                 erro = 'O servidor está sem a chave de cifra: não dá para guardar o certificado com segurança.';
               } else {
+                // usa as mesmas colunas que notas.js lê (certificado_cifrado, certificado_chave)
+                // criadas pela migração 042_nfse_direta.sql
+                await consulta(`INSERT INTO fiscal_config (casa_id) VALUES ($1) ON CONFLICT (casa_id) DO NOTHING`, [dono.casaId]);
                 await consulta(
-                  `INSERT INTO fiscal_config (casa_id, certificado_pfx, certificado_pfx_chave, certificado_senha, certificado_senha_chave, atualizado_em)
-                   VALUES ($1, $2, $3, $4, $5, now())
-                   ON CONFLICT (casa_id) DO UPDATE SET
-                     certificado_pfx = EXCLUDED.certificado_pfx,
-                     certificado_pfx_chave = EXCLUDED.certificado_pfx_chave,
-                     certificado_senha = EXCLUDED.certificado_senha,
-                     certificado_senha_chave = EXCLUDED.certificado_senha_chave,
-                     atualizado_em = now()`,
-                  [dono.casaId, pfxCifrado.dado, pfxCifrado.versao, senhaCifrada.dado, senhaCifrada.versao],
+                  `UPDATE fiscal_config SET certificado_cifrado = $2, certificado_chave = $3,
+                          certificado_senha = $4, certificado_senha_chave = $5,
+                          certificado_validade = COALESCE($6, certificado_validade),
+                          certificado_cnpj = COALESCE($7, certificado_cnpj),
+                          certificado_em = now(), atualizado_em = now()
+                    WHERE casa_id = $1`,
+                  [dono.casaId, pfxCifrado.dado, pfxCifrado.versao, senhaCifrada.dado, senhaCifrada.versao,
+                   meta?.validade ?? null, meta?.cnpj ?? null],
                 );
                 aviso = 'Certificado salvo. Agora você pode emitir notas fiscais direto na SEFAZ.';
               }
@@ -191,18 +196,21 @@ export function rotasDaEmpresaConfig(d) {
       }
     }
     // lê o estado atual do certificado (metadados públicos, nunca o .pfx nem a senha)
+    // usa as mesmas colunas que notas.js lê (certificado_cifrado, certificado_chave)
     const row = (await consulta(
-      `SELECT certificado_pfx, certificado_pfx_chave, certificado_validade, certificado_cnpj, ambiente
+      `SELECT certificado_cifrado, certificado_chave, certificado_senha, certificado_senha_chave,
+              certificado_validade, certificado_cnpj, ambiente
        FROM fiscal_config WHERE casa_id = $1`, [dono.casaId])).rows[0];
     let r = { tem: false, cnpj: null, validade: null, nome: null, ambiente: 'homologacao' };
-    if (row?.certificado_pfx) {
-      const b64 = decifra(row.certificado_pfx, row.certificado_pfx_chave);
-      if (b64) {
+    if (row?.certificado_cifrado && row?.certificado_senha) {
+      const b64 = decifra(row.certificado_cifrado, row.certificado_chave);
+      const senha = decifra(row.certificado_senha, row.certificado_senha_chave);
+      if (b64 && senha !== null) {
         try {
-          const cert = abreCertificado(Buffer.from(b64, 'base64'), ''); // só metadados; a senha não importa aqui
+          const cert = abreCertificado(Buffer.from(b64, 'base64'), senha);
           r = { tem: true, cnpj: cert.cnpj ?? row.certificado_cnpj, validade: cert.validade ?? row.certificado_validade, nome: cert.nome, ambiente: row.ambiente ?? 'homologacao' };
         } catch {
-          // .pfx cifrado existe mas não abre sem senha — mostra o que temos da última validação
+          // .pfx cifrado existe mas não abre — mostra o que temos da última validação
           r = { tem: true, cnpj: row.certificado_cnpj, validade: row.certificado_validade ? new Date(row.certificado_validade) : null, nome: null, ambiente: row.ambiente ?? 'homologacao' };
         }
       }
