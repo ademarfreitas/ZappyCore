@@ -78,12 +78,23 @@ export async function aCaminho(casaId) {
 }
 
 export async function sugestoes(casaId, hoje) {
+  // CTE pré-agrega as vendas dos últimos 60 dias por produto numa única
+  // passagem (antes era subconsulta correlacionada: uma varredura por produto).
   const [r, caminho] = await Promise.all([consulta(
-    `SELECT p.id, p.nome, p.estoque::float AS estoque, COALESCE(p.estoque_minimo, 0)::float AS minimo, p.custo::float AS custo,
+    `WITH vendas60 AS (
+        SELECT vi.produto_id, SUM(vi.quantidade) AS vendido
+          FROM venda_item vi
+          JOIN venda v ON v.id = vi.venda_id
+         WHERE v.casa_id = $1 AND v.status = 'confirmada' AND v.data >= $2::date - 60
+           AND vi.produto_id IS NOT NULL
+         GROUP BY vi.produto_id
+     )
+     SELECT p.id, p.nome, p.estoque::float AS estoque, COALESCE(p.estoque_minimo, 0)::float AS minimo, p.custo::float AS custo,
             p.fornecedor_id, fo.nome AS fornecedor, COALESCE(fo.prazo_entrega_dias, 7) AS prazo,
-            COALESCE((SELECT SUM(vi.quantidade) FROM venda_item vi JOIN venda v ON v.id = vi.venda_id
-                       WHERE vi.produto_id = p.id AND v.status = 'confirmada' AND v.data >= $2::date - 60), 0)::float AS vendido60
-       FROM produto p LEFT JOIN fornecedor fo ON fo.id = p.fornecedor_id
+            COALESCE(s.vendido, 0)::float AS vendido60
+       FROM produto p
+       LEFT JOIN fornecedor fo ON fo.id = p.fornecedor_id
+       LEFT JOIN vendas60 s ON s.produto_id = p.id
       WHERE p.casa_id = $1 AND p.tipo = 'produto' AND p.ativo`, [casaId, hoje]), aCaminho(casaId)]);
   const linhas = r.rows.map((p) => {
     const c = caminho[p.id] ?? { transito: 0, pedido: 0 };

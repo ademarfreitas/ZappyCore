@@ -129,6 +129,8 @@ import { sugestoesPontuadas, aceitaEmLote, regrasDaCasa, criaRegra, apagaRegra }
 import { taxasContratadas, salvaTaxaContratada, apagaTaxaContratada } from './pdv/recebiveis.js';
 import { sugestoesDoExtrato, sugereRepasse, confirmaRepasse, desfazRepasse, repassesRecentes, aReceberPorDia } from './pdv/repasse.js';
 import { paginaParceiroContador } from './html-parceiro-contador.js';
+import { validaTokenPortal, dadosDoPortal } from './portal-cliente.js';
+import { paginaPortalCliente } from './html-portal-cliente.js';
 import { criaChave, chavesDaCasa, revogaChave, autentica as autenticaApi, respondeApi, criaWebhook, webhooksDaCasa, apagaWebhook, disparaEvento, entregaFila, EVENTOS as EVENTOS_API } from './api-publica.js';
 import { sugestoes, criaPedido, pedidosDaCasa, pedidoDaCasa, mudaSituacao, textoDoPedido as textoDoPedidoCompra } from './reposicao.js';
 import { paginaOrcamento, paginaProjecao, paginaMes, paginaTarefas, paginaAprovacoes, paginaAuditoria, paginaContratos, paginaComissoes, paginaConciliacao, paginaMaquininha, paginaIntegracoes, paginaReposicao, paginaSugestoes, paginaCreditos } from './html-gestao2.js';
@@ -4291,6 +4293,20 @@ const servidor = http.createServer(async (req, res) => {
     if (url.pathname === '/parceiro/contador' && req.method === 'GET') {
       const n = randomBytes(16).toString('base64');
       return html(res, paginaParceiroContador({ nonce: n }), cabecalhosSeguros(n));
+    }
+    // Portal do cliente (self-service): /cliente/<token>
+    const mCliente = url.pathname.match(/^\/cliente\/([A-Za-z0-9_-]{20,})$/);
+    if (mCliente && req.method === 'GET') {
+      const tokenValido = await validaTokenPortal(mCliente[1]);
+      const n = randomBytes(16).toString('base64');
+      if (!tokenValido.ok) {
+        return html(res, paginaPortalCliente({ dados: null, nomeEmpresa: '', nonce: n, erro: tokenValido.erro }), cabecalhosSeguros(n));
+      }
+      const [dadosPortal, casaInfo] = await Promise.all([
+        dadosDoPortal(tokenValido.casa_id, tokenValido.pessoa_id),
+        consulta('SELECT COALESCE(negocio_nome, nome) AS nome FROM casa WHERE id = $1', [tokenValido.casa_id]).then((r) => r.rows[0]),
+      ]);
+      return html(res, paginaPortalCliente({ dados: dadosPortal, nomeEmpresa: casaInfo?.nome || 'Zappy Core', nonce: n, erro: null }), cabecalhosSeguros(n));
     }
     // a demonstração é só para ver (antes de qualquer rota que grave)
     if (temBanco() && await bloqueiaNaDemo(req, res, url)) return;

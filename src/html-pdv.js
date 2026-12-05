@@ -477,6 +477,8 @@ function escolhe(f,manter){if(TEF&&TEF.estado==='aguardando'&&TEF.forma!==f){if(
   var v=$('#p-valor');if(!manter||!(num(v.value)>0)||num(v.value)>falta())v.value=falta()>0?virg(falta().toFixed(2)):'';
   var mostra=function(id,sim){$(id).style.display=sim?'':'none';};
   mostra('#p-din',f==='dinheiro');mostra('#p-pix',f==='pix');mostra('#p-cartao',f==='debito'||f==='credito');mostra('#p-parc-box',f==='credito');mostra('#p-cad',f==='caderneta');mostra('#p-vale-box',f==='vale');mostra('#p-manual-box',!cartaoIntegrado());
+  // ao voltar para modo integrado, limpa campos manuais para evitar envio acidental
+  if(cartaoIntegrado()){var band=$('#p-band');if(band)band.value='';var aut=$('#p-aut');if(aut)aut.value='';}
   if(!manter&&(!TEF||TEF.forma!==f))tefMostra(null);
   if(f==='pix'&&!manter)qrPix();if(f==='caderneta'&&!E.cliente)abreCliente(true);if(f==='vale'&&!manter){valeAtual=null;$('#p-vale').value='';$('#p-vale-info').textContent='';
     // cliente com cashback: o código já vem preenchido e conferido
@@ -518,7 +520,7 @@ function adicionaPagamento(){var v=r2(num($('#p-valor').value));if(!(v>0))return
   if(forma==='pix'&&D.maq.pix)return pixDinamico(true);
   var p={forma:forma,valor:v};
   if(forma==='dinheiro'){var rec=num($('#p-receb').value);if(rec>=0&&!isNaN(rec)){if(rec<v-0.009)return msg('Recebido menor que o valor.',true);p.recebido=r2(rec);p.troco=r2(rec-v);}}
-  if(forma==='debito'||forma==='credito'){p.bandeira=$('#p-band').value||null;p.autorizacao=$('#p-aut').value.trim()||null;if(p.autorizacao&&!/^[A-Za-z0-9-]{1,40}$/.test(p.autorizacao))return msg('Autorização: só letras e números.',true);}
+  if(forma==='debito'||forma==='credito'){if(!cartaoIntegrado()){p.bandeira=$('#p-band').value||null;p.autorizacao=$('#p-aut').value.trim()||null;if(p.autorizacao&&!/^[A-Za-z0-9-]{1,40}$/.test(p.autorizacao))return msg('Autorização: só letras e números.',true);}else{p.bandeira=null;p.autorizacao=null;}}
   if(forma==='credito')p.parcelas=Number($('#p-parc').value)||1;
   if(forma==='caderneta'){if(!E.cliente)return abreCliente(true);E.vencimento=$('#p-venc').value||null;}
   if(forma==='vale'){if(!valeAtual)return msg('Consulte o vale primeiro.',true);var usado=E.pagos.filter(function(x){return x.vale===valeAtual.codigo;}).reduce(function(s,x){return s+x.valor;},0);if(v>valeAtual.saldo-usado+0.009)return msg('O vale não tem tudo isso.',true);p.vale=valeAtual.codigo;}
