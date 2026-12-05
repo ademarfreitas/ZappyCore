@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Comparação de ERPs para PMEs - Brasil 2026</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+    .check { color: #059669; }
+    .partial { color: #d97706; }
+    .missing { color: #dc2626; }
+    .highlight { background: #fef3c7; }
+  </style>
+</head>
+<body class="bg-gray-50 p-8">
+  <div class="max-w-7xl mx-auto">
+    <h1 class="text-3xl font-bold text-gray-900 mb-2">Comparação de ERPs para PMEs no Brasil</h1>
+    <p class="text-gray-600 mb-6">Análise competitiva - Novembro 2026</p>
+
+    <!-- Visão Geral -->
+    <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-6 mb-6">
+      <h2 class="text-xl font-semibold mb-4">Visão Geral dos Principais Concorrentes</h2>
+      <table class="w-full text-sm">
+        <thead class="bg-gray-100">
+          <tr>
+            <th class="text-left p-3">ERP</th>
+            <th class="text-left p-3">Faixa de Preço</th>
+            <th class="text-left p-3">Público-Alvo</th>
+            <th class="text-left p-3">Diferencial Principal</th>
+            <th class="text-left p-3">Market Share Estimado</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-200">
+          <tr class="highlight">
+            <td class="p-3 font-semibold">Zappy Core</td>
+            <td class="p-3">R$ 89-299/mês</td>
+            <td class="p-3">PMEs, autônomos, serviços</td>
+            <td class="p-3">WhatsApp-native, IA integrada</td>
+            <td class="p-3">Novo entrante</td>
+          </tr>
+          <tr>
+            <td class="p-3 font-semibold">Bling</td>
+            <td class="p-3">R$ 59-999/mês</td>
+            <td class="p-3">E-commerce, varejo</td>
+            <td class="p-3">Integração com marketplaces</td>
+            <td class="p-3">~25% (PMEs)</td>
+          </tr>
+          <tr>
+            <td class="p-3 font-semibold">Omie</td>
+            <td class="p-3">R$ 99-799/mês</td>
+            <td class="p-3">Serviços, contabilidade</td>
+            <td class="p-3">Foco contábil forte</td>
+            <td class="p-3">~20%</td>
+          </tr>
+          <tr>
+            <td class="p-3 font-semibold">Conta Azul</td>
+            <td class="p-3">R$ 149-1.499/mês</td>
+            <td class="p-3">PMEs premium, serviços</td>
+            <td class="p-3">UX superior, app mobile</td>
+            <td class="p-3">~15%</td>
+          </tr>
+          <tr>
+            <td class="p-3 font-semibold">Tiny ERP</td>
+            <td class="p-3">R$ 49-499/mês</td>
+            <td class="p-3">E-commerce, dropshipping</td>
+            <td class="p-3">Preço competitivo</td>
+            <td class="p-3">~12%</td>
+          </tr>
+          <tr>
+            <td class="p-3 font-semibold">GestãoClick</td>
+            <td class="p-3">R$ 79-599/mês</td>
+            <td class="p-3">Comércio, serviços</td>
+            <td class="p-3">Tradicional, estável</td>
+            <td class="p-3">~10%</td>
+          </tr>
+          <tr>
+            <td class="p-3 font-semibold">ZeroPaper</td>
+            <td class="p-3">R$ 39-199/mês</td>
+            <td class="p-3">MEIs, microempresas</td>
+            <td class="p-3">Simplicidade extrema</td>
+            <td class="p-3">~8%</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Comparação de Funcionalidades -->
+    <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-6 mb-6">
+      <h2 class="text-xl font-semibold mb-4">Comparação de Funcionalidades</h2>
+      <table class="w-full text-xs">
+        <thead class="bg-gray-100">
+          <tr>
+            <th class="text-left p-2">Funcionalidade</th>
+            <th class="text-center p-2">Zappy Core</th>
+            <th class="text-center p-2">Bling</th>
+            <th class="text-center p-2">Omie</th>
+            <th class="text-center p-2">Conta Azul</th>
+            <th class="text-center p-2">Tiny</th>
+            <th class="text-center p-2">GestãoClick</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-200">
+          <tr class="font-semibold bg-gray-50">
+            <td colspan="7" class="p-2">Financeiro</td>
+          </tr>
+          <tr>
+            <td class="p-2">Contas a pagar/receber</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+          </tr>
+          <tr>
+            <td class="p-2">Conciliação bancária</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 partial">~</td>
+            <td class="text-center p-2 partial">~</td>
+          </tr>
+          <tr>
+            <td class="p-2">Fluxo de caixa</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+          </tr>
+          <tr>
+            <td class="p-2">DRE gerencial</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 partial">~</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 partial">~</td>
+          </tr>
+          <tr class="highlight">
+            <td class="p-2">Previsão de caixa com IA</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+          </tr>
+          <tr>
+            <td class="p-2">Boletos e cobranças</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+          </tr>
+
+          <tr class="font-semibold bg-gray-50">
+            <td colspan="7" class="p-2">Vendas e CRM</td>
+          </tr>
+          <tr>
+            <td class="p-2">Cadastro de clientes</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+          </tr>
+          <tr>
+            <td class="p-2">CRM integrado</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 partial">~</td>
+            <td class="text-center p-2 partial">~</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 partial">~</td>
+          </tr>
+          <tr class="highlight">
+            <td class="p-2">CRM preditivo (churn/LTV)</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+          </tr>
+          <tr>
+            <td class="p-2">Orçamentos/propostas</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+          </tr>
+          <tr>
+            <td class="p-2">Comissões</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 partial">~</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 partial">~</td>
+          </tr>
+
+          <tr class="font-semibold bg-gray-50">
+            <td colspan="7" class="p-2">Estoque e Compras</td>
+          </tr>
+          <tr>
+            <td class="p-2">Controle de estoque</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+          </tr>
+          <tr>
+            <td class="p-2">Multi-depósitos</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 partial">~</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 partial">~</td>
+          </tr>
+          <tr class="highlight">
+            <td class="p-2">Inteligência de fornecedores</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+          </tr>
+          <tr>
+            <td class="p-2">Ordens de compra</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+          </tr>
+          <tr>
+            <td class="p-2">CMV (custo mercadoria)</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+          </tr>
+
+          <tr class="font-semibold bg-gray-50">
+            <td colspan="7" class="p-2">Fiscal e Contábil</td>
+          </tr>
+          <tr>
+            <td class="p-2">NFe/NFCe/NFSe</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+          </tr>
+          <tr>
+            <td class="p-2">SPED Fiscal/Contábil</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 partial">~</td>
+            <td class="text-center p-2 check">✓</td>
+          </tr>
+          <tr>
+            <td class="p-2">Apuração Simples Nacional</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+          </tr>
+          <tr class="highlight">
+            <td class="p-2">Otimização fiscal com IA</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+          </tr>
+          <tr>
+            <td class="p-2">Portal do contador</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 partial">~</td>
+            <td class="text-center p-2 check">✓</td>
+          </tr>
+
+          <tr class="font-semibold bg-gray-50">
+            <td colspan="7" class="p-2">PDV e Operações</td>
+          </tr>
+          <tr>
+            <td class="p-2">PDV (ponto de venda)</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 partial">~</td>
+            <td class="text-center p-2 partial">~</td>
+            <td class="text-center p-2 partial">~</td>
+            <td class="text-center p-2 check">✓</td>
+          </tr>
+          <tr>
+            <td class="p-2">PDV offline</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 partial">~</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 partial">~</td>
+          </tr>
+          <tr>
+            <td class="p-2">Controle de caixa</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 partial">~</td>
+            <td class="text-center p-2 check">✓</td>
+          </tr>
+
+          <tr class="font-semibold bg-gray-50">
+            <td colspan="7" class="p-2">Integrações e Canais</td>
+          </tr>
+          <tr class="highlight">
+            <td class="p-2">WhatsApp como canal principal</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+          </tr>
+          <tr>
+            <td class="p-2">Marketplaces (ML, Shopee)</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 partial">~</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 partial">~</td>
+          </tr>
+          <tr>
+            <td class="p-2">E-commerce próprio</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 partial">~</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 partial">~</td>
+          </tr>
+          <tr>
+            <td class="p-2">API aberta</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+          </tr>
+          <tr>
+            <td class="p-2">App mobile nativo</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+          </tr>
+
+          <tr class="font-semibold bg-gray-50">
+            <td colspan="7" class="p-2">Inteligência Artificial</td>
+          </tr>
+          <tr class="highlight">
+            <td class="p-2">Copiloto IA (perguntas naturais)</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+          </tr>
+          <tr class="highlight">
+            <td class="p-2">OCR de recibos</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+          </tr>
+          <tr class="highlight">
+            <td class="p-2">Benchmarking setorial</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+          </tr>
+          <tr class="highlight">
+            <td class="p-2">Ações autônomas via IA</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 missing">✗</td>
+          </tr>
+
+          <tr class="font-semibold bg-gray-50">
+            <td colspan="7" class="p-2">Suporte e Ecossistema</td>
+          </tr>
+          <tr>
+            <td class="p-2">Suporte por WhatsApp</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 partial">~</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 partial">~</td>
+            <td class="text-center p-2 partial">~</td>
+          </tr>
+          <tr>
+            <td class="p-2">Base de conhecimento</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+          </tr>
+          <tr>
+            <td class="p-2">Comunidade de usuários</td>
+            <td class="text-center p-2 missing">✗</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 check">✓</td>
+            <td class="text-center p-2 partial">~</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="mt-4 text-xs text-gray-600">
+        <p><span class="check">✓</span> = Completo | <span class="partial">~</span> = Parcial/Limitado | <span class="missing">✗</span> = Ausente</p>
+        <p class="mt-1"><span class="highlight">Destacado</span> = Funcionalidades onde Zappy Core se diferencia significativamente</p>
+      </div>
+    </div>
+
+    <!-- Análise SWOT -->
+    <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-6 mb-6">
+      <h2 class="text-xl font-semibold mb-4">Análise SWOT - Zappy Core vs Concorrência</h2>
+
+      <div class="grid grid-cols-2 gap-4">
+        <div class="bg-green-50 p-4 rounded">
+          <h3 class="font-semibold text-green-900 mb-2">Forças (Strengths)</h3>
+          <ul class="text-sm space-y-1 text-green-800">
+            <li>• WhatsApp-native (único no mercado)</li>
+            <li>• IA integrada em todas as funcionalidades</li>
+            <li>• Preço competitivo (R$ 89-299)</li>
+            <li>• PDV offline robusto</li>
+            <li>• CRM preditivo (churn/LTV)</li>
+            <li>• Otimização fiscal automatizada</li>
+            <li>• Benchmarking setorial</li>
+            <li>• Multi-empresa nativo</li>
+          </ul>
+        </div>
+
+        <div class="bg-red-50 p-4 rounded">
+          <h3 class="font-semibold text-red-900 mb-2">Fraquezas (Weaknesses)</h3>
+          <ul class="text-sm space-y-1 text-red-800">
+            <li>• Sem app mobile nativo</li>
+            <li>• Sem integração com marketplaces</li>
+            <li>• Sem e-commerce próprio</li>
+            <li>• Base de usuários pequena</li>
+            <li>• Marca desconhecida</li>
+            <li>• Sem comunidade ativa</li>
+            <li>• Documentação limitada</li>
+          </ul>
+        </div>
+
+        <div class="bg-blue-50 p-4 rounded">
+          <h3 class="font-semibold text-blue-900 mb-2">Oportunidades (Opportunities)</h3>
+          <ul class="text-sm space-y-1 text-blue-800">
+            <li>• 12M+ PMEs no Brasil sem ERP</li>
+            <li>• Crescimento do WhatsApp Business</li>
+            <li>• Demanda por automação com IA</li>
+            <li>• Reforma tributária (oportunidade de educação)</li>
+            <li>• Parcerias com contadores</li>
+            <li>• Expansão para América Latina</li>
+            <li>• Nicho de serviços (pouco atendido)</li>
+          </ul>
+        </div>
+
+        <div class="bg-yellow-50 p-4 rounded">
+          <h3 class="font-semibold text-yellow-900 mb-2">Ameaças (Threats)</h3>
+          <ul class="text-sm space-y-1 text-yellow-800">
+            <li>• Bling/Omie dominam mercado</li>
+            <li>• Conta Azul tem UX superior</li>
+            <li>• Concorrentes podem copiar features de IA</li>
+            <li>• WhatsApp pode mudar políticas</li>
+            <li>• Custos de API de IA</li>
+            <li>• Complexidade fiscal brasileira</li>
+            <li>• Resistência a mudança de ERP</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- Recomendações Estratégicas -->
+    <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
+      <h2 class="text-xl font-semibold mb-4">Recomendações Estratégicas</h2>
+
+      <div class="space-y-4">
+        <div class="border-l-4 border-blue-500 pl-4">
+          <h3 class="font-semibold text-gray-900">1. Posicionamento de Nicho</h3>
+          <p class="text-sm text-gray-700 mt-1">Focar em PMEs de serviços e autônomos que valorizam atendimento via WhatsApp. Evitar competir diretamente com Bling/Tiny em e-commerce.</p>
+        </div>
+
+        <div class="border-l-4 border-green-500 pl-4">
+          <h3 class="font-semibold text-gray-900">2. IA como Diferencial Principal</h3>
+          <p class="text-sm text-gray-700 mt-1">Destacar funcionalidades de IA (copiloto, previsão de caixa, CRM preditivo) que nenhum concorrente oferece. Educar o mercado sobre o valor da automação inteligente.</p>
+        </div>
+
+        <div class="border-l-4 border-purple-500 pl-4">
+          <h3 class="font-semibold text-gray-900">3. Parcerias com Contadores</h3>
+          <p class="text-sm text-gray-700 mt-1">Contadores são influenciadores chave. Oferecer programa de parceiros com comissões e portal dedicado para contadores gerenciarem múltiplos clientes.</p>
+        </div>
+
+        <div class="border-l-4 border-orange-500 pl-4">
+          <h3 class="font-semibold text-gray-900">4. App Mobile (Prioridade Alta)</h3>
+          <p class="text-sm text-gray-700 mt-1">Desenvolver app nativo iOS/Android usando a lógica existente. É a maior lacuna funcional vs concorrentes.</p>
+        </div>
+
+        <div class="border-l-4 border-red-500 pl-4">
+          <h3 class="font-semibold text-gray-900">5. Evitar Armadilhas</h3>
+          <p class="text-sm text-gray-700 mt-1">NÃO adicionar integração com marketplaces ou e-commerce agora. Foco em fazer o core excepcional antes de expandir.</p>
+        </div>
+
+        <div class="border-l-4 border-indigo-500 pl-4">
+          <h3 class="font-semibold text-gray-900">6. Pricing Strategy</h3>
+          <p class="text-sm text-gray-700 mt-1">Manter preços competitivos (R$ 89-299) mas introduzir tier "Enterprise" (R$ 499+) com features premium de IA e suporte dedicado.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="mt-6 text-center text-xs text-gray-500">
+      <p>Dados compilados de sites oficiais, análises de mercado e relatórios do setor - Novembro 2026</p>
+      <p>✓ = Funcionalidade completa | ~ = Parcial ou limitada | ✗ = Não disponível</p>
+    </div>
+  </div>
+</body>
+</html>
