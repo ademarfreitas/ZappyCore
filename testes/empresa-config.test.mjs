@@ -16,7 +16,7 @@ const sem = (h) => !/undefined|NaN|\[object Object\]/.test(h);
 const cfg = { ...PADRAO, maquininha: { provedor: 'mercadopago', deviceId: 'MAQ-1', token: { dado: 'SEGREDO-CIFRADO', versao: 1 }, pixEmail: 'v@l.com' } };
 
 console.log('\nabas');
-confere('quatro abas (com a do parceiro), a ativa marcada', (navEmpresa('codigos').match(/<a /g) ?? []).length === 4 && /href="\/empresa\/codigos" class="on"/.test(navEmpresa('codigos')));
+confere('cinco abas (com certificado e parceiro), a ativa marcada', (navEmpresa('codigos').match(/<a /g) ?? []).length === 5 && /href="\/empresa\/codigos" class="on"/.test(navEmpresa('codigos')));
 
 console.log('\nrecebimentos');
 let h = paginaRecebimentos({ dono, plano: null, nonce: 'n', form: 'f', r: { pix: { chave: null }, maq: { provedor: 'nenhum', integrada: false, pixIntegrado: false, temToken: false }, cfg: PADRAO, temPdv: true, planoPdv: 'Plus' } });

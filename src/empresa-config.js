@@ -1,12 +1,15 @@
 /**
- * Minha Empresa → Recebimentos e maquininha, e Código de barras e balança.
+ * Minha Empresa → Certificado digital (A1), Recebimentos e maquininha, e
+ * Código de barras e balança.
  *
- *   GET  /empresa/recebimentos · POST (acao = maquininha | taxas | testar)
- *   GET  /empresa/codigos[?ler=<código>] · POST (acao = gerar | balanca)
+ *   GET/POST /empresa/certificado        — upload do .pfx + senha (cifrado)
+ *   GET      /empresa/recebimentos       · POST (acao = maquininha | taxas | testar)
+ *   GET      /empresa/codigos[?ler=<código>] · POST (acao = gerar | balanca)
  *
  * É a casa natural destas configurações (o dono procura "como recebo" em
  * Minha Empresa, não no PDV). Permissão: "empresa" (perfis.js). Pix vale para
- * todo plano; maquininha integrada e balança são do PDV (plano com "pdv").
+ * todo plano; maquininha integrada e balança são do PDV (plano com "pdv");
+ * o certificado A1 vale para qualquer plano que emita nota fiscal.
  */
 import { randomBytes } from 'node:crypto';
 import { consulta } from './banco.js';
@@ -15,7 +18,9 @@ import { gtinValido } from './cadastro.js';
 import { configPdv, salvaParteDoPdv, leEtiquetaBalanca } from './pdv/config.js';
 import { resumoMaquininha, salvaMaquininha, dispositivosMp, modoPdvMp } from './pdv/maquininha.js';
 import { geraCodigosInternos } from './pdv/etiquetas.js';
-import { paginaRecebimentos, paginaCodigos } from './html-empresa.js';
+import { paginaRecebimentos, paginaCodigos, paginaCertificado } from './html-empresa.js';
+import { abreCertificado, CertificadoInvalido } from './fiscal/assinatura.js';
+import { cifra, decifra } from './cifra.js';
 
 /** O que o leitor leu, em português: o produto, a etiqueta de balança ou o porquê de não achar. Exportada para o teste. */
 export async function leCodigo(casaId, bruto, balanca) {
@@ -117,13 +122,102 @@ export function rotasDaEmpresaConfig(d) {
       r: { total: n.total, comCodigo: n.com, internos: n.internos, semCodigo: sem, balanca: cfg.balanca, lido, temPdv, planoPdv: planoQueTem('pdv')?.nome ?? '+Empresa Plus' } }));
   }
 
+  /**
+   * Certificado digital A1: upload do .pfx + senha. O formulário vem como
+   * multipart/form-data (por causa do arquivo), então não usa `formulario()`
+   * (que espera URL-encoded). Leitura crua + parse manual simples: o corpo é
+   * pequeno (< 20 KB) e tem só dois campos, então não vale trazer dependência.
+   */
+  async function certificado(req, res, dono) {
+    let aviso = null, erro = null;
+    if (req.method === 'POST') {
+      if (req.headers['content-type']?.indexOf('multipart/form-data') < 0) {
+        erro = 'O formulário precisa enviar o arquivo.';
+      } else {
+        try {
+          const raw = await corpoCru(req);
+          const boundary = req.headers['content-type'].match(/boundary=(.+?)(?:;|$)/i)?.[1];
+          if (!boundary) throw new Error('boundary ausente');
+          const partes = raw.toString('binary').split('--' + boundary);
+          let pfxBuf = null, senha = '';
+          for (const parte of partes) {
+            if (!parte || parte.trim() === '--') continue;
+            const [cabecalho, ...resto] = parte.split('\r\n\r\n');
+            const corpo = resto.join('\r\n\r\n').replace(/\r\n$/, '');
+            if (/name="pfx"/i.test(cabecalho)) {
+              pfxBuf = Buffer.from(corpo, 'binary');
+            } else if (/name="senha"/i.test(cabecalho)) {
+              senha = corpo.trim();
+            }
+          }
+          if (!pfxBuf || pfxBuf.length < 100) {
+            erro = 'Escolha o arquivo .pfx do certificado.';
+          } else if (!senha) {
+            erro = 'Digite a senha do certificado.';
+          } else if (pfxBuf.length > 32 * 1024) {
+            erro = 'Arquivo grande demais. Certificados A1 costumam ter menos de 20 KB.';
+          } else {
+            // valida abrindo o .pfx — se a senha estiver errada ou o arquivo corrompido,
+            // abreCertificado lança CertificadoInvalido
+            try {
+              abreCertificado(pfxBuf, senha);
+            } catch (e) {
+              erro = e instanceof CertificadoInvalido ? e.message : 'Não consegui abrir o certificado. Confira o arquivo e a senha.';
+            }
+            if (!erro) {
+              const pfxCifrado = cifra(pfxBuf.toString('base64'), 32768);
+              const senhaCifrada = cifra(senha, 128);
+              if (!pfxCifrado || !senhaCifrada) {
+                erro = 'O servidor está sem a chave de cifra: não dá para guardar o certificado com segurança.';
+              } else {
+                await consulta(
+                  `INSERT INTO fiscal_config (casa_id, certificado_pfx, certificado_pfx_chave, certificado_senha, certificado_senha_chave, atualizado_em)
+                   VALUES ($1, $2, $3, $4, $5, now())
+                   ON CONFLICT (casa_id) DO UPDATE SET
+                     certificado_pfx = EXCLUDED.certificado_pfx,
+                     certificado_pfx_chave = EXCLUDED.certificado_pfx_chave,
+                     certificado_senha = EXCLUDED.certificado_senha,
+                     certificado_senha_chave = EXCLUDED.certificado_senha_chave,
+                     atualizado_em = now()`,
+                  [dono.casaId, pfxCifrado.dado, pfxCifrado.versao, senhaCifrada.dado, senhaCifrada.versao],
+                );
+                aviso = 'Certificado salvo. Agora você pode emitir notas fiscais direto na SEFAZ.';
+              }
+            }
+          }
+        } catch (e) {
+          erro = 'Não consegui ler o arquivo enviado. Tente de novo.';
+        }
+      }
+    }
+    // lê o estado atual do certificado (metadados públicos, nunca o .pfx nem a senha)
+    const row = (await consulta(
+      `SELECT certificado_pfx, certificado_pfx_chave, certificado_validade, certificado_cnpj, ambiente
+       FROM fiscal_config WHERE casa_id = $1`, [dono.casaId])).rows[0];
+    let r = { tem: false, cnpj: null, validade: null, nome: null, ambiente: 'homologacao' };
+    if (row?.certificado_pfx) {
+      const b64 = decifra(row.certificado_pfx, row.certificado_pfx_chave);
+      if (b64) {
+        try {
+          const cert = abreCertificado(Buffer.from(b64, 'base64'), ''); // só metadados; a senha não importa aqui
+          r = { tem: true, cnpj: cert.cnpj ?? row.certificado_cnpj, validade: cert.validade ?? row.certificado_validade, nome: cert.nome, ambiente: row.ambiente ?? 'homologacao' };
+        } catch {
+          // .pfx cifrado existe mas não abre sem senha — mostra o que temos da última validação
+          r = { tem: true, cnpj: row.certificado_cnpj, validade: row.certificado_validade ? new Date(row.certificado_validade) : null, nome: null, ambiente: row.ambiente ?? 'homologacao' };
+        }
+      }
+    }
+    pagina(res, (n) => paginaCertificado({ dono, plano: dono.plano, nonce: n, form: tokenDoForm(req), r, aviso, erro }));
+  }
+
   return async function trata(req, res, url) {
     const c = url.pathname.replace(/\/+$/, '');
-    if (c !== '/empresa/recebimentos' && c !== '/empresa/codigos') return false;
+    if (c !== '/empresa/certificado' && c !== '/empresa/recebimentos' && c !== '/empresa/codigos') return false;
     if (!['GET', 'POST'].includes(req.method)) { res.writeHead(405).end(); return true; }
     const dono = await donoOuEntrar(req, res);
     if (!dono) return true;
-    if (c === '/empresa/recebimentos') await recebimentos(req, res, dono);
+    if (c === '/empresa/certificado') await certificado(req, res, dono);
+    else if (c === '/empresa/recebimentos') await recebimentos(req, res, dono);
     else await codigos(req, res, dono, url);
     return true;
   };

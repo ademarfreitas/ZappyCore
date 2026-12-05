@@ -69,7 +69,51 @@ export const ESTILO_EMP = `
 /** As abas de Minha Empresa. */
 export function navEmpresa(ativa) {
   const a = (k, href, rot) => `<a href="${href}"${ativa === k ? ' class="on" aria-current="page"' : ''}>${rot}</a>`;
-  return `<nav class="emp-nav" aria-label="Minha empresa">${a('dados', '/empresa', 'Dados e Pix')}${a('recebimentos', '/empresa/recebimentos', 'Recebimentos e maquininha')}${a('codigos', '/empresa/codigos', 'Código de barras e balança')}${a('parceiro', '/empresa/parceiro', 'Parceiro')}</nav>`;
+  return `<nav class="emp-nav" aria-label="Minha empresa">${a('dados', '/empresa', 'Dados e Pix')}${a('certificado', '/empresa/certificado', 'Certificado digital (A1)')}${a('recebimentos', '/empresa/recebimentos', 'Recebimentos e maquininha')}${a('codigos', '/empresa/codigos', 'Código de barras e balança')}${a('parceiro', '/empresa/parceiro', 'Parceiro')}</nav>`;
+}
+
+/**
+ * Minha Empresa → Certificado Digital (A1): upload do .pfx + senha para emissão
+ * direta na SEFAZ (sem provedor). O arquivo e a senha ficam CIFRADOS no banco
+ * (AES-256-GCM via cifra.js); a senha nunca é mostrada de novo.
+ *
+ * `r` = { tem: bool, cnpj: string|null, validade: Date|null, nome: string|null, ambiente: string }
+ */
+export function paginaCertificado({ dono, plano, nonce, form, r, aviso = null, erro = null }) {
+  const hid = `<input type="hidden" name="form" value="${esc(form)}">`;
+  const estado = r.tem
+    ? `<div class="estado ok"><span class="ic">✅</span><div><b>Certificado válido até ${esc(r.validade ? r.validade.toLocaleDateString('pt-BR') : '—')}</b>${r.cnpj ? ` · CNPJ ${esc(r.cnpj.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5'))}` : ''}${r.nome ? ` · ${esc(r.nome)}` : ''}. Para trocar, envie outro arquivo abaixo.</div></div>`
+    : '<div class="estado falta"><span class="ic">⚠️</span><div><b>Sem certificado digital</b>Envie o arquivo .pfx do certificado A1 da empresa para emitir notas fiscais direto na SEFAZ, sem pagar por nota.</div></div>';
+
+  const corpo = `${topo(dono, 'empresa', '', plano)}
+<style>${ESTILO_EMP}</style>
+<main class="env">
+  <div class="secao" style="margin-top:0"><div><h1>Minha empresa</h1><div class="dica">O certificado digital A1 permite emitir NFC-e e NF-e direto na SEFAZ, sem provedor no meio.</div></div></div>
+  ${navEmpresa('certificado')}
+  ${aviso ? `<div class="feito" style="margin-bottom:12px">${esc(aviso)}</div>` : ''}${erro ? `<div class="aviso" style="margin-bottom:12px">${esc(erro)}</div>` : ''}
+
+  <section class="cx"><h2>Certificado digital A1</h2>
+    ${estado}
+    <form class="cfg" method="post" action="/empresa/certificado" enctype="multipart/form-data" style="margin-top:14px">${hid}
+      <div class="cfg-g">
+        <label class="todo">Arquivo do certificado (.pfx)<input type="file" name="pfx" accept=".pfx,.p12,application/x-pkcs12"></label>
+        <label class="todo">Senha do certificado<input type="password" name="senha" autocomplete="off" placeholder="A senha que protege o arquivo .pfx"></label>
+        <div class="todo dica">A senha é usada apenas para abrir o arquivo e assinar as notas. Ela fica cifrada no banco e nunca aparece de novo na tela. Para trocar o certificado, envie o novo arquivo com a nova senha.</div>
+        <div class="todo"><button class="bt" type="submit">Salvar certificado</button></div>
+      </div>
+    </form>
+    <details style="margin-top:14px"><summary style="cursor:pointer;font-weight:600;font-size:13.5px">Onde consigo o certificado A1?</summary>
+      <ol class="passos">
+        <li>Compre um certificado A1 (e-CNPJ ou e-CPF) em uma Autoridade Certificadora credenciada pelo ICP-Brasil (Certisign, Serasa, AC Digital, entre outras). Custa entre R$ 150 e R$ 300 por ano.</li>
+        <li>Agende a validação presencial ou por videoconferência e apresente os documentos da empresa.</li>
+        <li>Após a validação, baixe o arquivo .pfx (PKCS#12) — ele contém a chave privada e o certificado.</li>
+        <li>Faça upload aqui com a senha que você definiu na hora da exportação.</li>
+      </ol>
+      <div class="dica">O certificado A1 é diferente do A3 (token USB/cartão): o A1 é um arquivo, o A3 é um dispositivo físico. O Zappy Core usa apenas o A1.</div>
+    </details>
+  </section>
+</main>`;
+  return moldura(`Certificado digital · ${dono.negocio ?? dono.nome}`, corpo, nonce, SCRIPT);
 }
 
 export function paginaEmpresa({ dono, dados, plano = null, salvou = false, erros = {}, valores = null, nonce = null, form = '', logo = null, logoAviso = null, avisos = null, resumo = null }) {
