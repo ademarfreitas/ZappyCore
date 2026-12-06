@@ -1,0 +1,27 @@
+# Segredos — NUNCA versionar
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+service-account*.json
+
+# Dependências e build
+node_modules/
+.next/
+dist/
+build/
+out/
+
+# Dados locais
+.data/
+*.sqlite
+*.db
+
+# Sistema
+.DS_Store
+Thumbs.db
+*.log
+
+# Cópias de dados de cliente (scripts) — nunca versionar
+scripts/_copia-*.json
