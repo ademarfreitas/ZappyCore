@@ -8,7 +8,7 @@
  *   receber_vencidos o que está atrasado entra hoje
  *
  * Os ajustes mensais caem no mesmo dia dos próximos 3 meses — o horizonte da
- * projeção (13 semanas). O resultado compara base × cenário no fim de cada
+ * projeção (12 semanas). O resultado compara base × cenário no fim de cada
  * mês e no pior momento.
  */
 import { achaValor } from './numero.js';

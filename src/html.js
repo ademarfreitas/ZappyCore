@@ -1007,7 +1007,7 @@ function blocoCobranca(c, dono) {
 // ====================================================== 2. daqui pra frente
 
 /**
- * Fluxo de caixa das próximas 13 semanas.
+ * Fluxo de caixa das próximas 12 semanas.
  *
  * Uma escala só, em reais: entradas sobem da linha zero, saídas descem, e o
  * saldo acumulado é uma linha sobre o mesmo eixo. Nada de segundo eixo — com
@@ -1061,7 +1061,7 @@ function blocoFluxo(a) {
   const fim = f.semanas.at(-1);
 
   const cabeca = `<div class="cabeca"><div>
-      <h2>Seu caixa nas próximas 13 semanas</h2>
+      <h2>Seu caixa nas próximas 12 semanas</h2>
       <div class="dica">Só o que já está marcado para entrar e sair. Venda que ainda não aconteceu não entra na conta.</div>
     </div></div>`;
 
@@ -1368,7 +1368,7 @@ function blocoTrancado(a, plano) {
       <h2>🔒 Daqui pra frente — no ${esc(alvo.nome)}</h2>
       <div class="frase" style="margin-top:6px">${isca}</div>
       <ul>
-        <li>Seu caixa nas próximas 13 semanas e o que fazer agora</li>
+        <li>Seu caixa nas próximas 12 semanas e o que fazer agora</li>
         <li>Inadimplentes, com a cobrança pronta para copiar</li>
         <li>Meta do mês, dependência de clientes e ritmo de vendas</li>
         <li>Comparar com o mês passado e com o ano</li>

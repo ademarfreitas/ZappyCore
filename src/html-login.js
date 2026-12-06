@@ -44,7 +44,7 @@ const VITRINE = `
 <div class="vitrine">
   <div class="marca"><a href="/" aria-label="Zappy Core, início">${logotipo({ tamanho: 34, fundo: true })}</a><span class="frase">${FRASE}</span></div>
   <h1>Seu negócio inteiro, numa tela só.</h1>
-  <div class="sub">Você lança pelo WhatsApp. Aqui no computador você vê o quadro completo: o que fazer agora, o caixa das próximas 13 semanas, quem te deve, o que você deve e os relatórios para baixar em planilha.</div>
+  <div class="sub">Você lança pelo WhatsApp. Aqui no computador você vê o quadro completo: o que fazer agora, o caixa das próximas 12 semanas, quem te deve, o que você deve e os relatórios para baixar em planilha.</div>
   <ul class="lista2">
     <li><span class="pin">1</span><span><b>Entre com o seu e-mail e a sua senha</b>cada pessoa da equipe tem o próprio acesso</span></li>
     <li><span class="pin">2</span><span><b>Primeiro acesso ou esqueceu?</b>mande <i>senha</i> no WhatsApp do Zappy Core e crie a sua</span></li>

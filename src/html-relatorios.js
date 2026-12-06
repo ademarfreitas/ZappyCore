@@ -617,7 +617,7 @@ const BENEFICIO = {
   crm: ['Saiba quem está sumindo pelo ritmo de compra de cada cliente', 'Funil de vendas ligado aos orçamentos, com o motivo das perdas', 'Campanhas pelo WhatsApp com o retorno medido em vendas'],
   estoque: ['Cada venda baixa o estoque sozinha e avisa o que acabar', 'Entrada pela nota do fornecedor (XML): custo real e código de barras', 'O que dá mais lucro e o dinheiro parado em estoque'],
   equipe: ['Cada pessoa entra com o próprio WhatsApp', 'Perfis: vendedor vê só as vendas dele; salários só com o dono', 'Vendas por vendedor, a base da comissão'],
-  projecao: ['O caixa das próximas 13 semanas, com o que entra e o que sai', '"O que fazer agora", em linguagem de gente', 'Quanto tempo o caixa aguenta se nada mudar'],
+  projecao: ['O caixa das próximas 12 semanas, com o que entra e o que sai', '"O que fazer agora", em linguagem de gente', 'Quanto tempo o caixa aguenta se nada mudar'],
   inadimplencia: ['Quem atrasou e há quantos dias, do maior para o menor', 'A mensagem de cobrança com o Pix, pronta para mandar', 'Quanto da receita está preso em atraso'],
   comparativo: ['Este mês contra o anterior e contra o ano passado', 'O que subiu e o que caiu, em reais e em %', 'Sazonalidade: os seus meses fortes e fracos'],
   planilha: ['Todo relatório em Excel, com o seu logo', 'Pronto para o contador ou para o banco', 'Sem copiar e colar'],

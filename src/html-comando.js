@@ -131,7 +131,7 @@ export function paginaComando({ dono, plano, d, codigo }) {
     ${kpi(`/gerencial/dre?${q}`, 'Receita líquida', reais0(at.receitaLiquida), vRec === null ? 'sem base anterior' : `${vRec >= 0 ? '↑' : '↓'} ${pct(Math.abs(vRec))} sobre ${esc(d.periodo.rotuloAnterior)}`, vRec !== null && vRec < 0 ? 'ruim' : '')}
     ${d.estrategico ? kpi(`/gerencial/dre?${q}`, 'Margem de contribuição', pct(at.margemContribuicaoPct), reais0(at.margemContribuicao)) : kpi('/planos', 'Margem de contribuição', '🔒', 'no Empresa+')}
     ${d.estrategico ? kpi(`/gerencial/dre?${q}`, 'EBITDA', reais0(at.ebitda), pct(at.ebitdaPct) + ' da receita', at.ebitda < 0 ? 'ruim' : 'bom') : kpi('/planos', 'EBITDA', '🔒', 'no Empresa+')}
-    ${kpi('/financeiro/fluxo?h=semanas', 'Caixa · 13 semanas', caixa.semSaldo ? 'informe o saldo' : caixa.menorSaldo ? reais0(caixa.menorSaldo.saldo) : '—',
+    ${kpi('/financeiro/fluxo?h=semanas', 'Caixa · 12 semanas', caixa.semSaldo ? 'informe o saldo' : caixa.menorSaldo ? reais0(caixa.menorSaldo.saldo) : '—',
     caixa.semSaldo ? 'mande "meu caixa tem…"' : caixa.primeiroAperto ? `aperta em ${data(caixa.primeiroAperto.inicio)}` : caixa.diasDeCaixa ? `menor saldo previsto · aguenta ${caixa.diasDeCaixa.semanas ?? '—'} semanas` : 'menor saldo previsto',
     caixa.primeiroAperto ? 'ruim' : '')}
     ${kpi('/relatorios/inadimplentes', 'Em atraso', reais0(d.quemDeve.reduce((s, c) => s + Number(c.deve ?? 0), 0)), `${d.quemDeve.length} cliente${d.quemDeve.length === 1 ? '' : 's'}`, d.quemDeve.length ? 'ruim' : '')}

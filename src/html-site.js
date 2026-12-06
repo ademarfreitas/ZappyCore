@@ -347,7 +347,7 @@ const RECURSOS = [
   ['vendas', 'Vendas e orçamentos', 'Venda com baixa automática de estoque, orçamento que o cliente aprova pelo link e vira venda, e fatura com QR Code do Pix.', null, 'orcamentos'],
   ['pdv', 'PDV com maquininha integrada', 'Frente de caixa com leitor de código de barras, atalhos de teclado, troco, caderneta e vale-troca. Débito, crédito e Pix com a aprovação voltando sozinha.', null, 'pdv'],
   ['estoque', 'Estoque e compras pela NF-e', 'Importe o XML da nota do fornecedor: produtos, código de barras, custo real (frete, IPI e ST) e contas a pagar entram de uma vez.', null, 'estoque'],
-  ['financeiro', 'Financeiro completo', 'Contas a pagar e receber, parcelas, contas fixas, fechamento de caixa e a projeção das próximas 13 semanas.', null, 'contas'],
+  ['financeiro', 'Financeiro completo', 'Contas a pagar e receber, parcelas, contas fixas, fechamento de caixa e a projeção das próximas 12 semanas.', null, 'contas'],
   ['fiscal', 'Nota fiscal e contador', 'NFS-e, NF-e e NFC-e direto da venda. No fim do mês, o pacote do contador com XMLs e planilhas.', 'fiscal', 'fiscal'],
   ['crm', 'CRM e funil de vendas', 'O que cada cliente compra e quando volta, quem está sumindo, funil ligado aos orçamentos e campanhas com o retorno em vendas.', null, 'crm'],
   ['relatorios', 'Relatórios e indicadores', 'DRE, curva ABC, margem por produto, inadimplência e comparativos — tudo exportável para Excel.', null, 'comparativo'],
@@ -494,7 +494,7 @@ function corpoDaPagina({ ref, h1, lead, conversaMsgs, origem, segmento = null, d
     <div class="passos">
       <div class="passo"><div class="n">1</div><h3>Traga seus dados</h3><p>Importe clientes e produtos de planilha, ou dê entrada pelo XML da nota do fornecedor — com código de barras e custo real.</p></div>
       <div class="passo"><div class="n">2</div><h3>Opere o dia a dia</h3><p>PDV, vendas, orçamentos, notas e cobranças. Cada lançamento atualiza estoque, caixa e cliente ao mesmo tempo.</p></div>
-      <div class="passo"><div class="n">3</div><h3>Decida com números</h3><p>Painel do que fazer agora, caixa das próximas 13 semanas, DRE, curva ABC — e respostas em português para o que você perguntar.</p></div>
+      <div class="passo"><div class="n">3</div><h3>Decida com números</h3><p>Painel do que fazer agora, caixa das próximas 12 semanas, DRE, curva ABC — e respostas em português para o que você perguntar.</p></div>
     </div></section>
   <section class="sec" id="recursos" style="padding-top:20px"><div class="eyebrow">Módulos</div><h2>Tudo o que a sua empresa precisa para crescer</h2>
     <p class="lead">Do primeiro orçamento ao relatório do contador — sem trocar de sistema quando o negócio crescer. Cada módulo mostra a partir de qual plano está liberado.</p>

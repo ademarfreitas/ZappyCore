@@ -2,7 +2,7 @@
  * Contas fixas: "aluguel de 1200 todo dia 10", "internet 99,90 todo dia 5".
  *
  * Uma conta fixa (tabela recorrente) GERA as suas ocorrências como contas em
- * aberto, sempre ~100 dias à frente (a projeção de caixa olha 13 semanas).
+ * aberto, sempre ~100 dias à frente (a projeção de caixa olha 12 semanas).
  * Daí em diante cada ocorrência é uma conta como outra qualquer: aparece em
  * "contas a pagar", entra na projeção, e "paguei 1200 de aluguel" baixa a do
  * mês. Gerar é idempotente (índice único recorrente + data): duas mensagens

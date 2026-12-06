@@ -1,7 +1,7 @@
 /**
  * Command Center (PROPOSTA-ESTRATEGICA-2026-10.md, aposta 2): a visão do dono
  * numa tela só — receita, margem de contribuição, EBITDA, caixa hoje e nas
- * próximas 13 semanas, inadimplência, as unidades do grupo, quem dá lucro e
+ * próximas 12 semanas, inadimplência, as unidades do grupo, quem dá lucro e
  * o que fazer agora. Todo número leva ao detalhe (drill-down).
  *
  * Junta o que já existe (painel/análise, consultas.js) com a controladoria

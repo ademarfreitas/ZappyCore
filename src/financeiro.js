@@ -220,7 +220,7 @@ export const HORIZONTES = [
   ['7', '7 dias', 7],
   ['30', '30 dias', 30],
   ['90', '90 dias', 90],
-  ['semanas', '13 semanas', 91],
+  ['semanas', '12 semanas', 84],
 ];
 
 const DIAS_DO_HORIZONTE = Object.fromEntries(HORIZONTES.map(([k, , d]) => [k, d]));

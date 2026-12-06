@@ -117,7 +117,7 @@ export const RECURSOS = {
   painel_mes: 'Painel: como foi o mês',
   relatorio_basico: 'Relatórios simples: vendas, contas a receber e contas a pagar',
   comparativo: 'Relatórios estratégicos: comparativo de períodos, DRE, curva ABC e margem',
-  projecao: 'Projeção de caixa (13 semanas) e "o que fazer agora"',
+  projecao: 'Projeção de caixa (12 semanas) e "o que fazer agora"',
   meta: 'Meta do mês (ponto de equilíbrio)',
   saude: 'Saúde financeira: dependência de clientes e ritmo de vendas',
   inadimplencia: 'Inadimplentes, por idade da dívida, com cobrança pronta',

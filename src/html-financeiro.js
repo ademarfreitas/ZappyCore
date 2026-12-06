@@ -382,11 +382,11 @@ function corpoHorizonteDiario(d, rotulo) {
   </div>`;
 }
 
-/** As 13 semanas — o mesmo cálculo do painel. */
+/** As 12 semanas — o mesmo cálculo do painel. */
 function corpoHorizonteSemanas(d) {
-  const semanas = (d.projecao?.semanas ?? []).slice(0, 13);
+  const semanas = (d.projecao?.semanas ?? []).slice(0, 12);
   return `<div class="cx tab" style="margin-top:12px">
-    <h2>Semana a semana · 13 semanas</h2>
+    <h2>Semana a semana · 12 semanas</h2>
     <div class="dica">O mesmo cálculo que o painel usa em "Daqui pra frente". A semana começa na segunda.</div>
     ${linhaDoSaldo(semanas.map((s) => ({ dia: s.inicio, saldo: s.saldo })))}
     <table class="rel" style="margin-top:12px"><thead><tr><th>Semana</th><th class="d">Entra</th><th class="d">Sai</th><th class="d">Saldo no fim</th></tr></thead>
