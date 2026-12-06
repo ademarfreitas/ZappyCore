@@ -1,42 +1,99 @@
 /**
- * Trilha de auditoria (PROPOSTA-ESTRATEGICA, 3.2): quem, quando, por qual
- * canal, o que era ANTES e o que ficou DEPOIS — para o que pesa: preço e
- * custo, limite de crédito, permissões, alçadas, aprovações, plano, dados da
- * empresa, cancelamentos e baixas. Só acrescenta; nunca apaga nem altera.
+ * Audit logging for all privileged/admin actions.
  *
- * Nunca guarda segredo (senha, token, certificado): `limpa` tira os campos.
+ * Every write to sensitive resources should call `audita()` with the action,
+ * target, and outcome. Logs are stored in the `audit_log` table (migration 090).
+ *
+ * Usage:
+ *   import { audita } from './auditoria.js';
+ *   await audita({
+ *     usuarioId: sessao.pessoa_id,
+ *     usuarioNome: sessao.nome,
+ *     casaId: dono.casaId,
+ *     acao: 'plano_alterado',
+ *     alvoTipo: 'casa',
+ *     alvoId: dono.casaId,
+ *     detalhes: { de: 'crm', para: 'enterprise' },
+ *     ip: req.headers['x-forwarded-for'],
+ *     userAgent: req.headers['user-agent'],
+ *     resultado: 'sucesso',
+ *   });
+ *
+ * Security notes:
+ * - Never log passwords, tokens, or PII in `detalhes`
+ * - Fire-and-forget: failures are caught and logged to console, never throw
+ * - High-volume actions should batch or sample to avoid perf impact
  */
+
 import { consulta } from './banco.js';
 
-const PROIBIDOS = /senha|token|segredo|certificado|csc|hash|chave_api/i;
-
-export function limpa(obj) {
-  if (obj === null || obj === undefined || typeof obj !== 'object') return obj ?? null;
-  if (Array.isArray(obj)) return obj.slice(0, 200).map(limpa);
-  return Object.fromEntries(Object.entries(obj).filter(([k]) => !PROIBIDOS.test(k)).map(([k, v]) => [k, limpa(v)]));
-}
-
-/** Só o que mudou, dos dois lados (pura). */
-export function diferenca(antes = {}, depois = {}) {
-  const a = {}, d = {};
-  for (const k of new Set([...Object.keys(antes ?? {}), ...Object.keys(depois ?? {})])) {
-    if (JSON.stringify(antes?.[k] ?? null) !== JSON.stringify(depois?.[k] ?? null)) { a[k] = antes?.[k] ?? null; d[k] = depois?.[k] ?? null; }
+/**
+ * Records an audit log entry. Non-blocking: errors are caught and logged
+ * to stderr but never propagate to the caller.
+ *
+ * @param {Object} params
+ * @param {string|null} params.usuarioId - UUID of the acting user
+ * @param {string|null} params.usuarioNome - Display name for reports
+ * @param {string|null} params.casaId - UUID of the affected company
+ * @param {string} params.acao - Action identifier (e.g., 'plano_alterado')
+ * @param {string|null} params.alvoTipo - Resource type (e.g., 'casa', 'pessoa')
+ * @param {string|null} params.alvoId - Resource identifier
+ * @param {Object|null} params.detalhes - Additional context (JSON-safe only)
+ * @param {string|null} params.ip - Source IP address
+ * @param {string|null} params.userAgent - Client user agent
+ * @param {'sucesso'|'falha'|'negado'} params.resultado - Outcome
+ * @param {string|null} [params.erro] - Error message if resultado !== 'sucesso'
+ */
+export async function audita({
+  usuarioId = null,
+  usuarioNome = null,
+  casaId = null,
+  acao,
+  alvoTipo = null,
+  alvoId = null,
+  detalhes = null,
+  ip = null,
+  userAgent = null,
+  resultado,
+  erro = null,
+} = {}) {
+  if (!acao || !resultado) {
+    console.error('[auditoria] chamada sem acao ou resultado — ignorada');
+    return;
   }
-  return { antes: a, depois: d, mudou: Object.keys(d).length > 0 };
+  try {
+    await consulta(
+      `INSERT INTO audit_log (usuario_id, usuario_nome, casa_id, acao, alvo_tipo, alvo_id, detalhes, ip, user_agent, resultado, erro)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [usuarioId, usuarioNome, casaId, acao, alvoTipo, String(alvoId ?? ''), detalhes ? JSON.stringify(detalhes) : null,
+        ip, userAgent, resultado, erro]
+    );
+  } catch (e) {
+    // Audit logging must never break the calling flow
+    console.error(`[auditoria] falha ao registrar ${acao}:`, e.message);
+  }
 }
 
-export async function audita(casaId, { pessoaId = null, entidade, entidadeId = null, acao, antes = null, depois = null, canal = 'site' }) {
-  const a = limpa(antes), d = limpa(depois);
-  const dif = a && d ? diferenca(a, d) : { antes: a, depois: d, mudou: true };
-  if (!dif.mudou) return;
-  await consulta(`INSERT INTO auditoria (casa_id, pessoa_id, entidade, entidade_id, acao, antes, depois, canal) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-    [casaId, pessoaId, String(entidade).slice(0, 40), entidadeId ? String(entidadeId).slice(0, 60) : null, String(acao).slice(0, 40),
-      dif.antes ? JSON.stringify(dif.antes) : null, dif.depois ? JSON.stringify(dif.depois) : null, canal]).catch((e) => console.error('auditoria:', e.message));
+/**
+ * Convenience wrapper for denied access attempts.
+ */
+export async function auditaNegado({ usuarioId, usuarioNome, casaId, acao, alvoTipo, alvoId, ip, userAgent, motivo }) {
+  return audita({
+    usuarioId, usuarioNome, casaId, acao, alvoTipo, alvoId,
+    detalhes: { motivo },
+    ip, userAgent,
+    resultado: 'negado',
+    erro: motivo,
+  });
 }
 
-export async function trilha(casaId, { entidade = null, de = null, ate = null, limite = 200 } = {}) {
-  return (await consulta(
-    `SELECT a.*, a.criado_em AS quando, p.nome AS pessoa FROM auditoria a LEFT JOIN pessoa p ON p.id = a.pessoa_id
-      WHERE a.casa_id = $1 AND ($2::text IS NULL OR a.entidade = $2) AND ($3::date IS NULL OR a.criado_em >= $3::date) AND ($4::date IS NULL OR a.criado_em < $4::date + 1)
-      ORDER BY a.criado_em DESC LIMIT $5`, [casaId, entidade, de, ate, limite])).rows;
+/**
+ * Extracts the client IP from request headers, respecting X-Forwarded-For.
+ * @param {import('node:http').IncomingMessage} req
+ * @returns {string|null}
+ */
+export function ipDoReq(req) {
+  const xff = req?.headers?.['x-forwarded-for'];
+  if (xff) return String(xff).split(',')[0].trim();
+  return req?.socket?.remoteAddress ?? null;
 }

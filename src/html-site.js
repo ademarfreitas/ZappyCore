@@ -204,6 +204,7 @@ body{background:#fff}
 .ciclo input:focus-visible~.tog{outline:2px solid var(--s-verde);outline-offset:3px}
 .nivel{margin-bottom:30px}.nivel>h3{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--fraco);margin:0 0 14px}
 .precos.p4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.precos.p5{grid-template-columns:repeat(5,minmax(0,1fr))}
 .qual{border:1px solid #E1E7EF;border-radius:18px;padding:24px;background:var(--s-suave);margin-top:6px}
 .qual h3{margin:0 0 12px;font-size:18px}
 .qual ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 24px}
@@ -244,13 +245,13 @@ body{background:#fff}
 .passos-c li{display:flex;gap:12px;font-size:15px;line-height:1.5}
 .passos-c b{flex:none;width:26px;height:26px;border-radius:8px;background:#E8F7F0;color:#0B5C42;display:grid;place-items:center;font-size:13px}
 
-@media(max-width:1080px){.s-topo nav{display:none}.recursos,.segs,.confia{grid-template-columns:repeat(2,minmax(0,1fr))}.precos,.precos.p4{grid-template-columns:repeat(2,minmax(0,1fr))}.dep{grid-template-columns:1fr}
+@media(max-width:1080px){.s-topo nav{display:none}.recursos,.segs,.confia{grid-template-columns:repeat(2,minmax(0,1fr))}.precos,.precos.p4,.precos.p5{grid-template-columns:repeat(2,minmax(0,1fr))}.dep{grid-template-columns:1fr}
   .integra{grid-template-columns:1fr;gap:40px}.celular{margin:0 auto}.s-rodape .d{grid-template-columns:1fr 1fr}}
 @media(max-width:820px){.hero h1{font-size:40px}.hero .sec{padding-top:56px}.hero .vitrine{margin-bottom:-60px}.depois-hero{padding-top:100px!important}
   .k4{grid-template-columns:repeat(2,minmax(0,1fr))}.duas,.pdv{grid-template-columns:1fr}.kan{grid-template-columns:repeat(2,minmax(0,1fr))}.mk-busca{display:none}
   .passos{grid-template-columns:1fr}.sec{padding:64px 18px}.sec h2{font-size:29px}.qual ul{grid-template-columns:1fr}
   .comecar{grid-template-columns:1fr}.qr{justify-self:center}.final{padding:48px 20px}}
-@media(max-width:560px){.recursos,.segs,.confia,.precos,.precos.p4{grid-template-columns:1fr}.hero h1{font-size:34px}.hero .lead{font-size:17px}
+@media(max-width:560px){.recursos,.segs,.confia,.precos,.precos.p4,.precos.p5{grid-template-columns:1fr}.hero h1{font-size:34px}.hero .lead{font-size:17px}
   .s-topo .d{gap:10px;padding:0 14px}.s-topo .entrar{padding:8px 10px}.s-topo .cta.peq{padding:8px 12px;font-size:13px}
   .mk-areas span:nth-child(n+4),.mk-sub span:nth-child(n+4){display:none}.s-rodape .d{grid-template-columns:1fr}}
 `;
@@ -355,6 +356,7 @@ const RECURSOS = [
   ['perguntar', 'Pergunte à sua empresa', '“Quem está me devendo?” “Quanto vendi este mês?” A resposta vem dos seus números, na hora.', null, 'whatsapp'],
   ['zap', 'Gestão também pelo WhatsApp', 'Registre vendas e contas por texto, áudio ou foto, peça relatórios e receba os avisos que pedem ação.', null, 'whatsapp'],
   ['baixar', 'Importação e exportação', 'Clientes, produtos e fornecedores por planilha. Seus dados saem quando você quiser, em Excel.', null, 'whatsapp'],
+  ['open_finance', 'Open Finance e IVA Dual', 'Conciliação bancária automática via Open Finance, compliance com IVA Dual (CBS + IBS) e integração nativa com Mercado Livre, Shopee e Magalu.', null, 'open_finance'],
 ];
 const icone = (k, tam = 20) => (k === 'zap' ? ICONE.zap : ic(k, tam));
 
@@ -391,6 +393,7 @@ function precos(ref, origem) {
     empresa: ['Tudo do Essencial', 'Contador e impostos', 'Notas fiscais (NF-e, NFC-e e NFS-e)', 'Equipe de até 8 pessoas', 'Gestão multiempresas (até 3)', 'Dashboards e relatórios estratégicos', 'WhatsApp sem limite'],
     pdv: ['Tudo do Empresa+', 'PDV: frente de caixa com leitor de código de barras', 'Maquininha integrada e Pix com confirmação', 'Caderneta, vale-troca e fechamento de caixa'],
     crm: ['Tudo do Empresa+ PDV', 'CRM: o que cada cliente compra e quando volta', 'Quem está sumindo, aniversários e próximos contatos', 'Funil de vendas ligado aos orçamentos', 'Campanhas com o retorno em vendas'],
+    enterprise: ['Tudo do Empresa+ CRM', 'Open Finance: conciliação bancária automática', 'IVA Dual compliance (CBS + IBS)', 'Marketplaces: Mercado Livre, Shopee, Magalu', 'Multi-moeda: USD, EUR, ARS', 'Portal do contador white-label', '20 usuários e 10 empresas', 'Notas fiscais e WhatsApp ilimitados', 'Suporte prioritário (SLA 2h)'],
   };
   const cartao = (k) => {
     const p = PLANOS[k];
@@ -405,10 +408,10 @@ function precos(ref, origem) {
     </div>`;
   };
   const guia = [['Sou autônomo, vendo serviço e quero orçamento, cobrança e caixa', 'essencial'], ['Tenho contador, notas fiscais, equipe ou mais de uma empresa', 'empresa'], ['Tenho loja e vendo no balcão', 'pdv'],
-    ['Quero vender mais para quem já comprou de mim', 'crm']].filter(([, k]) => PLANOS[k]);
+    ['Quero vender mais para quem já comprou de mim', 'crm'], ['Faturei acima de R$ 5M e preciso de Open Finance, IVA Dual e marketplaces', 'enterprise']].filter(([, k]) => PLANOS[k]);
   return `<div class="ciclo"><input type="radio" name="ciclo" id="ci-mensal" checked><input type="radio" name="ciclo" id="ci-anual">
     <div class="tog" role="group" aria-label="Forma de pagamento"><label for="ci-mensal">Mensal</label><label for="ci-anual">Anual <small>2 meses grátis</small></label></div>
-    <div class="niveis"><div class="precos p4">${ORDEM.map(cartao).join('')}</div></div></div>
+    <div class="niveis"><div class="precos p5">${ORDEM.map(cartao).join('')}</div></div></div>
   <div class="qual"><h3>Qual plano é para mim?</h3><ul>${guia.map(([t, k]) => `<li><span>→</span><span>${esc(t)}: <b>${esc(PLANOS[k].nome)}</b></span></li>`).join('')}</ul>
     <div style="margin-top:12px;font-size:14px">Você muda de plano quando quiser, e a diferença é acertada na próxima cobrança. <a href="/planos">Comparar todos os recursos, lado a lado →</a></div></div>`;
 }

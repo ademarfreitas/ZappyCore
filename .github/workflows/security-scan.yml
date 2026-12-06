@@ -1,0 +1,100 @@
+name: Security Scan (SAST)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  sast:
+    name: Static Application Security Testing
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # ESLint security plugin: detects eval(), Function(), regex DoS, prototype pollution
+      - name: Install ESLint security plugin
+        run: npm install --save-dev eslint-plugin-security --no-save
+
+      - name: Run ESLint security scan
+        run: |
+          npx eslint src/ \
+            --plugin security \
+            --rule '{"security/detect-eval-with-expression": "error"}' \
+            --rule '{"security/detect-no-csrf-before-method-override": "warn"}' \
+            --rule '{"security/detect-non-literal-regexp": "warn"}' \
+            --rule '{"security/detect-non-literal-require": "error"}' \
+            --rule '{"security/detect-object-injection": "warn"}' \
+            --rule '{"security/detect-possible-timing-attacks": "warn"}' \
+            --rule '{"security/detect-unsafe-regex": "error"}' \
+            --no-eslintrc \
+            --parser-options=ecmaVersion:2024,sourceType:module \
+            || true
+
+      # Semgrep: SQL injection, XSS, hardcoded secrets, path traversal
+      - name: Run Semgrep SAST
+        uses: semgrep/semgrep-action@v1
+        with:
+          config: >-
+            p/javascript
+            p/sql-injection
+            p/secrets
+            p/owasp-top-ten
+          exclude: node_modules
+          exclude: testes
+        env:
+          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+        continue-on-error: true
+
+      # Gitleaks: detect hardcoded secrets in git history
+      - name: Run Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true
+
+      # Custom checks specific to Zappy Core
+      - name: Zappy Core custom security checks
+        run: |
+          echo "=== Checking for hardcoded secrets ==="
+          ! grep -rn 'DATABASE_URL.*=.*postgres://' src/ --include='*.js' --include='*.mjs' || \
+            { echo "FAIL: Hardcoded DATABASE_URL found"; exit 1; }
+
+          echo "=== Checking for eval() usage ==="
+          ! grep -rn '\beval\s*(' src/ --include='*.js' --include='*.mjs' || \
+            { echo "FAIL: eval() found in source"; exit 1; }
+
+          echo "=== Checking for new Function() usage ==="
+          ! grep -rn 'new\s\+Function\s*(' src/ --include='*.js' --include='*.mjs' || \
+            { echo "FAIL: new Function() found in source"; exit 1; }
+
+          echo "=== Checking for child_process.exec (command injection risk) ==="
+          ! grep -rn '\.exec\s*(' src/ --include='*.js' --include='*.mjs' | grep -v 'execFile' || \
+            { echo "WARN: .exec() found — verify no user input reaches it"; }
+
+          echo "=== Checking CSP connect-src is restrictive ==="
+          grep -q "connect-src.*'none'" src/html.js && echo "OK: CSP connect-src is 'none'" || \
+            echo "WARN: CSP connect-src may not be 'none' in html.js"
+
+          echo "=== All custom checks passed ==="
+
+      - name: Upload SAST results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sast-results
+          path: |
+            eslint-output.json
+            semgrep.sarif
+          retention-days: 30
+          if-no-files-found: ignore

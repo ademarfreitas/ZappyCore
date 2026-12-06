@@ -15,16 +15,18 @@ const confere = (n, c, d = '') => {
 };
 const HOJE = '2026-09-22';
 
-console.log('\nos quatro planos (out/2026)');
-confere('nomes', PLANOS.essencial.nome === 'Essencial' && PLANOS.empresa.nome === 'Empresa+' && PLANOS.pdv.nome === 'Empresa+ PDV' && PLANOS.crm.nome === 'Empresa+ CRM');
-confere('preços: 89,90 · 199 · 259 · 299, anual = 10 mensalidades',
-  PLANOS.essencial.mensal === 89.9 && PLANOS.empresa.mensal === 199 && PLANOS.pdv.mensal === 259 && PLANOS.crm.mensal === 299
+console.log('\nos cinco planos (dez/2026)');
+confere('nomes', PLANOS.essencial.nome === 'Essencial' && PLANOS.empresa.nome === 'Empresa+' && PLANOS.pdv.nome === 'Empresa+ PDV' && PLANOS.crm.nome === 'Empresa+ CRM' && PLANOS.enterprise.nome === 'Enterprise');
+confere('preços: 89,90 · 199 · 259 · 299 · 699, anual = 10 mensalidades',
+  PLANOS.essencial.mensal === 89.9 && PLANOS.empresa.mensal === 199 && PLANOS.pdv.mensal === 259 && PLANOS.crm.mensal === 299 && PLANOS.enterprise.mensal === 699
   && ORDEM.every((k) => Math.abs(PLANOS[k].anual - PLANOS[k].mensal * 10) < 0.01));
-confere('na ordem de preço', JSON.stringify(ORDEM) === JSON.stringify(['essencial', 'empresa', 'pdv', 'crm']));
+confere('na ordem de preço', JSON.stringify(ORDEM) === JSON.stringify(['essencial', 'empresa', 'pdv', 'crm', 'enterprise']));
 confere('cada plano tem tudo do anterior', ORDEM.slice(1).every((k, i) => [...PLANOS[ORDEM[i]].recursos].every((r) => PLANOS[k].recursos.has(r))));
 confere('o Empresa+ é o recomendado', PLANOS.empresa.recomendado === true && ORDEM.filter((k) => PLANOS[k].recomendado).length === 1);
 confere('não existe mais plano pessoal, Plus, Pro ou Premium', !['pessoal', 'plus', 'pro', 'premium'].some((k) => PLANOS[k] || ORDEM.includes(k)));
-confere('nenhum plano oferece Open Finance, cartão ou IA', !ORDEM.some((k) => [...PLANOS[k].recursos].some((r) => /^(bancos?|open_finance|cartoes?|ia|ia_financeira|investimentos?)$/.test(r))));
+confere('apenas o Enterprise oferece Open Finance; nenhum oferece cartão ou IA como recurso próprio',
+  ORDEM.filter((k) => k !== 'enterprise').every((k) => ![...PLANOS[k].recursos].some((r) => /^(bancos?|open_finance|cartoes?|ia|ia_financeira|investimentos?)$/.test(r)))
+  && PLANOS.enterprise.recursos.has('open_finance'));
 
 console.log('\no que cada um libera');
 const essencial = planoEfetivo({ plano: 'essencial' }, HOJE);

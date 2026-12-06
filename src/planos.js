@@ -19,6 +19,10 @@
 const BASE = ['whatsapp', 'contas', 'painel_mes', 'relatorio_basico', 'servicos', 'orcamentos', 'faturas', 'estoque', 'inadimplencia', 'equipe', 'tarefas', 'comissoes', 'analista'];
 const EMPRESA = [...BASE, 'contador', 'fiscal', 'multiempresa', 'comparativo', 'projecao', 'meta', 'saude', 'relatorio_clientes', 'planilha',
   'contratos', 'aprovacoes', 'conciliacao', 'reposicao'];
+// Enterprise (dez/2026): tudo do CRM + recursos exclusivos para competir com Omie R$900+
+const ENTERPRISE_RECURSOS = [...EMPRESA, 'pdv', 'crm', 'api',
+  'open_finance', 'iva_dual', 'marketplace_ml', 'marketplace_shopee', 'marketplace_magalu',
+  'multi_currency', 'accountant_portal', 'priority_support', 'unlimited_nf', 'unlimited_whatsapp'];
 const SEM_LIMITE = { clientes: Infinity, fornecedores: Infinity, produtos: Infinity };
 
 export const PLANOS = {
@@ -53,7 +57,15 @@ export const PLANOS = {
     anual: 2990,
     frase: 'Tudo do Empresa+ PDV e o CRM: quem está sumindo, o que cada cliente compra, funil de vendas e campanhas.',
     recursos: new Set([...EMPRESA, 'pdv', 'crm', 'api']),
-    limites: { ...SEM_LIMITE, pessoas: 8, fotos: 200, audios: 300, perguntas: 600, notas: 1000, whatsapp: Infinity, empresas: 3 },
+    limites: { ...SEM_LIMITE, pessoas: 15, fotos: 200, audios: 300, perguntas: 600, notas: 1000, whatsapp: Infinity, empresas: 3 },
+  },
+  enterprise: {
+    nome: 'Enterprise',
+    mensal: 699.00,
+    anual: 6990,
+    frase: 'Omie’s depth, Bling’s automation, Zappy’s WhatsApp. Open Finance, IVA Dual, marketplaces, multi-currency e suporte prioritário.',
+    recursos: new Set(ENTERPRISE_RECURSOS),
+    limites: { ...SEM_LIMITE, pessoas: 20, fotos: 500, audios: 500, perguntas: 1000, notas: Infinity, whatsapp: Infinity, empresas: 10 },
   },
 };
 
@@ -75,7 +87,7 @@ export const SEM_PLANO = {
   limites: { clientes: 0, fornecedores: 0, produtos: 0, pessoas: Infinity, fotos: 0, audios: 0, perguntas: 0, notas: 0, whatsapp: Infinity, empresas: 1 },
 };
 
-export const ORDEM = ['essencial', 'empresa', 'pdv', 'crm'];
+export const ORDEM = ['essencial', 'empresa', 'pdv', 'crm', 'enterprise'];
 /** Sem teste grátis (out/2026): a conta libera quando o primeiro pagamento é confirmado. */
 export const DIAS_DE_TESTE = 0;
 export const PLANO_DO_TESTE = 'empresa';
@@ -129,6 +141,16 @@ export const RECURSOS = {
   reposicao: 'Reposição sugerida e pedido de compra',
   api: 'API pública e webhooks para integrar outros sistemas',
   analista: 'Analista com IA: responde qualquer pergunta sobre vendas, clientes, estoque, caixa e equipe, só com os números do sistema',
+  open_finance: 'Conciliação bancária automática via Open Finance (Pluggy/Belvo)',
+  iva_dual: 'IVA Dual compliance: CBS + IBS split, crédito automático, transição 2026–2032',
+  marketplace_ml: 'Integração nativa Mercado Livre: pedidos, estoque e envios sincronizados',
+  marketplace_shopee: 'Integração nativa Shopee: pedidos e estoque em tempo real',
+  marketplace_magalu: 'Integração nativa Magazine Luiza: pedidos e estoque centralizados',
+  multi_currency: 'Multi-moeda: USD, EUR, ARS com conversão automática',
+  accountant_portal: 'Portal do contador white-label: domínio e logo personalizados',
+  priority_support: 'Suporte prioritário: SLA de 2 horas para Enterprise',
+  unlimited_nf: 'Notas fiscais ilimitadas (NF-e, NFC-e, NFS-e)',
+  unlimited_whatsapp: 'Mensagens WhatsApp ilimitadas sem limite mensal',
 };
 
 const dia = 86400000;

@@ -64,15 +64,23 @@ for (const arquivo of arquivos) {
     continue;
   }
   const sql = fs.readFileSync(path.join(PASTA, arquivo), 'utf8');
+  // CREATE INDEX CONCURRENTLY não pode rodar dentro de transação;
+  // nesses casos, executa o SQL direto e registra a migração em seguida.
+  const semTransacao = /CREATE\s+INDEX\s+CONCURRENTLY/i.test(sql);
   try {
-    await cliente.query('BEGIN');
-    await cliente.query(sql);
-    await cliente.query('INSERT INTO migracao (arquivo) VALUES ($1)', [arquivo]);
-    await cliente.query('COMMIT');
+    if (semTransacao) {
+      await cliente.query(sql);
+      await cliente.query('INSERT INTO migracao (arquivo) VALUES ($1)', [arquivo]);
+    } else {
+      await cliente.query('BEGIN');
+      await cliente.query(sql);
+      await cliente.query('INSERT INTO migracao (arquivo) VALUES ($1)', [arquivo]);
+      await cliente.query('COMMIT');
+    }
     console.log(`  ok   ${arquivo}`);
     aplicadas++;
   } catch (erro) {
-    await cliente.query('ROLLBACK');
+    if (!semTransacao) await cliente.query('ROLLBACK');
     console.error(`\n  FALHOU ${arquivo}`);
     console.error(`  ${erro.message}`);
     if (erro.position) {
