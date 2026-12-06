@@ -8,7 +8,7 @@
  * Este painel abre pelo para-brisa:
  *
  *   1. O que fazer agora   — no máximo três conclusões, ordenadas por dinheiro
- *   2. Daqui pra frente    — caixa das próximas 13 semanas, quem deve, riscos
+ *   2. Daqui pra frente    — caixa das próximas 12 semanas, quem deve, riscos
  *   3. Como foi o período  — o retrovisor, com o seletor de período em cima
  *                            SÓ do que ele filtra
  *

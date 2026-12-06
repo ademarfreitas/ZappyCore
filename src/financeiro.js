@@ -4,7 +4,7 @@
  *   Contas        tudo do mês (entrou e saiu, pago ou não), com os três totais
  *   A pagar       o que vence no mês, mais o vencido de antes
  *   A receber     idem, do outro lado
- *   Fluxo de caixa  realizado do mês + previsto das próximas 13 semanas
+ *   Fluxo de caixa  realizado do mês + previsto das próximas 12 semanas
  *   Extrato       o que MEXEU no dinheiro (baixado), em ordem, com saldo
  *   Livro caixa   o extrato fechado do mês, no formato de prestação de contas
  *
@@ -300,7 +300,7 @@ function projecaoDiaria({ saldo, aReceber, aPagar, hoje, dias }) {
  * Fluxo de caixa: onde o dinheiro está hoje, para onde vai no horizonte
  * escolhido e como foi nos últimos meses.
  *
- * A projeção de 13 semanas é a MESMA do painel (projecaoDeCaixa), de
+ * A projeção de 12 semanas é a MESMA do painel (projecaoDeCaixa), de
  * propósito: dois números diferentes para a mesma pergunta destroem a
  * confiança no sistema inteiro.
  */
