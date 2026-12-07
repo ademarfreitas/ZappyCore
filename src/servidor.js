@@ -3479,7 +3479,13 @@ async function desfazerWeb(req, res, url) {
 function mesmaOrigem(req) {
   const origem = req.headers.origin;
   if (!origem) return true;                       // navegador antigo ou formulário do próprio site
-  try { return new URL(origem).host === req.headers.host; } catch { return false; }
+  try {
+    const hostOrigem = new URL(origem).host;
+    // Railway (e outros proxies reversos) podem alterar req.headers.host;
+    // X-Forwarded-Host preserva o host original visto pelo navegador.
+    const hostReq = req.headers['x-forwarded-host']?.split(',')[0]?.trim() || req.headers.host;
+    return hostOrigem === hostReq;
+  } catch { return false; }
 }
 
 // teto por IP, na memória desta instância: barra a varredura de números
