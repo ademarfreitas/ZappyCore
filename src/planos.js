@@ -21,8 +21,8 @@ const EMPRESA = [...BASE, 'contador', 'fiscal', 'multiempresa', 'comparativo', '
   'contratos', 'aprovacoes', 'conciliacao', 'reposicao'];
 // Enterprise (dez/2026): tudo do CRM + recursos exclusivos para competir com Omie R$900+
 const ENTERPRISE_RECURSOS = [...EMPRESA, 'pdv', 'crm', 'api',
-  'open_finance', 'iva_dual', 'marketplace_ml', 'marketplace_shopee', 'marketplace_magalu',
-  'multi_currency', 'accountant_portal', 'priority_support', 'unlimited_nf', 'unlimited_whatsapp'];
+  'open_finance', 'iva_dual',
+  'accountant_portal', 'priority_support', 'unlimited_nf', 'unlimited_whatsapp'];
 const SEM_LIMITE = { clientes: Infinity, fornecedores: Infinity, produtos: Infinity };
 
 export const PLANOS = {
@@ -63,7 +63,7 @@ export const PLANOS = {
     nome: 'Enterprise',
     mensal: 699.00,
     anual: 6990,
-    frase: 'Omie’s depth, Bling’s automation, Zappy’s WhatsApp. Open Finance, IVA Dual, marketplaces, multi-currency e suporte prioritário.',
+    frase: 'O plano mais completo: 20 pessoas e 10 empresas na mesma conta, notas fiscais e WhatsApp ilimitados, e suporte prioritário.',
     recursos: new Set(ENTERPRISE_RECURSOS),
     limites: { ...SEM_LIMITE, pessoas: 20, fotos: 500, audios: 500, perguntas: 1000, notas: Infinity, whatsapp: Infinity, empresas: 10 },
   },
@@ -141,14 +141,11 @@ export const RECURSOS = {
   reposicao: 'Reposição sugerida e pedido de compra',
   api: 'API pública e webhooks para integrar outros sistemas',
   analista: 'Analista com IA: responde qualquer pergunta sobre vendas, clientes, estoque, caixa e equipe, só com os números do sistema',
-  open_finance: 'Conciliação bancária automática via Open Finance (Pluggy/Belvo)',
-  iva_dual: 'IVA Dual compliance: CBS + IBS split, crédito automático, transição 2026–2032',
-  marketplace_ml: 'Integração nativa Mercado Livre: pedidos, estoque e envios sincronizados',
-  marketplace_shopee: 'Integração nativa Shopee: pedidos e estoque em tempo real',
-  marketplace_magalu: 'Integração nativa Magazine Luiza: pedidos e estoque centralizados',
-  multi_currency: 'Multi-moeda: USD, EUR, ARS com conversão automática',
-  accountant_portal: 'Portal do contador white-label: domínio e logo personalizados',
-  priority_support: 'Suporte prioritário: SLA de 2 horas para Enterprise',
+  open_finance: 'Conciliação bancária automática via Open Finance (Pluggy/Belvo) — em breve',
+  iva_dual: 'IVA Dual compliance: CBS + IBS split, crédito automático, transição 2026–2032 — em breve',
+  multi_currency: 'Multi-moeda: USD, EUR, ARS com conversão automática — em breve',
+  accountant_portal: 'Portal do contador white-label: domínio e logo personalizados — em breve',
+  priority_support: 'Suporte prioritário para Enterprise',
   unlimited_nf: 'Notas fiscais ilimitadas (NF-e, NFC-e, NFS-e)',
   unlimited_whatsapp: 'Mensagens WhatsApp ilimitadas sem limite mensal',
 };

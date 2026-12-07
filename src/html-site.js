@@ -356,7 +356,7 @@ const RECURSOS = [
   ['perguntar', 'Pergunte à sua empresa', '“Quem está me devendo?” “Quanto vendi este mês?” A resposta vem dos seus números, na hora.', null, 'whatsapp'],
   ['zap', 'Gestão também pelo WhatsApp', 'Registre vendas e contas por texto, áudio ou foto, peça relatórios e receba os avisos que pedem ação.', null, 'whatsapp'],
   ['baixar', 'Importação e exportação', 'Clientes, produtos e fornecedores por planilha. Seus dados saem quando você quiser, em Excel.', null, 'whatsapp'],
-  ['open_finance', 'Open Finance e IVA Dual', 'Conciliação bancária automática via Open Finance, compliance com IVA Dual (CBS + IBS) e integração nativa com Mercado Livre, Shopee e Magalu.', null, 'open_finance'],
+  ['open_finance', 'Open Finance e IVA Dual', 'Em breve: conciliação bancária automática via Open Finance e compliance com IVA Dual (CBS + IBS).', null, 'open_finance'],
 ];
 const icone = (k, tam = 20) => (k === 'zap' ? ICONE.zap : ic(k, tam));
 
@@ -393,7 +393,7 @@ function precos(ref, origem) {
     empresa: ['Tudo do Essencial', 'Contador e impostos', 'Notas fiscais (NF-e, NFC-e e NFS-e)', 'Equipe de até 8 pessoas', 'Gestão multiempresas (até 3)', 'Dashboards e relatórios estratégicos', 'WhatsApp sem limite'],
     pdv: ['Tudo do Empresa+', 'PDV: frente de caixa com leitor de código de barras', 'Maquininha integrada e Pix com confirmação', 'Caderneta, vale-troca e fechamento de caixa'],
     crm: ['Tudo do Empresa+ PDV', 'CRM: o que cada cliente compra e quando volta', 'Quem está sumindo, aniversários e próximos contatos', 'Funil de vendas ligado aos orçamentos', 'Campanhas com o retorno em vendas'],
-    enterprise: ['Tudo do Empresa+ CRM', 'Open Finance: conciliação bancária automática', 'IVA Dual compliance (CBS + IBS)', 'Marketplaces: Mercado Livre, Shopee, Magalu', 'Multi-moeda: USD, EUR, ARS', 'Portal do contador white-label', '20 usuários e 10 empresas', 'Notas fiscais e WhatsApp ilimitados', 'Suporte prioritário (SLA 2h)'],
+    enterprise: ['Tudo do Empresa+ CRM', 'Open Finance: conciliação bancária automática (em breve)', 'IVA Dual compliance: CBS + IBS (em breve)', 'Portal do contador white-label (em breve)', '20 pessoas e 10 empresas na conta', 'Notas fiscais ilimitadas', 'WhatsApp ilimitado', 'Suporte prioritário'],
   };
   const cartao = (k) => {
     const p = PLANOS[k];
@@ -403,12 +403,12 @@ function precos(ref, origem) {
       <div class="mensal"><div class="v">${reais(p.mensal).replace(',00', '')}<small>/mês</small></div><div class="an">no mensal · cancele quando quiser</div></div>
       <div class="anual"><div class="v">${reais(mesAnual)}<small>/mês</small></div><div class="an">${reais(p.anual)} por ano — 2 meses grátis</div></div>
       <div style="font-size:13.5px;color:var(--meio)">${esc(p.frase)}</div>
-      <ul>${itens[k].map((i) => `<li>${esc(i)}</li>`).join('')}</ul>
+      <ul>${itens[k].map((i) => `<li>${esc(i).split('(em breve)').join('<span style="display:inline-block;font-size:11px;font-weight:700;background:#FEF3D6;color:#7A5200;border-radius:99px;padding:2px 8px;margin-left:6px">em breve</span>')}</li>`).join('')}</ul>
       <a class="${p.recomendado ? 'cta' : 'cta2'}" href="${esc(comecarUrl(k, ref, origem))}">Assinar o ${esc(p.nome)}</a>
     </div>`;
   };
   const guia = [['Sou autônomo, vendo serviço e quero orçamento, cobrança e caixa', 'essencial'], ['Tenho contador, notas fiscais, equipe ou mais de uma empresa', 'empresa'], ['Tenho loja e vendo no balcão', 'pdv'],
-    ['Quero vender mais para quem já comprou de mim', 'crm'], ['Faturei acima de R$ 5M e preciso de Open Finance, IVA Dual e marketplaces', 'enterprise']].filter(([, k]) => PLANOS[k]);
+    ['Quero vender mais para quem já comprou de mim', 'crm'], ['Preciso de 20 pessoas, 10 empresas e notas e WhatsApp ilimitados', 'enterprise']].filter(([, k]) => PLANOS[k]);
   return `<div class="ciclo"><input type="radio" name="ciclo" id="ci-mensal" checked><input type="radio" name="ciclo" id="ci-anual">
     <div class="tog" role="group" aria-label="Forma de pagamento"><label for="ci-mensal">Mensal</label><label for="ci-anual">Anual <small>2 meses grátis</small></label></div>
     <div class="niveis"><div class="precos p5">${ORDEM.map(cartao).join('')}</div></div></div>
