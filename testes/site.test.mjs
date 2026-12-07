@@ -29,7 +29,7 @@ confere('mensal/anual sem script, os 5 planos numa linha e o guia "qual plano é
 confere('veja por dentro (painel, PDV, CRM) e o "já é cliente? Entrar"', /id="por-dentro"/.test(h) && /for="ab-crm"/.test(h) && /Já é cliente\? <a href="\/entrar">/.test(h) && !/<script/.test(h));
 process.env.FISCAL_DISPONIVEL = '1';
 h = paginaInicio({});
-confere('ligada (FISCAL_DISPONIVEL=1): sem "em breve"', !/em breve/.test(h) && /NFS-e \(serviço\)/.test(h));
+confere('ligada (FISCAL_DISPONIVEL=1): nota fiscal sem "em breve" (o dos recursos Enterprise continua)', !/Nota fiscal e contador<span class="breve">em breve<\/span>/.test(h) && /NFS-e \(serviço\)/.test(h));
 delete process.env.FISCAL_DISPONIVEL;
 confere('sem depoimento inventado: a seção só aparece com depoimento de verdade', !/O que dizem os clientes/.test(paginaInicio({}))
   && /O que dizem os clientes/.test(paginaInicio({ depoimentos: [{ nome: 'Ana', empresa: 'Salão da Ana', cidade: 'Uberlândia', texto: 'Uso todo dia.' }] })));
