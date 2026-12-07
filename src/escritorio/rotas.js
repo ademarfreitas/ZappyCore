@@ -48,6 +48,7 @@ export const ROTAS = [
   { id: 'trocaSenha', metodo: 'POST', padrao: '/escritorio/conta/senha', nivel: 'usuario' },
   { id: 'novosCodigos', metodo: 'POST', padrao: '/escritorio/conta/codigos', nivel: 'usuario' },
   { id: 'encerraOutras', metodo: 'POST', padrao: '/escritorio/conta/encerrar', nivel: 'usuario' },
+  { id: 'comissoes', metodo: 'GET', padrao: '/escritorio/comissoes', nivel: 'usuario' },
   // as rotas de empresa: autoriza() com o escopo da rota, antes de qualquer handler
   { id: 'empresa', metodo: 'GET', padrao: '/escritorio/empresas/:casa', nivel: 'empresa', escopo: 'ver' },
   { id: 'empresaPacote', metodo: 'GET', padrao: '/escritorio/empresas/:casa/pacote.zip', nivel: 'empresa', escopo: 'pacote' },

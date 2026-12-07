@@ -1,11 +1,12 @@
 /**
  * Programa de parceiros com banco de verdade e o Asaas de mentira: cadastro,
- * vínculo pelo código da primeira mensagem, comissão de 10% sobre cada
+ * vínculo pelo código da primeira mensagem, comissão de 15% sobre cada
  * mensalidade paga por 12 pagamentos (e nada no 13º), estorno que desconta,
  * anual que gasta a janela inteira, pagar a comissão, o acesso de contador e
  * as telas. A indicação de 30 dias continua igual e separada.
  */
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { iniciaAsaasFalsa } from './asaas-falsa.mjs';
 
 const falsa = await iniciaAsaasFalsa();
@@ -48,10 +49,10 @@ try {
 
   console.log('\nregra pura');
   confere('nome do programa numa constante só (provisório)', P.NOME_PROGRAMA === 'Elo Zappy');
-  confere('mensal: 10% de 199 = 19,90, gasta 1 mês', JSON.stringify(P.calculaComissao({ valor: 199, ciclo: 'mensal', usados: 0 })) === JSON.stringify({ base: 199, meses: 1, valor: 19.9 }));
+  confere('mensal: 15% de 199 = 29,85, gasta 1 mês', JSON.stringify(P.calculaComissao({ valor: 199, ciclo: 'mensal', usados: 0 })) === JSON.stringify({ base: 199, meses: 1, valor: 29.85 }));
   confere('13º pagamento (12 meses usados): nada', P.calculaComissao({ valor: 199, ciclo: 'mensal', usados: 12 }) === null);
-  confere('anual com 5 meses restando: 5/12 de 1990 = 829,17 → 82,92', JSON.stringify(P.calculaComissao({ valor: 1990, ciclo: 'anual', usados: 7 })) === JSON.stringify({ base: 829.17, meses: 5, valor: 82.92 }));
-  confere('diferença de subir de plano: comissão sem gastar mês', JSON.stringify(P.calculaComissao({ valor: 30, ciclo: 'mensal', diferenca: true, usados: 3 })) === JSON.stringify({ base: 30, meses: 0, valor: 3 }));
+  confere('anual com 5 meses restando: 5/12 de 1990 = 829,17 → 124,38', JSON.stringify(P.calculaComissao({ valor: 1990, ciclo: 'anual', usados: 7 })) === JSON.stringify({ base: 829.17, meses: 5, valor: 124.38 }));
+  confere('diferença de subir de plano: comissão sem gastar mês', JSON.stringify(P.calculaComissao({ valor: 30, ciclo: 'mensal', diferenca: true, usados: 3 })) === JSON.stringify({ base: 30, meses: 0, valor: 4.5 }));
   confere('percentual do parceiro (15%)', P.calculaComissao({ valor: 100, ciclo: 'mensal', percentual: 15 }).valor === 15);
   confere('código lido da primeira mensagem, sem confundir com a indicação',
     P.codigoDeParceiroDoTexto('Oi! Quero testar o Zappy Core. Parceiro: ab12cd') === 'AB12CD' && codigoDoTexto('Oi! Parceiro: AB12CD') === null
@@ -62,7 +63,7 @@ try {
   confere('validação: nome, CPF/CNPJ, tipo e Pix', r.erros?.nome && r.erros.documento && r.erros.tipo && r.erros.chave_pix, JSON.stringify(r));
   r = await P.cadastraParceiro({ nome: 'Contábil Exata', documento: '529.982.247-25', tipo: 'contador', email: 'exata@exemplo.com', telefone: '34 99999-0001', chave_pix: 'exata@exemplo.com' });
   const exata = r.parceiro;
-  confere('cadastrou com o padrão: 10% por 12 meses, código próprio', exata && Number(exata.percentual) === 10 && exata.meses === 12 && /^[A-HJKMNP-Z2-9]{6}$/.test(exata.codigo), JSON.stringify(r));
+  confere('cadastrou com o padrão: 15% por 12 meses, código próprio', exata && Number(exata.percentual) === 15 && exata.meses === 12 && /^[A-HJKMNP-Z2-9]{6}$/.test(exata.codigo), JSON.stringify(r));
   confere('telefone guardado no formato do WhatsApp', exata.telefone === '5534999990001');
   r = await P.cadastraParceiro({ nome: 'Outro', documento: DOCS[0], tipo: 'consultor', chave_pix: 'x' });
   confere('mesmo CPF/CNPJ não vira dois parceiros', /Já existe/.test(r.erros?.documento ?? ''));
@@ -95,12 +96,15 @@ try {
     pagos.push(pay.id);
   }
   let k = await comissoes(ana);
-  confere('12 linhas de comissão, todas de R$ 19,90 (10% de 199)', k.length === 12 && k.every((l) => l.tipo === 'comissao' && l.valor === 19.9 && l.meses === 1), JSON.stringify(k));
+  confere('12 linhas de comissão, todas de R$ 29,85 (15% de 199)', k.length === 12 && k.every((l) => l.tipo === 'comissao' && l.valor === 29.85 && l.meses === 1), JSON.stringify(k));
   confere('o 13º pagamento não rendeu nada', !(await consulta('SELECT 1 FROM parceiro_comissao WHERE pagamento_id = $1', [pagos[12]])).rowCount);
   await aviso('PAYMENT_CONFIRMED', pagos[3]);
   confere('aviso repetido do mesmo pagamento não duplica', (await comissoes(ana)).length === 12);
   let x = await P.painelDoParceiro(exata.id, hoje);
-  confere('a pagar: 12 × 19,90 = R$ 238,80', x.aPagar === 238.8 && x.paga === 0, JSON.stringify({ a: x.aPagar, p: x.paga }));
+  confere('a pagar: 12 × 29,85 = R$ 358,20', x.aPagar === 358.2 && x.paga === 0, JSON.stringify({ a: x.aPagar, p: x.paga }));
+  const escId = (await consulta('SELECT id FROM escritorio WHERE parceiro_id = $1', [exata.id])).rows[0]?.id;
+  const ce = escId ? await P.comissoesDoEscritorio(escId) : null;
+  confere('o escritório do parceiro vê as comissões dele (a pagar = R$ 358,20)', !!ce?.parceiro && ce.parceiro.id === exata.id && ce.aPagar === 358.2 && ce.linhas.length === 12, JSON.stringify({ a: ce?.aPagar, n: ce?.linhas?.length }));
   confere('painel: 1 cliente, pagando, 12 de 12 meses, comissão encerrada',
     x.clientes.length === 1 && x.clientes[0].situacao === 'Pagando' && x.clientes[0].meses_usados === 12 && x.clientes[0].janelaAcabou, JSON.stringify(x.clientes));
 
@@ -109,9 +113,9 @@ try {
   x = await aviso('PAYMENT_REFUNDED', pagos[11]);
   k = await comissoes(ana);
   const est = k.filter((l) => l.tipo === 'estorno');
-  confere('estorno do 12º pagamento: linha de −19,90', est.length === 1 && est[0].valor === -19.9, JSON.stringify(k));
+  confere('estorno do 12º pagamento: linha de −29,85', est.length === 1 && est[0].valor === -29.85, JSON.stringify(k));
   x = await P.painelDoParceiro(exata.id, hoje);
-  confere('a pagar caiu para R$ 218,90', x.aPagar === 218.9, x.aPagar);
+  confere('a pagar caiu para R$ 328,35', x.aPagar === 328.35, x.aPagar);
   confere('o mês estornado volta para a janela (11 de 12)', x.clientes[0].meses_usados === 11 && !x.clientes[0].janelaAcabou);
   await aviso('PAYMENT_CHARGEBACK_REQUESTED', pagos[11]);
   confere('contestação do mesmo pagamento não desconta duas vezes', (await comissoes(ana)).filter((l) => l.tipo === 'estorno').length === 1);
@@ -119,13 +123,13 @@ try {
   console.log('\npagar a comissão');
   r = await P.marcaComoPaga(exata.id, 'admin@zappy.teste');
   x = await P.painelDoParceiro(exata.id, hoje);
-  confere('o console paga o líquido: R$ 218,90; a pagar zera', r.pago === 218.9 && x.aPagar === 0 && x.paga === 218.9, JSON.stringify(r));
+  confere('o console paga o líquido: R$ 328,35; a pagar zera', r.pago === 328.35 && x.aPagar === 0 && x.paga === 328.35, JSON.stringify(r));
   confere('pagar de novo: nada a pagar', (await P.marcaComoPaga(exata.id, 'admin')).nada === true);
   // estorno de uma comissão JÁ paga: desconta da próxima
   falsa.estorna(pagos[0], 'CHARGEBACK_REQUESTED');
   await aviso('PAYMENT_CHARGEBACK_REQUESTED', pagos[0]);
   x = await P.painelDoParceiro(exata.id, hoje);
-  confere('contestação de comissão já paga: a pagar fica −19,90 (desconta da próxima)', x.aPagar === -19.9 && x.paga === 218.9, x.aPagar);
+  confere('contestação de comissão já paga: a pagar fica −29,85 (desconta da próxima)', x.aPagar === -29.85 && x.paga === 328.35, x.aPagar);
   confere('saldo negativo não se paga', (await P.marcaComoPaga(exata.id, 'admin')).nada === true);
 
   console.log('\nanual e regra do parceiro');
@@ -174,7 +178,7 @@ try {
   console.log('\ntelas');
   x = await P.painelDoParceiro(exata.id, hoje);
   const h = paginaPainelDoParceiro({ x, base: `/parceiro/${token2}`, link: `https://z.exemplo/p/${exata.codigo}` });
-  confere('painel: nome do programa, link, cliente, a pagar e pago', h.includes('Elo Zappy') && h.includes(`/p/${exata.codigo}`) && h.includes('Parceria Ana Ltda') && h.includes('R$ 218,90') && h.includes('-R$ 19,90') === false && h.includes('R$ -19,90'));
+  confere('painel: nome do programa, link, cliente, a pagar e pago', h.includes('Elo Zappy') && h.includes(`/p/${exata.codigo}`) && h.includes('Parceria Ana Ltda') && h.includes('R$ 328,35') && h.includes('-R$ 29,85') === false && h.includes('R$ -29,85'));
   const hc = paginaParceiroNoConsole({ admin: { email: 'a@b' }, x, form: 'f', link: 'l' });
   confere('console: botão de pagar some com saldo negativo', !hc.includes('/pagar"') && hc.includes('Gerar link do painel'));
   const he = paginaParceiroDaEmpresa({ dono: { nome: 'Ana', negocio: 'Ana' }, plano: null, p: await P.parceiroDaEmpresa(ana), form: 'f' });
@@ -190,7 +194,7 @@ try {
   const adm = await entra(ADMIN, 'cavalo correto bateria grampo parceiro');
   const saida = [];
   filho = spawn(process.execPath, ['--import', new URL('meta-falsa.mjs', import.meta.url).href, 'src/servidor.js'], {
-    cwd: 'C:/app/Pessoal',
+    cwd: fileURLToPath(new URL('..', import.meta.url)),
     env: {
       PATH: process.env.PATH, DATABASE_URL: process.env.DATABASE_URL_SERVIDOR || process.env.DATABASE_URL,
       DESCRICAO_CHAVE_1: process.env.DESCRICAO_CHAVE_1 ?? '', TZ: 'America/Sao_Paulo', PORT: String(PORTA), APP_URL: BASE,

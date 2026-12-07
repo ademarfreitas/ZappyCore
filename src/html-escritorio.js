@@ -6,6 +6,7 @@
 import { esc, moldura } from './html.js';
 import { documentoBonito } from './empresa.js';
 import { SITUACOES, FILTROS } from './escritorio/carteira.js';
+import { NOME_PROGRAMA } from './parceiros.js';
 
 const ESTILO = `
 .ec{max-width:460px;margin:40px auto;padding:0 16px}
@@ -149,10 +150,36 @@ export function paginaCodigosEscritorio({ codigos, nonce = null } = {}) {
 /** A barra de cima: quem está logado e o menu do ambiente. */
 export function barraDoEscritorio(u, form) {
   return `<div class="topo"><div><b>${esc(u.escritorioNome)}</b> · ${esc(u.nome)} (${esc(u.perfil)})</div>
-  <nav class="menu"><a href="/escritorio">Carteira</a><a href="/escritorio/pedir">Pedir acesso</a><a href="/escritorio/conta">Minha conta</a></nav>
+  <nav class="menu"><a href="/escritorio">Carteira</a><a href="/escritorio/pedir">Pedir acesso</a><a href="/escritorio/comissoes">Comissões</a><a href="/escritorio/conta">Minha conta</a></nav>
   <form method="post" action="/escritorio/sair">${campoForm(form)}<button class="bt2" type="submit">Sair</button></form></div>`;
 }
 const barra = barraDoEscritorio;
+
+/** GET /escritorio/comissoes: as comissões deste escritório no programa de parceiros. */
+export function paginaComissoesEscritorio({ u, form, parceiro = null, linhas = [], aPagar = 0, paga = 0, nonce = null } = {}) {
+  const linha = (l) => `<tr>
+      <td data-r="Empresa">${esc(l.empresa ?? '—')}</td>
+      <td data-r="Tipo">${l.tipo === 'estorno' ? 'Estorno' : 'Comissão'}</td>
+      <td data-r="Competência">${esc(String(l.competencia ?? '').slice(0, 10))}</td>
+      <td data-r="Valor" class="d">${l.valor < 0 ? '-' : ''}${reais(Math.abs(l.valor))}</td>
+      <td data-r="Status">${l.status === 'paga' ? `Paga${l.paga_em ? ` em ${esc(dataBR(l.paga_em))}` : ''}` : 'A pagar'}</td></tr>`;
+  const corpo = parceiro
+    ? `<div class="sub">${esc(u.escritorioNome)}</div>
+<h1 style="margin:4px 0 4px;font-size:24px">Comissões · ${esc(NOME_PROGRAMA)}</h1>
+<div class="pc-kpis">
+  ${kpi('A receber', reais(aPagar))}
+  ${kpi('Já pago', reais(paga))}
+  ${kpi('Regra', `${Number(parceiro.percentual).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}% por ${parceiro.meses} ${parceiro.meses === 1 ? 'mês' : 'meses'}`)}
+</div>
+<div class="dica" style="margin-top:10px">Para ganhar comissão, o cliente <b>novo</b> assina com o SEU CÓDIGO DE INDICAÇÃO <b>${esc(parceiro.codigo)}</b> (ele entra pelo link <b>/p/${esc(parceiro.codigo)}</b> ou manda "Parceiro: ${esc(parceiro.codigo)}" no WhatsApp). Para acessar as empresas de clientes que JÁ são seus, use o código do escritório que aparece em Minha conta — os dois códigos são coisas diferentes. Cada comissão nasce de um pagamento confirmado; estorno e contestação descontam.</div>
+<section class="cx">${linhas.length
+      ? `<div class="pc-rolar"><table class="pc-t"><thead><tr><th>Empresa</th><th>Tipo</th><th>Competência</th><th class="d">Valor</th><th>Status</th></tr></thead><tbody>${linhas.map(linha).join('')}</tbody></table></div>`
+      : '<div class="dica">Nenhuma comissão ainda.</div>'}</section>`
+    : `<div class="sub">${esc(u.escritorioNome)}</div>
+<h1 style="margin:4px 0 4px;font-size:24px">Comissões</h1>
+<div class="dica">Este escritório não está ligado ao programa de parceiros ${esc(NOME_PROGRAMA)} (comissão por cliente indicado). O acesso às empresas funciona igual sem ele: o titular da empresa vincula o escritório pelo código que aparece em Minha conta. Para entrar no programa de comissão, fale com a equipe do Zappy Core.</div>`;
+  return pagina('Comissões · escritório', `${barra(u, form)}${corpo}`);
+}
 
 const dataBR = (d) => (d ? new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '—');
 const reais = (v) => `R$ ${Number(v ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

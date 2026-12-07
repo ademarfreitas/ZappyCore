@@ -87,7 +87,7 @@ O vínculo do escritório é desativado automaticamente. Os dados históricos fi
 Sim! E quando eles se tornarem clientes do Zappy, você pode vinculá-los ao seu escritório. É uma forma natural de prospectar novos clientes de contabilidade.
 
 **Existe comissão por indicação?**
-Não. O programa é gratuito e sem comissão. Acreditamos que o valor está na facilidade do seu trabalho, não em incentivos financeiros. Se quiser um modelo com revenue share, fale conosco.
+Sim: comissão de 15% sobre cada mensalidade paga pelo cliente indicado, por 12 meses (ajustável por parceiro no cadastro).
 
 **Funciona para empresas do Simples Nacional?**
 Sim. O pacote inclui apuração do DAS estimado, classificação de receitas por natureza (revenda/indústria/serviço), e relatório MEI quando aplicável.

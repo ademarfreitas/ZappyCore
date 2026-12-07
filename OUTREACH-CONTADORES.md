@@ -52,7 +52,7 @@ Escritórios que testaram o Zappy com 5 clientes relataram economia de ~2 dias d
 • Pacote contábil pronto dia 5 → sem cobrança de documentos
 • XMLs fiscais inclusos → sem busca manual de nota
 
-O programa parceiro é gratuito: até 10 empresas vinculadas sem custo, sem contrato, sem fidelidade. Você só ganha (tempo e organização).
+O cadastro é gratuito: até 10 empresas vinculadas sem custo, sem contrato, sem fidelidade. E quando um cliente seu assinar pelo seu link, você ganha 15% de comissão sobre cada mensalidade paga por 12 meses (paga via Pix).
 
 A demonstração leva 10 minutos: zappycore.com.br/parceiro/contador
 
@@ -148,7 +148,7 @@ Deixe guiar. Respostas comuns:
 - "E a segurança?" → Tokens selados, TOTP obrigatório, somente leitura, isolamento por empresa
 - "Meus clientes vão usar?" → Opera pelo WhatsApp, não precisa aprender software novo
 - "E se o cliente cancelar?" → Vínculo desativa, dados disponíveis 90 dias
-- "Tem comissão?" → Não. Programa gratuito. Valor = facilidade do seu trabalho
+- "Tem comissão?" → Sim: 15% sobre cada mensalidade paga pelo cliente indicado, por 12 meses
 
 ### Minuto 8-10: Próximo passo
 "Quer vincular um cliente de teste? Gero o link agora e você vê o fluxo completo em 2 minutos. Sem compromisso."

@@ -28,7 +28,9 @@ import { estadoMfa, preparaMfa, confirmaMfa, verificaMfa, novosCodigos } from '.
 import {
   paginaCadastroEscritorio, paginaEntrarEscritorio, paginaVerificacaoEscritorio, paginaAtivarMfaEscritorio,
   paginaCodigosEscritorio, paginaContaEscritorio, paginaCarteiraEscritorio, paginaPedirAcesso, paginaConviteEscritorio, blocosDaEmpresaNoEscritorio,
+  paginaComissoesEscritorio,
 } from '../html-escritorio.js';
+import { comissoesDoEscritorio } from '../parceiros.js';
 import { paginaContador, relatorioMensalMei } from '../html-contador.js';
 import { paginaMapaContabil } from '../html-mapa-contabil.js';
 import { achaRota, existeComOutroMetodo } from './rotas.js';
@@ -278,6 +280,12 @@ export function rotasDoEscritorio(d) {
       req.resume();
       await encerraTodas(sessao.usuario.id, sessao.token);
       vai(res, '/escritorio/conta?feito=encerradas');
+    },
+
+    async comissoes(req, res, { sessao }) {
+      const u = sessao.usuario;
+      const d = await comissoesDoEscritorio(u.escritorioId);
+      pagina(res, (n) => paginaComissoesEscritorio({ u, form: tokenDoFormulario(sessao.token), ...d, nonce: n }));
     },
   };
   const AVISOS = {

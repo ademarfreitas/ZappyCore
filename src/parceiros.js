@@ -16,7 +16,7 @@
  * quando o cadastro grava a empresa, `vinculaParceiro`. O console também
  * vincula à mão (cliente que chegou pelo parceiro sem usar o link).
  *
- * A comissão (padrão 10% por 12 meses, ajustável por parceiro):
+ * A comissão (padrão 15% por 12 meses, ajustável por parceiro):
  *   · nasce de cada pagamento CONFIRMADO da assinatura, no mesmo ponto em que
  *     o pagamento libera o plano (aplicaCobranca) — dinheiro que não entrou
  *     não dá comissão;
@@ -38,7 +38,7 @@ import { pedeAoEscritorio, revoga } from './escritorio/vinculo.js';
 /** O nome de exibição do programa. Trocar aqui troca em todo lugar. */
 export const NOME_PROGRAMA = 'Elo Zappy';
 
-export const PERCENTUAL_PADRAO = 10;
+export const PERCENTUAL_PADRAO = 15;
 export const MESES_PADRAO = 12;
 export const TIPOS_DE_PARCEIRO = { contador: 'Contador', consultor: 'Consultor', agencia: 'Agência', outro: 'Outro' };
 
@@ -172,6 +172,27 @@ export async function listaParceiros() {
             (SELECT COALESCE(sum(valor), 0) FROM parceiro_comissao k WHERE k.parceiro_id = p.id AND k.status = 'a_pagar')::float AS a_pagar,
             (SELECT COALESCE(sum(valor), 0) FROM parceiro_comissao k WHERE k.parceiro_id = p.id AND k.status = 'paga')::float AS paga
        FROM parceiro p ORDER BY p.ativo DESC, p.nome`)).rows;
+}
+
+/**
+ * As comissões do ESCRITÓRIO (para a tela /escritorio/comissoes): via o parceiro
+ * ligado a ele (autocadastro não tem parceiro). O código de indicação do
+ * parceiro é OUTRO código, diferente do código do escritório usado para vínculo.
+ */
+export async function comissoesDoEscritorio(escritorioId) {
+  const p = (await consulta(
+    `SELECT p.id, p.nome, p.codigo, p.percentual::float AS percentual, p.meses, p.ativo
+       FROM parceiro p JOIN escritorio e ON e.parceiro_id = p.id WHERE e.id = $1`, [escritorioId])).rows[0] ?? null;
+  if (!p) return { parceiro: null };
+  const linhas = (await consulta(
+    `SELECT k.empresa, k.tipo, k.base::float AS base, k.percentual::float AS percentual, k.valor::float AS valor, k.meses::float AS meses,
+            k.competencia::text AS competencia, k.status, k.paga_em
+       FROM parceiro_comissao k WHERE k.parceiro_id = $1 ORDER BY k.competencia DESC, k.criado_em DESC LIMIT 100`, [p.id])).rows;
+  const totais = (await consulta(
+    `SELECT COALESCE(sum(valor) FILTER (WHERE status = 'a_pagar'), 0)::float AS a_pagar,
+            COALESCE(sum(valor) FILTER (WHERE status = 'paga'), 0)::float AS paga
+       FROM parceiro_comissao WHERE parceiro_id = $1`, [p.id])).rows[0];
+  return { parceiro: p, linhas, aPagar: cent(totais.a_pagar), paga: cent(totais.paga) };
 }
 
 // ------------------------------------------------------------------ vínculo
