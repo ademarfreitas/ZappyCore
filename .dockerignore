@@ -1,27 +1,38 @@
-# Segredos — NUNCA versionar
-.env
+# Dependências e caches
+node_modules/
+.node/
+npm-debug.log*
+
+# Arquivos de ambiente local (NUNCA entrar na imagem)
 .env.local
 .env.*.local
-*.pem
-*.key
-service-account*.json
+*.env
 
-# Dependências e build
-node_modules/
-.next/
-dist/
-build/
-out/
+# Git e documentação pesada
+.git/
+.github/
+*.md
+!README.md
 
-# Dados locais
-.data/
-*.sqlite
-*.db
+# Testes e scripts locais
+testes/
+scripts/
+analises/
 
-# Sistema
+# Artefatos de build e temporários
+*.zip
+*.tar.gz
+encryption-key.txt
+coverage/
+.nyc_output/
+
+# Configurações de IDE e sistema
+.vscode/
+.idea/
 .DS_Store
 Thumbs.db
-*.log
 
-# Cópias de dados de cliente (scripts) — nunca versionar
-scripts/_copia-*.json
+# Arquivos específicos do GCP (não usados na Fly)
+app.yaml
+cloudbuild*.yaml
+gcloud*.json

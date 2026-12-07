@@ -130,6 +130,24 @@ o caminho é trava por telefone no banco — mas **não** trava de sessão
 (`pg_advisory_lock`): a `DATABASE_URL` passa pelo pooler do Neon em modo de
 transação, que não segura trava de sessão entre comandos.
 
+## Fly.io (migração em andamento)
+
+Plano completo em `MIGRACAO-FLY-IO-PLANO-EXECUTIVO.md`. Resumo do que já está no repositório:
+
+| | |
+|---|---|
+| Região | `gru` (São Paulo — mesma cidade do Neon, latência 10–30ms, dados no Brasil) |
+| App | `zappycore` (nome em `fly.toml`; ajustar se o Fly criar outro) |
+| Porta interna | 8080 (o servidor lê `process.env.PORT`) |
+| Health check | `GET /saude` (existe, responde 200 sem banco) |
+| Máquina | `shared-cpu-1x`, 1GB, `min_machines_running = 1` (sem cold start) |
+| Segredos | `fly secrets` (equivalentes ao `--set-secrets` do Cloud Run; nunca em log) |
+| Deploy | `npm run publicar:fly` (`fly deploy --remote-only`) ou push no `main` → workflow `deploy-fly.yml` (testes + SAST + aprovação no environment `production`) |
+
+Detalhe importante da imagem: o `Dockerfile` copia também `agente/` — `src/pdv/web.js` serve o instalador e o script do Zappy Agente direto dessa pasta; sem ela o PDV devolve 404 no download do agente.
+
+Pendências do lado do usuário antes do primeiro deploy: criar a app no Fly, gerar o `FLY_API_TOKEN`, cadastrá-lo nos secrets do GitHub e criar o environment `production` com revisão obrigatória.
+
 ## Ainda não existe
 
 Domínio próprio, repositório git.
